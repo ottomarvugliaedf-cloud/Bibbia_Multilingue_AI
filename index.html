@@ -7756,11 +7756,13 @@ body.oled-mode .pub-ref-badge {
     }
     .bm-assistant-card {
       pointer-events:auto; position:fixed; left:50%;
-      bottom: calc(100dvh - var(--bm-assistant-vv-top, 0px) - var(--bm-assistant-vv-height, 100dvh) + 12px);
+      /* Margine sicuro sopra tastiera: inset visualViewport + 22px, così
+         campo scrittura e tasti 🧽/🎙️/invio non restano coperti di poco. */
+      bottom: calc(var(--bm-assistant-kb-inset, 0px) + 22px);
       transform: translate3d(calc(-50% + var(--bm-assistant-drag-x, 0px)), var(--bm-assistant-drag-y, 0px), 0);
       display:flex; flex-direction:column; overflow:hidden; padding:0;
       width:min(520px, calc(100vw - 24px)); max-width:520px; height:auto;
-      max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 96px);
+      max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 112px);
       background: var(--surface-grad); border:1.5px solid var(--border-color);
       border-radius:16px 16px 4px 16px;
       box-shadow:-7px 14px 28px rgba(0,4,16,0.84), -3px 6px 12px rgba(0,3,12,0.72), 0 0 16px rgba(0,229,255,0.24), inset 0 1px 0 rgba(255,255,255,0.28);
@@ -44022,6 +44024,10 @@ function syncBmAssistantViewport() {
   const top = vv ? vv.offsetTop : 0;
   modal.style.setProperty("--bm-assistant-vv-height", Math.round(height) + "px");
   modal.style.setProperty("--bm-assistant-vv-top", Math.max(0, Math.round(top)) + "px");
+  // Inset tastiera: quanto il visualViewport finisce sopra il fondo layout.
+  // Se Chrome ridimensiona anche innerHeight, inset=0 e resta il margine CSS.
+  const kbInset = Math.max(0, Math.round(window.innerHeight - (top + height)));
+  modal.style.setProperty("--bm-assistant-kb-inset", kbInset + "px");
   // Niente scroll automatico al resize/tastiera: la vista resta dove l'utente
   // l'ha messa, soprattutto durante la lettura vocale.
 }
@@ -44097,7 +44103,7 @@ function ensureBmAssistantDom() {
       window.visualViewport.addEventListener("resize", syncBmAssistantViewport, { passive: true });
       window.visualViewport.addEventListener("scroll", syncBmAssistantViewport, { passive: true });
     }
-    if (!bmAssistantState.orientationBound) { bmAssistantState.orientationBound = true; window.addEventListener("orientationchange", syncBmAssistantViewport, { passive: true }); }
+    if (!bmAssistantState.orientationBound) { bmAssistantState.orientationBound = true; window.addEventListener("orientationchange", syncBmAssistantViewport, { passive: true }); window.addEventListener("resize", syncBmAssistantViewport, { passive: true }); }
     syncBmAssistantViewport();
     document.body.appendChild(modal);
     document.getElementById("bmAssistantCloseBtn")?.addEventListener("click", () => closeBmAssistantModal());
@@ -44111,7 +44117,14 @@ function ensureBmAssistantDom() {
     input?.addEventListener("keydown", ev => {
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); submitBmAssistantFromInput(); }
     });
-    input?.addEventListener("focus", () => { if (bmAssistantState.recognitionMode !== "command") stopBmRecognition(); });
+    input?.addEventListener("focus", () => {
+      if (bmAssistantState.recognitionMode !== "command") stopBmRecognition();
+      // La tastiera entra con animazione: riallinea scheda sopra il suo bordo
+      // a più riprese, senza spostare scroll/conversazione dell'utente.
+      syncBmAssistantViewport();
+      requestAnimationFrame(syncBmAssistantViewport);
+      [80, 220, 450].forEach(ms => setTimeout(syncBmAssistantViewport, ms));
+    });
     input?.addEventListener("input", () => syncBmAssistantClearBtn());
     const dragHead = modal.querySelector(".bm-assistant-head");
     const dragCard = modal.querySelector(".bm-assistant-card");
