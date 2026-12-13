@@ -7709,10 +7709,19 @@ body.oled-mode .pub-ref-badge {
     #bmAssistantFab.is-speaking .splash-box { box-shadow: 0 12px 28px rgba(0,0,0,0.58), 0 0 30px rgba(204,255,0,0.72); }
     #bmAssistantFab.is-error .splash-box { box-shadow: 0 12px 28px rgba(0,0,0,0.58), 0 0 24px rgba(255,145,0,0.66); }
     body:has(#bmAudioMiniPlayer.visible) #bmAssistantFab { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
-    #bmAssistantModal { z-index: 1280; }
+    #bmAssistantModal {
+      z-index: 1280;
+      top: var(--bm-assistant-vv-top, 0px);
+      height: var(--bm-assistant-vv-height, 100dvh);
+      align-items: flex-end;
+      padding-top: max(10px, env(safe-area-inset-top, 10px));
+      padding-bottom: max(10px, env(safe-area-inset-bottom, 10px));
+    }
     .bm-assistant-card {
       display: flex; flex-direction: column; overflow: hidden; padding: 0;
-      width: min(560px, 100%); max-width: 560px; height: min(82dvh, 760px); max-height: 86dvh;
+      width: min(560px, 100%); max-width: 560px;
+      height: min(82dvh, 760px, calc(var(--bm-assistant-vv-height, 100dvh) - 20px));
+      max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 20px);
     }
     .bm-assistant-head {
       display: flex; align-items: center; gap: 10px; padding: 12px 14px;
@@ -7777,7 +7786,7 @@ body.oled-mode .pub-ref-badge {
     @media (max-width: 430px) {
       #bmAssistantHeaderBtn { width: 31px; min-width: 31px; height: 29px; font-size: 11px; }
       .header-controls { gap: 1px; }
-      .bm-assistant-card { height: min(88dvh, 760px); }
+      .bm-assistant-card { height: min(88dvh, 760px, calc(var(--bm-assistant-vv-height, 100dvh) - 20px)); }
       .bm-assistant-msg { max-width: 96%; }
     }
 
@@ -43647,6 +43656,19 @@ function bmAssistantSay(text, sources = [], options = {}) {
   if (options.speak) speakBmAssistantText(options.speakText || text);
   return { message: text, sources };
 }
+function syncBmAssistantViewport() {
+  const modal = document.getElementById("bmAssistantModal");
+  if (!modal) return;
+  const vv = window.visualViewport;
+  const height = vv ? vv.height : window.innerHeight;
+  const top = vv ? vv.offsetTop : 0;
+  modal.style.setProperty("--bm-assistant-vv-height", Math.max(320, Math.round(height)) + "px");
+  modal.style.setProperty("--bm-assistant-vv-top", Math.max(0, Math.round(top)) + "px");
+  const messages = document.getElementById("bmAssistantMessages");
+  if (messages && document.activeElement && document.activeElement.id === "bmAssistantInput") {
+    requestAnimationFrame(() => { messages.scrollTop = messages.scrollHeight; });
+  }
+}
 function ensureBmAssistantDom() {
   if (!bmAssistantEnabled()) return;
   const controls = document.querySelector(".header-controls");
@@ -43698,6 +43720,13 @@ function ensureBmAssistantDom() {
       </div>`;
     modal.addEventListener("pointerdown", ev => onBmBackdropDown(ev, "bmAssistantModal"));
     modal.addEventListener("click", ev => onBmBackdropClick(ev, "bmAssistantModal", () => closeBmAssistantModal()));
+    if (window.visualViewport && !bmAssistantState.viewportBound) {
+      bmAssistantState.viewportBound = true;
+      window.visualViewport.addEventListener("resize", syncBmAssistantViewport, { passive: true });
+      window.visualViewport.addEventListener("scroll", syncBmAssistantViewport, { passive: true });
+    }
+    window.addEventListener("orientationchange", syncBmAssistantViewport, { passive: true });
+    syncBmAssistantViewport();
     document.body.appendChild(modal);
     document.getElementById("bmAssistantCloseBtn")?.addEventListener("click", () => closeBmAssistantModal());
     document.getElementById("bmAssistantSendBtn")?.addEventListener("click", () => submitBmAssistantFromInput());
@@ -43775,6 +43804,7 @@ function openBmAssistantModal() {
   bmAssistantState.modalOpen = true;
   bmAssistantState.fabVisible = false;
   modal.style.display = "flex";
+  syncBmAssistantViewport();
   bmAssistantSetMode("modal", "Assistente locale · scrivi o parla");
   if (!bmAssistantState.welcomed) {
     bmAssistantState.welcomed = true;
