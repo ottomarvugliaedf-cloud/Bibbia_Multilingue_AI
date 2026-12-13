@@ -7777,6 +7777,11 @@ body.oled-mode .pub-ref-badge {
       border-radius: 999px; padding: 7px 11px; font-size: 12.5px; font-weight: 800; cursor: pointer;
     }
     .bm-assistant-action.is-confirm { background: #ccff00; color: #0a1b33; border-color: #99cc00; }
+    .bm-assistant-card { border-radius: 18px; }
+    .bm-assistant-messages { background: color-mix(in srgb, var(--bg-main) 72%, transparent); }
+    .bm-assistant-action { box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 3px 10px rgba(0,0,0,0.28); }
+    #bmAssistantClearBtn { font-size: 21px; }
+    #bmAssistantClearBtn:disabled { opacity: 0.32; }
     .bm-assistant-footer {
       display: flex; gap: 8px; align-items: flex-end; padding: 10px;
       border-top: 1px solid var(--border-color); background: var(--bg-card); flex-shrink: 0;
@@ -43731,7 +43736,8 @@ function ensureBmAssistantDom() {
         <div class="bm-assistant-messages" id="bmAssistantMessages" aria-live="polite"></div>
         <div class="bm-assistant-footer">
           <textarea id="bmAssistantInput" rows="1" aria-label="Scrivi a BM" placeholder="Scrivi o detta: «Apri Giovanni 3:16»"></textarea>
-          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM">🎙️</button>
+          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>⌫</button>
+          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="#4fc3f7" stroke="#d4af37" stroke-width="1.4"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia">➤</button>
         </div>
         <span class="bm-assistant-live" id="bmAssistantLive" aria-live="polite"></span>
@@ -43748,12 +43754,14 @@ function ensureBmAssistantDom() {
     document.body.appendChild(modal);
     document.getElementById("bmAssistantCloseBtn")?.addEventListener("click", () => closeBmAssistantModal());
     document.getElementById("bmAssistantSendBtn")?.addEventListener("click", () => submitBmAssistantFromInput());
+    document.getElementById("bmAssistantClearBtn")?.addEventListener("click", () => clearBmAssistantInput(true));
     document.getElementById("bmAssistantMicBtn")?.addEventListener("click", () => startBmCommandListening(true));
     const input = document.getElementById("bmAssistantInput");
     input?.addEventListener("keydown", ev => {
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); submitBmAssistantFromInput(); }
     });
     input?.addEventListener("focus", () => { if (bmAssistantState.recognitionMode === "wake") stopBmRecognition(); });
+    input?.addEventListener("input", () => syncBmAssistantClearBtn());
     document.getElementById("bmAssistantMessages")?.addEventListener("click", ev => {
       const btn = ev.target.closest ? ev.target.closest("[data-bm-action]") : null;
       if (!btn) return;
@@ -43930,11 +43938,12 @@ async function startBmRecognition(mode, fromGesture = false) {
       return;
     }
     const input = document.getElementById("bmAssistantInput");
-    if (input) input.value = heard;
+    if (input) { input.value = heard; syncBmAssistantClearBtn(); }
     bmAssistantSetMode("listening", finalText ? "Ho capito, elaboro…" : "Ti ascolto…");
     if (finalText) {
       bmAssistantState.permissionKnown = true;
       stopBmRecognition();
+      clearBmAssistantInput(false);
       submitBmAssistantText(finalText.trim(), "voice");
     }
   };
@@ -43998,11 +44007,21 @@ function maybeResumeBmWakeListening() {
   if (bmAudioPlaying && !bmAudioPaused) return;
   bmAssistantMicPermissionGranted().then(ok => { if (ok) startBmWakeListening(false).catch(() => {}); }).catch(() => {});
 }
+function syncBmAssistantClearBtn() {
+  const input = document.getElementById("bmAssistantInput");
+  const btn = document.getElementById("bmAssistantClearBtn");
+  if (btn) btn.disabled = !(input && input.value.trim());
+}
+function clearBmAssistantInput(focus = false) {
+  const input = document.getElementById("bmAssistantInput");
+  if (input) { input.value = ""; if (focus) input.focus(); }
+  syncBmAssistantClearBtn();
+}
 function submitBmAssistantFromInput() {
   const input = document.getElementById("bmAssistantInput");
   const text = input ? input.value.trim() : "";
   if (!text) return;
-  input.value = "";
+  clearBmAssistantInput(false);
   submitBmAssistantText(text, "text");
 }
 function speakBmAssistantText(text) {
@@ -44302,6 +44321,7 @@ async function executeBmAction(actionId, payload = {}) {
     case "insight_prompt":
       openBmAssistantModal();
       document.getElementById("bmAssistantInput").value = "Che cosa dice Perspicacia su ";
+      syncBmAssistantClearBtn();
       document.getElementById("bmAssistantInput").focus();
       return null;
     case "open_ref_text": {
