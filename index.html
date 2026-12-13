@@ -7835,6 +7835,22 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-voice-btn.is-on { background:#ccff00; color:#0a1b33; border-color:#99cc00; }
     .bm-assistant-voice-btn:disabled { opacity:0.38; cursor:not-allowed; }
     .bm-assistant-voicebar .bm-assistant-voice-spacer { flex:1; }
+    /* Tasto Ascolta barra inferiore: acceso giallo/arancione (non azzurro),
+       tre bagliori dorati all'avvio e poi resta acceso arancione. */
+    #ttsChapterBtn.active { color:#ffb300; font-weight:900; }
+    #ttsChapterBtn.active .tab-icon:not(.bm-coin-stage) {
+      background:linear-gradient(135deg,#ffd54f 0%,#ffb300 48%,#ff6d00 100%);
+      color:#3e2723;
+      border:1.5px solid #ffe082;
+      box-shadow:0 0 14px rgba(255,145,0,0.88),0 0 5px rgba(255,213,79,0.95),inset 0 1px 0 rgba(255,255,255,0.55);
+      transform:scale(1.06);
+    }
+    #ttsChapterBtn.active.bm-tts-paused .tab-icon:not(.bm-coin-stage) {
+      background:linear-gradient(135deg,#ffe082 0%,#ffb300 55%,#ff8f00 100%);
+      box-shadow:0 0 10px rgba(255,145,0,0.62),0 0 4px rgba(255,213,79,0.8),inset 0 1px 0 rgba(255,255,255,0.5);
+    }
+    #ttsChapterBtn.bm-gold-flash .tab-icon:not(.bm-coin-stage) { animation:bmDailyBootGoldPill 3.15s ease-in-out 1 both; }
+    #ttsChapterBtn:focus-visible { outline:2px solid #ffd54f; outline-offset:2px; border-radius:12px; }
     .bm-assistant-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     body.bm-paper-on .bm-assistant-msg.is-bm,
     body.bm-paper-on .bm-assistant-source { background: #fffaf0; color: #2b2118; }
@@ -8377,7 +8393,8 @@ body.oled-mode .pub-ref-badge {
   @layer bm-reduced-motion {
     @media (prefers-reduced-motion: reduce) {
       #bmAssistantFab, #bmAssistantFab .splash-box, #bmAssistantFab .splash-box::before,
-      #bmAssistantHeaderBtn, .bm-assistant-action, .bm-assistant-icon-btn {
+      #bmAssistantHeaderBtn, .bm-assistant-action, .bm-assistant-icon-btn,
+      #ttsChapterBtn.bm-gold-flash .tab-icon {
         animation: none; transition: none;
       }
     }
@@ -8960,7 +8977,7 @@ body.oled-mode .pub-ref-badge {
     <span id="bmMpLabel" class="bm-mp-label">Audio</span>
     <button type="button" id="bmMpRateBtn" class="bm-mp-btn pill" onclick="cycleMiniPlayerRate()" title="Cambia velocità di lettura" aria-label="Cambia velocità di lettura">1x</button>
     <button type="button" id="bmMpSleepBtn" class="bm-mp-btn pill" onclick="cycleMiniPlayerSleepTimer()" title="Sleep Timer: Off / Fine capitolo / 15m / 30m" aria-label="Imposta Sleep Timer">💤</button>
-    <button type="button" class="bm-mp-btn" onclick="stopAllAudio()" title="Ferma audio" aria-label="Ferma lettura vocale">✕</button>
+    <button type="button" class="bm-mp-btn" onclick="onMiniPlayerStop()" title="Ferma audio" aria-label="Ferma lettura vocale">✕</button>
   </div>
 
   <!-- Barra Navigazione Inferiore a 7 Strumenti (Dedicata al 100% allo Studio) -->
@@ -8977,7 +8994,7 @@ body.oled-mode .pub-ref-badge {
       <span class="tab-icon bm-coin-stage"><span class="bm-coin-body"><span class="bm-coin-face bm-coin-front"><span class="bm-nav-glyph">📍</span></span><span class="bm-coin-edge" aria-hidden="true"></span><span class="bm-coin-face bm-coin-back" aria-hidden="true"><span class="bm-nav-glyph">⏳</span></span></span></span>
       <span class="bm-dual-label-wrap"><span class="bm-dual-label-a">Dove?</span><span class="bm-dual-label-b" aria-hidden="true">Quando?</span></span>
     </button>
-    <button type="button" class="tab-btn" id="ttsChapterBtn" onpointerdown="onTtsBtnDown(event)" onpointerup="onTtsBtnUp()" onpointerleave="onTtsBtnUp()" onpointercancel="onTtsBtnUp()" oncontextmenu="event.preventDefault()" onclick="onTtsBtnClick(event)" aria-label="Ascolta lettura vocale; tieni premuto per opzioni audio" title="Tocca per avviare/fermare la lettura • Tieni premuto per velocità e opzioni audio">
+    <button type="button" class="tab-btn" id="ttsChapterBtn" onpointerdown="onTtsBtnDown(event)" onpointerup="onTtsBtnUp()" onpointerleave="onTtsBtnUp()" onpointercancel="onTtsBtnUp()" oncontextmenu="event.preventDefault()" onclick="onTtsBtnClick(event)" aria-label="Ascolta lettura vocale; tieni premuto per opzioni audio" title="Tocca per ascoltare, mettere in pausa o riprendere • Tieni premuto per fermare (da fermo: opzioni audio)">
       <span class="tab-icon" id="ttsChapterIcon"><span class="bm-nav-glyph" id="ttsChapterGlyph">🔊</span></span><span id="ttsChapterLabel">Ascolta</span>
     </button>
     <button type="button" class="tab-btn" id="myReadBtn" onpointerdown="onMyReadBtnDown(event)" onpointerup="onMyReadBtnUp()" onpointerleave="onMyReadBtnUp()" onpointercancel="onMyReadBtnUp()" oncontextmenu="event.preventDefault()" onclick="onMyReadBtnClick(event)" aria-label="Mia lettura; tieni premuto per azzerare il segnalibro" title="Tocca per aprire Mia lettura • Tieni premuto per azzerare il segnalibro">
@@ -12063,9 +12080,44 @@ function setTtsChapterBtnContent(icon, label) {
   const btn = document.getElementById("ttsChapterBtn");
   if (btn) {
     const lblTxt = label || "Ascolta";
-    btn.setAttribute("aria-label", `${lblTxt}; tieni premuto per opzioni audio`);
-    btn.setAttribute("aria-pressed", (bmAudioPlaying || bmAudioPaused) ? "true" : "false");
+    if (lblTxt === "Pausa") {
+      btn.setAttribute("aria-label", "Metti in pausa la lettura; tieni premuto per fermare");
+      btn.title = "Tocca per pausa • Tieni premuto per fermare";
+    } else if (lblTxt === "Riprendi") {
+      btn.setAttribute("aria-label", "Riprendi la lettura; tieni premuto per fermare");
+      btn.title = "Tocca per riprendere • Tieni premuto per fermare";
+    } else {
+      btn.setAttribute("aria-label", "Ascolta lettura vocale; tieni premuto per opzioni audio");
+      btn.title = "Tocca per ascoltare, mettere in pausa o riprendere • Tieni premuto per fermare (da fermo: opzioni audio)";
+    }
+    btn.setAttribute("aria-pressed", btn.classList.contains("active") ? "true" : "false");
   }
+}
+
+let bmTtsGoldFlashTimer = null;
+// Stato unico del tasto Ascolta (lettura generale e BM): idle | playing | paused.
+// Tocco breve: Ascolta/Pausa/Riprendi. Tocco lungo: Ferma (da fermo: opzioni audio).
+function syncTtsChapterBtnUI(mode) {
+  const btn = document.getElementById("ttsChapterBtn");
+  if (!btn) return;
+  const wasActive = btn.classList.contains("active");
+  if (mode === "playing" || mode === "paused") {
+    btn.classList.add("active");
+    btn.classList.toggle("bm-tts-paused", mode === "paused");
+    if (mode === "playing" && !wasActive) {
+      btn.classList.remove("bm-gold-flash");
+      void btn.offsetWidth;
+      btn.classList.add("bm-gold-flash");
+      if (bmTtsGoldFlashTimer) clearTimeout(bmTtsGoldFlashTimer);
+      bmTtsGoldFlashTimer = setTimeout(() => { btn.classList.remove("bm-gold-flash"); bmTtsGoldFlashTimer = null; }, 3250);
+    }
+    if (mode === "paused") btn.classList.remove("bm-gold-flash");
+    setTtsChapterBtnContent(mode === "paused" ? "▶️" : "⏸", mode === "paused" ? "Riprendi" : "Pausa");
+    return;
+  }
+  btn.classList.remove("active", "bm-tts-paused", "bm-gold-flash");
+  if (bmTtsGoldFlashTimer) { clearTimeout(bmTtsGoldFlashTimer); bmTtsGoldFlashTimer = null; }
+  setTtsChapterBtnContent("🔊", bmTtsRate !== 1 ? "Ascolta " + bmTtsRate + "x" : "Ascolta");
 }
 
 let bmDailyPillDockedLeft = true;
@@ -26374,6 +26426,7 @@ function resumeAudioFromCurrentPosition() {
 }
 
 function toggleMiniPlayerPauseResume() {
+  if (typeof isBmAssistantTtsActive === "function" && isBmAssistantTtsActive()) { bmHaptic(12); toggleBmAssistantTtsPause(); return; }
   bmHaptic(12);
   if (checkBmAudioSleepExpiration()) return;
   if (bmAudioPaused) {
@@ -26394,11 +26447,7 @@ function toggleMiniPlayerPauseResume() {
   if ("speechSynthesis" in window) {
     try { window.speechSynthesis.cancel(); } catch (e) { console.debug(e); }
   }
-  const btn = document.getElementById("ttsChapterBtn");
-  if (btn) {
-    btn.classList.add("active");
-    setTtsChapterBtnContent("▶️", "Riprendi");
-  }
+  syncTtsChapterBtnUI("paused");
   updateMediaSessionMetadata(bmAudioMediaMeta.title, bmAudioMediaMeta.sub, "paused");
   updateAudioMiniPlayerUI();
   syncStudyModalSpeakBtnUI();
@@ -26476,7 +26525,7 @@ function updateMediaSessionMetadata(titleStr, subtitleStr, playbackState) {
     navigator.mediaSession.setActionHandler("pause", () => {
       if (bmAudioPlaying) toggleMiniPlayerPauseResume();
     });
-    navigator.mediaSession.setActionHandler("stop", () => { stopAllAudio(); });
+    navigator.mediaSession.setActionHandler("stop", () => { if (typeof isBmAssistantTtsActive === "function" && isBmAssistantTtsActive()) stopBmAssistantTts(true); else stopAllAudio(); });
     navigator.mediaSession.setActionHandler("previoustrack", () => {
       if (currentViewContext.type === "bible") {
         if (checkBmAudioSleepExpiration()) return;
@@ -26543,11 +26592,7 @@ function stopAllAudio(preserveSleep = false) {
 
   updateMediaSessionMetadata("", "", false);
   updateAudioMiniPlayerUI();
-  const btn = document.getElementById("ttsChapterBtn");
-  if (btn) {
-    btn.classList.remove("active");
-    setTtsChapterBtnContent("🔊", bmTtsRate !== 1 ? "Ascolta " + bmTtsRate + "x" : "Ascolta");
-  }
+  syncTtsChapterBtnUI("idle");
 }
 
 function onSpeechFinishedSession(sessionId) {
@@ -26753,11 +26798,7 @@ function startQueueSpeech(queueItems, updateMainBtn = true, autoNext = false, me
   updateMediaSessionMetadata(mediaTitle, mediaSub, true);
   updateAudioMiniPlayerUI();
   syncStudyModalSpeakBtnUI();
-  const btn = document.getElementById("ttsChapterBtn");
-  if (updateMainBtn && btn) {
-    btn.classList.add("active");
-    setTtsChapterBtnContent("⏹️", "Ferma");
-  }
+  if (updateMainBtn) syncTtsChapterBtnUI("playing");
   if ("speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
     let idx = 0;
     let nativeOk = false;
@@ -27057,6 +27098,7 @@ function startChapterKaraokeSpeech(startFromVerse = 1, preserveSleep = false) {
 function toggleChapterTTS() {
   cancelBmDualPendingLaunch(true);
   bmHaptic(12);
+  if (typeof isBmAssistantTtsActive === "function" && isBmAssistantTtsActive()) { toggleBmAssistantTtsPause(); return; }
   if (bmAudioPaused) {
     toggleMiniPlayerPauseResume();
     return;
@@ -37886,9 +37928,29 @@ document.getElementById("mainContainer")?.addEventListener("touchend", function(
 }, { passive: true });
 
 // ============================================================================
-// 3. LONG-PRESS SU "🔊 ASCOLTA" (Velocità Voce 0.85x..1.3x & Auto-Capitolo)
+// 3. TASTO "🔊 ASCOLTA" BARRA INFERIORE
+// Tocco breve: Ascolta / Pausa / Riprendi (lettura generale e risposta BM, sincronizzato col modale).
+// Tocco lungo: Ferma; da fermo apre le opzioni audio (velocità, voce, auto-capitolo).
 // ============================================================================
-const bmTtsLP = createLongPressHandlers(() => toggleChapterTTS(), () => { bmChimeHaptic(); openTtsSettingsModal(); }, 550);
+function isBmAssistantTtsActive() {
+  try { return typeof bmAssistantState !== "undefined" && Boolean(bmAssistantState.ttsActive); } catch (_e) { return false; }
+}
+function onTtsChapterShortPress() {
+  if (isBmAssistantTtsActive()) { bmHaptic(12); toggleBmAssistantTtsPause(); return; }
+  if (bmAudioPlaying || bmAudioPaused) { toggleMiniPlayerPauseResume(); return; }
+  toggleChapterTTS();
+}
+function onMiniPlayerStop() {
+  if (isBmAssistantTtsActive()) { stopBmAssistantTts(true); return; }
+  stopAllAudio();
+}
+function onTtsChapterLongPress() {
+  bmChimeHaptic();
+  if (isBmAssistantTtsActive()) { stopBmAssistantTts(true); return; }
+  if (bmAudioPlaying || bmAudioPaused) { stopAllAudio(); return; }
+  openTtsSettingsModal();
+}
+const bmTtsLP = createLongPressHandlers(() => onTtsChapterShortPress(), () => onTtsChapterLongPress(), 550);
 function onTtsBtnDown(ev) { bmTtsLP.down(ev); }
 function onTtsBtnUp() { bmTtsLP.up(); }
 function onTtsBtnClick(ev) { bmTtsLP.click(ev); }
@@ -44164,6 +44226,10 @@ function syncBmAssistantVoiceControls() {
     pauseBtn.setAttribute("aria-label", bmAssistantState.ttsPaused ? "Riprendi la lettura BM" : "Metti in pausa la lettura BM");
   }
   if (stopBtn) stopBtn.disabled = !active;
+  // Barra inferiore sincronizzata col modale BM (stesso stato, scelta libera dei tasti).
+  if (active && typeof syncTtsChapterBtnUI === "function") {
+    syncTtsChapterBtnUI(bmAssistantState.ttsPaused ? "paused" : "playing");
+  }
 }
 function syncBmAssistantClearBtn() {
   const input = document.getElementById("bmAssistantInput");
@@ -44264,12 +44330,14 @@ function stopBmAssistantTts(announce = true) {
   bmAssistantState.ttsIndex = 0;
   if (bmAssistantState.speakingTimer) { clearInterval(bmAssistantState.speakingTimer); bmAssistantState.speakingTimer = null; }
   if (wasActive && typeof stopAllAudio === "function") stopAllAudio();
+  if (typeof syncTtsChapterBtnUI === "function" && !bmAudioPlaying && !bmAudioPaused) syncTtsChapterBtnUI("idle");
   syncBmAssistantVoiceControls();
   if (wasActive && announce && bmAssistantEnabled()) bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Lettura BM fermata");
 }
 function finishBmAssistantTts() {
   bmAssistantState.ttsActive = false;
   bmAssistantState.ttsPaused = false;
+  if (typeof syncTtsChapterBtnUI === "function" && !bmAudioPlaying && !bmAudioPaused) syncTtsChapterBtnUI("idle");
   syncBmAssistantVoiceControls();
   if (bmAssistantEnabled() && bmAssistantState.mode === "speaking") bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Assistente locale · pronto");
 }
@@ -44620,7 +44688,7 @@ async function executeBmAction(actionId, payload = {}) {
     case "open_backup": closeForNative(); openBackupModal(); return null;
     case "toggle_parallel": closeForNative(); toggleParallel(); return null;
     case "toggle_diff": closeForNative(); toggleDiffMode(); return null;
-    case "audio_chapter": closeForNative(); toggleChapterTTS(); return null;
+    case "audio_chapter": closeForNative(); if (bmAssistantState.ttsActive) stopBmAssistantTts(false); toggleChapterTTS(); return null;
     case "audio_verse": closeForNative(); speakSelectedVerse(); return null;
     case "audio_pause": if (bmAssistantState.ttsActive) { toggleBmAssistantTtsPause(); return null; } toggleMiniPlayerPauseResume(); return bmAssistantSay("Audio in pausa o ripreso dal Mini-Player nativo.");
     case "audio_stop": if (bmAssistantState.ttsActive) { stopBmAssistantTts(true); return null; } stopAllAudio(); return bmAssistantSay("Audio fermato.");
