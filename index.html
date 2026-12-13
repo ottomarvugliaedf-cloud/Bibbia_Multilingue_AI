@@ -7848,15 +7848,40 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-voice-btn.is-on { background:#ccff00; color:#0a1b33; border-color:#99cc00; }
     .bm-assistant-voice-btn:disabled { opacity:0.38; cursor:not-allowed; }
     .bm-assistant-voicebar .bm-assistant-voice-spacer { flex:1; }
+    /* Invio BM: freccia tridimensionale, non piatta/bianca: zaffiro con
+       luce speculare, ombra e rilievo coerenti con Apri/Leggi e Ieri/Oggi/Domani. */
+    #bmAssistantSendBtn {
+      position:relative; isolation:isolate; overflow:hidden; color:#ffffff; border:1px solid rgba(132,255,255,0.85);
+      background:linear-gradient(145deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.08) 34%, rgba(0,229,255,0.20) 55%, rgba(0,0,0,0.24) 100%), linear-gradient(160deg, #29b6f6 0%, #1565c0 48%, #0d2f73 100%);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,0.75), inset 0 -7px 12px rgba(0,8,32,0.42), inset 5px 0 10px rgba(255,255,255,0.16), 0 5px 13px rgba(0,4,16,0.52), 0 0 11px rgba(0,229,255,0.38);
+      transition:transform 0.14s ease, box-shadow 0.2s ease, filter 0.2s ease;
+    }
+    #bmAssistantSendBtn::before { content:""; position:absolute; inset:2px; border-radius:9px; border:1px solid rgba(255,255,255,0.34); box-shadow:inset 0 1px 0 rgba(255,255,255,0.55); pointer-events:none; }
+    #bmAssistantSendBtn .bm-send-icon { width:23px; height:23px; display:block; filter:drop-shadow(-1.2px 2px 1.6px rgba(0,4,24,0.72)) drop-shadow(0 0 3px rgba(132,255,255,0.55)); transform:translate(1px,-0.5px); }
+    #bmAssistantSendBtn:not(:disabled):active { transform:translateY(1.4px) scale(0.975); box-shadow:inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -4px 8px rgba(0,8,32,0.48), 0 2px 7px rgba(0,4,16,0.55), 0 0 14px rgba(0,229,255,0.62); }
+    /* Ritorno a BM: pillola discreta quando una pubblicazione è stata aperta
+       dalla scheda; conversazione/scroll restano preservati finché non chiudi con ×. */
+    #bmAssistantReturnBar { position:fixed; right:12px; bottom:calc(88px + env(safe-area-inset-bottom, 0px)); z-index:1460; display:none; align-items:center; gap:6px; }
+    #bmAssistantReturnBar.is-visible { display:flex; }
+    body:has(#bmAudioMiniPlayer.visible) #bmAssistantReturnBar { bottom:calc(150px + env(safe-area-inset-bottom, 0px)); }
+    .bm-assistant-return-btn, .bm-assistant-return-dismiss {
+      border:1px solid rgba(132,255,255,0.8); color:#ffffff; cursor:pointer; font-weight:900;
+      background:linear-gradient(145deg, rgba(255,255,255,0.34), rgba(255,255,255,0.05) 42%, rgba(0,0,0,0.22)), linear-gradient(160deg, #1e88e5, #0d2f73);
+      box-shadow:inset 0 1px 0 rgba(255,255,255,0.65), inset 0 -6px 11px rgba(0,8,32,0.4), 0 7px 18px rgba(0,4,16,0.62), 0 0 13px rgba(0,229,255,0.42);
+      text-shadow:0 1px 2.4px rgba(2,16,44,0.85);
+    }
+    .bm-assistant-return-btn { border-radius:999px; padding:10px 15px; font-size:13.5px; }
+    .bm-assistant-return-dismiss { width:34px; height:34px; border-radius:50%; font-size:16px; line-height:1; }
+    .bm-assistant-return-btn:active, .bm-assistant-return-dismiss:active { transform:translateY(1.2px) scale(0.985); }
     /* Liquid Glass BM: Apri/Leggi/azioni e controlli voce con stessa architettura
        tridimensionale zaffiro dei tasti Ieri/Oggi/Domani (.nav-btn). */
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn) {
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss) {
       position:relative; isolation:isolate; border:none; color:#ffffff; font-weight:850;
       background:var(--bm-lg-specular), var(--bm-lg-sheen), var(--bm-lg-sapphire-caustic), var(--bm-lg-sapphire-refract);
       box-shadow:var(--bm-lg-sapphire-shadow); text-shadow:0 1px 2.4px rgba(2,16,44,0.85);
       transition:transform 0.14s ease, box-shadow 0.2s ease, background 0.2s ease;
     }
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn)::before {
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss)::before {
       content:""; position:absolute; inset:0; box-sizing:border-box; border-radius:inherit; padding:2px;
       background:var(--bm-lg-sapphire-ring);
       -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
@@ -7868,7 +7893,7 @@ body.oled-mode .pub-ref-badge {
       box-shadow:var(--bm-lg-lime-shadow); color:#ffffff; text-shadow:0 1px 2.6px rgba(4,22,4,0.85);
     }
     body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active)::before { background:var(--bm-lg-lime-ring); }
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn):not(:disabled):active { transform:translateY(1.2px) scale(0.985); }
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss):not(:disabled):active { transform:translateY(1.2px) scale(0.985); }
     body.bm-lg-on .bm-assistant-voice-btn:disabled { opacity:0.42; }
     /* Tasto Ascolta barra inferiore: azzurro come approvato, ma distinto dagli
        altri tasti standard: cerchio esterno luminoso, centro scuro, perché è
@@ -8688,7 +8713,7 @@ body.oled-mode .pub-ref-badge {
         color: #3a2e1d;
         margin-top: 2pt;
       }
-      #bmAssistantFab, #bmAssistantHeaderBtn, #bmAssistantModal { display: none; }
+      #bmAssistantFab, #bmAssistantHeaderBtn, #bmAssistantModal, #bmAssistantReturnBar { display: none !important; }
       .bm-ed-colophon {
         margin-top: 14pt;
         padding-top: 7pt;
@@ -25000,9 +25025,12 @@ function confirmResetNavHistory() {
 }
 
 function getBackBtnHtml() {
-  if (!navHistory.length) return "";
+  const bmReturnHtml = (typeof bmAssistantReturnPending === "function" && bmAssistantReturnPending())
+    ? `<button type="button" class="nav-btn bm-return-to-assistant-btn" onclick="restoreBmAssistantFromNative()" title="Torna alla scheda BM, conversazione e posizione preservate">↩ Torna a BM</button>`
+    : "";
+  if (!navHistory.length) return bmReturnHtml;
   const lastNav = navHistory[navHistory.length - 1];
-  return `<button type="button" class="nav-btn bm-back-history-btn" onpointerdown="onBackBtnDown(event)" onpointerup="onBackBtnUp()" onpointerleave="onBackBtnUp()" onpointercancel="onBackBtnUp()" oncontextmenu="event.preventDefault()" onclick="onBackBtnClick(event)" title="Tocca per tornare indietro • Tieni premuto per il Filo di Arianna (cronologia studio)">⬅️ ${escapeHtml(lastNav.label)}</button>`;
+  return bmReturnHtml + `<button type="button" class="nav-btn bm-back-history-btn" onpointerdown="onBackBtnDown(event)" onpointerup="onBackBtnUp()" onpointerleave="onBackBtnUp()" onpointercancel="onBackBtnUp()" oncontextmenu="event.preventDefault()" onclick="onBackBtnClick(event)" title="Tocca per tornare indietro • Tieni premuto per il Filo di Arianna (cronologia studio)">⬅️ ${escapeHtml(lastNav.label)}</button>`;
 }
 
 function buildCurrentHistorySnapshot(targetBookId = null, targetCh = null, explicitVerse = null) {
@@ -39314,6 +39342,15 @@ function onBmExitChoice(shouldExit, btnEl) {
       }
       return;
     }
+    if (typeof bmAssistantReturnPending === "function" && bmAssistantReturnPending()) {
+      // Apertura partita da BM: Indietro Android riporta alla scheda BM
+      // (chiudendo eventuali overlay della pubblicazione), non all'uscita.
+      if (typeof restoreBmAssistantFromNative === "function" && restoreBmAssistantFromNative()) {
+        bmHaptic(10);
+        armBmBackGuard(true);
+        return;
+      }
+    }
     const closedOverlay = closeTopmostBmOverlay(true);
     if (closedOverlay) {
       if (closedOverlay !== "zen") bmHaptic(10);
@@ -43805,6 +43842,7 @@ const bmAssistantState = {
   permissionKnown: false,
   permissionDenied: false,
   modalOpen: false,
+  returnPending: false, returnScrollTop: 0, returnDragX: 0, returnDragY: 0,
   voiceRepliesSession: false, // Voce BM: solo sessione, mai persistita; No a avvio/chiusura/background
   fabVisible: false,
   welcomed: false,
@@ -44008,7 +44046,7 @@ function ensureBmAssistantDom() {
     fab.id = "bmAssistantFab";
     fab.setAttribute("aria-label", "BM assistente di studio");
     fab.innerHTML = `<span class="splash-box" aria-hidden="true"><span class="splash-text">BM</span></span>`;
-    fab.addEventListener("click", () => { bmAssistantState.userActivated = true; openBmAssistantModal(); });
+    fab.addEventListener("click", () => { bmAssistantState.userActivated = true; if (!restoreBmAssistantFromNative()) openBmAssistantModal(); });
     document.body.appendChild(fab);
   }
   if (!document.getElementById("bmAssistantModal")) {
@@ -44041,10 +44079,19 @@ function ensureBmAssistantDom() {
           <textarea id="bmAssistantInput" rows="1" aria-label="Scrivi a BM" placeholder="Scrivi o detta a BM"></textarea>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>🧽</button>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM">🎙️</button>
-          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia">➤</button>
+          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia"><svg class="bm-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="bmSendPlaneGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.45" stop-color="#b3e5fc"/><stop offset="1" stop-color="#4fc3f7"/></linearGradient></defs><path d="M21.9 2.1 10.7 13.3M21.9 2.1 15.2 21.5l-4.5-8.2L2.5 8.8Z" fill="url(#bmSendPlaneGrad)" stroke="rgba(224,251,255,0.95)" stroke-width="1.15" stroke-linejoin="round"/></svg></button>
         </div>
         <span class="bm-assistant-live" id="bmAssistantLive" aria-live="polite"></span>
       </div>`;
+    if (!document.getElementById("bmAssistantReturnBar")) {
+      const bar = document.createElement("div");
+      bar.id = "bmAssistantReturnBar";
+      bar.innerHTML = `<button type="button" class="bm-assistant-return-btn" id="bmAssistantReturnBtn" aria-label="Torna alla scheda BM">↩ Torna a BM</button><button type="button" class="bm-assistant-return-dismiss" id="bmAssistantReturnDismissBtn" aria-label="Chiudi il ritorno a BM" title="Non tornare a BM">×</button>`;
+      document.body.appendChild(bar);
+      document.getElementById("bmAssistantReturnBtn")?.addEventListener("click", () => restoreBmAssistantFromNative());
+      document.getElementById("bmAssistantReturnDismissBtn")?.addEventListener("click", () => dismissBmAssistantReturn());
+      syncBmAssistantReturnBar();
+    }
     if (window.visualViewport && !bmAssistantState.viewportBound) {
       bmAssistantState.viewportBound = true;
       window.visualViewport.addEventListener("resize", syncBmAssistantViewport, { passive: true });
@@ -44105,7 +44152,8 @@ function ensureBmAssistantDom() {
 function removeBmAssistantDom() {
   bmAssistantState.modalOpen = false;
   bmAssistantState.fabVisible = false;
-  ["bmAssistantHeaderBtn", "bmAssistantFab", "bmAssistantModal"].forEach(id => document.getElementById(id)?.remove());
+  bmAssistantState.returnPending = false;
+  ["bmAssistantHeaderBtn", "bmAssistantFab", "bmAssistantModal", "bmAssistantReturnBar"].forEach(id => document.getElementById(id)?.remove());
 }
 function syncBmAssistantUi() {
   if (!bmAssistantEnabled()) {
@@ -44154,20 +44202,22 @@ function callBmAssistant(fromGesture = false) {
   bmAssistantState.userActivated = true;
   ensureBmAssistantDom();
   bmAssistantState.fabVisible = true;
-  openBmAssistantModal(); // microfono a riposo: parte solo toccando 🎙️
+  if (!restoreBmAssistantFromNative()) openBmAssistantModal(); // microfono a riposo: parte solo toccando 🎙️
 }
-function openBmAssistantModal() {
+function openBmAssistantModal(options = {}) {
   if (!bmAssistantEnabled()) return;
   ensureBmAssistantDom();
   const modal = document.getElementById("bmAssistantModal");
   if (!modal) return;
   if (!bmAssistantState.modalOpen) bmSaveOverlayFocus("bmAssistantModal");
+  const preserve = options.preserve === true;
   bmAssistantState.modalOpen = true;
   bmAssistantState.fabVisible = false;
   modal.style.display = "flex";
-  bmAssistantState.dragX = 0; bmAssistantState.dragY = 0;
+  if (!preserve) { bmAssistantState.dragX = 0; bmAssistantState.dragY = 0; }
   const card0 = modal.querySelector(".bm-assistant-card");
-  if (card0) { card0.style.setProperty("--bm-assistant-drag-x", "0px"); card0.style.setProperty("--bm-assistant-drag-y", "0px"); }
+  if (card0) { card0.style.setProperty("--bm-assistant-drag-x", (bmAssistantState.dragX || 0) + "px"); card0.style.setProperty("--bm-assistant-drag-y", (bmAssistantState.dragY || 0) + "px"); }
+  syncBmAssistantReturnBar();
   syncBmAssistantViewport();
   if (bmAssistantState.recognitionMode !== "command") stopBmRecognition();
   bmAssistantSetMode("modal", (bmOnlineReady() ? "Online gratuito attivo" : "Assistente locale") + " · microfono a riposo, tocca 🎙️ per parlare");
@@ -44184,9 +44234,63 @@ function openBmAssistantModal() {
     });
   }
   const input = document.getElementById("bmAssistantInput");
-  bmFocusOverlayElement(modal, input);
+  if (preserve) {
+    const box = document.getElementById("bmAssistantMessages");
+    if (box) requestAnimationFrame(() => { box.scrollTop = bmAssistantState.returnScrollTop || 0; });
+    bmFocusOverlayElement(modal, document.getElementById("bmAssistantCloseBtn"));
+  } else {
+    bmFocusOverlayElement(modal, input);
+  }
+}
+function bmAssistantReturnPending() {
+  return Boolean(typeof bmAssistantState !== "undefined" && bmAssistantState.returnPending && bmAssistantEnabled());
+}
+function syncBmAssistantReturnBar() {
+  const bar = document.getElementById("bmAssistantReturnBar");
+  if (bar) bar.classList.toggle("is-visible", bmAssistantReturnPending() && !bmAssistantState.modalOpen);
+}
+function suspendBmAssistantForNative() {
+  if (!bmAssistantState.modalOpen) { syncBmAssistantReturnBar(); return false; }
+  const box = document.getElementById("bmAssistantMessages");
+  bmAssistantState.returnScrollTop = box ? box.scrollTop : 0;
+  bmAssistantState.returnDragX = bmAssistantState.dragX || 0;
+  bmAssistantState.returnDragY = bmAssistantState.dragY || 0;
+  bmAssistantState.returnPending = true;
+  const modal = document.getElementById("bmAssistantModal");
+  if (modal) modal.style.display = "none";
+  bmAssistantState.modalOpen = false;
+  bmAssistantState.fabVisible = false;
+  stopBmRecognition();
+  bmAssistantSetMode("idle", "BM in attesa · Torna a BM per riprendere la conversazione");
+  syncBmAssistantReturnBar();
+  return true;
+}
+function dismissBmAssistantReturn() {
+  bmAssistantState.returnPending = false;
+  resetBmVoiceRepliesSession();
+  syncBmAssistantReturnBar();
+  bmAssistantSetMode("idle", "Assistente locale · pronto");
+}
+function restoreBmAssistantFromNative() {
+  if (!bmAssistantReturnPending()) return false;
+  // Chiudi overlay della pubblicazione aperti sopra la vista (Cartine, Dove/Quando,
+  // riferimenti, impostazioni, note): la scheda BM torna in primo piano intatta.
+  try {
+    for (const o of BM_OVERLAY_STACK) {
+      if (["bmExitModal", "bmSelectModal", "bmAssistantModal"].includes(o.id)) continue;
+      if (o.isOpen()) o.close();
+    }
+  } catch (_e) {}
+  bmAssistantState.returnPending = false;
+  bmAssistantState.dragX = bmAssistantState.returnDragX || 0;
+  bmAssistantState.dragY = bmAssistantState.returnDragY || 0;
+  syncBmAssistantReturnBar();
+  openBmAssistantModal({ preserve: true });
+  return true;
 }
 function closeBmAssistantModal() {
+  bmAssistantState.returnPending = false;
+  syncBmAssistantReturnBar();
   const modal = document.getElementById("bmAssistantModal");
   if (modal) modal.style.display = "none";
   resetBmVoiceRepliesSession(); // chiusura scheda: torna Voce: No e ferma la lettura
@@ -44763,7 +44867,7 @@ function bmAssistantStripCommand(text, patterns) {
 async function executeBmAction(actionId, payload = {}, btn = null) {
   if (!bmAssistantEnabled()) return null;
   const token = bmAssistantState.token;
-  const closeForNative = () => { if (bmAssistantState.modalOpen) closeBmAssistantModal(); };
+  const closeForNative = () => { suspendBmAssistantForNative(); };
   switch (actionId) {
     case "help":
       openBmAssistantModal();
