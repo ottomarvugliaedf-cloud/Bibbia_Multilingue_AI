@@ -7794,7 +7794,7 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-msg.is-user { align-self: flex-end; background: #1565c0; color: #fff; border-bottom-right-radius: 4px; }
     .bm-assistant-msg.is-bm { align-self: flex-start; background: var(--bg-main); color: var(--text-main); border: 1px solid var(--border-color); border-bottom-left-radius: 4px; }
     .bm-assistant-msg.is-system { align-self: stretch; max-width: 100%; background: rgba(255,213,79,0.12); border: 1px solid rgba(255,213,79,0.5); color: var(--text-main); }
-    .bm-assistant-synthesis { margin-bottom: 8px; }
+    .bm-assistant-synthesis { margin-bottom: 8px; white-space: pre-line; }
     .bm-assistant-source {
       margin-top: 8px; padding: 9px 10px; border-radius: 10px;
       background: var(--surface-base, var(--bg-card)); border: 1px solid var(--border-subtle, var(--border-color));
@@ -7835,6 +7835,28 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-voice-btn.is-on { background:#ccff00; color:#0a1b33; border-color:#99cc00; }
     .bm-assistant-voice-btn:disabled { opacity:0.38; cursor:not-allowed; }
     .bm-assistant-voicebar .bm-assistant-voice-spacer { flex:1; }
+    /* Liquid Glass BM: Apri/Leggi/azioni e controlli voce con stessa architettura
+       tridimensionale zaffiro dei tasti Ieri/Oggi/Domani (.nav-btn). */
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn) {
+      position:relative; isolation:isolate; border:none; color:#ffffff; font-weight:850;
+      background:var(--bm-lg-specular), var(--bm-lg-sheen), var(--bm-lg-sapphire-caustic), var(--bm-lg-sapphire-refract);
+      box-shadow:var(--bm-lg-sapphire-shadow); text-shadow:0 1px 2.4px rgba(2,16,44,0.85);
+      transition:transform 0.14s ease, box-shadow 0.2s ease, background 0.2s ease;
+    }
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn)::before {
+      content:""; position:absolute; inset:0; box-sizing:border-box; border-radius:inherit; padding:2px;
+      background:var(--bm-lg-sapphire-ring);
+      -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite:xor; mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite:exclude;
+      z-index:1; pointer-events:none;
+    }
+    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-voice-btn.is-on) {
+      background:var(--bm-lg-lime-specular), var(--bm-lg-lime-sheen), var(--bm-lg-lime-caustic), var(--bm-lg-lime-refract);
+      box-shadow:var(--bm-lg-lime-shadow); color:#ffffff; text-shadow:0 1px 2.6px rgba(4,22,4,0.85);
+    }
+    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-voice-btn.is-on)::before { background:var(--bm-lg-lime-ring); }
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn):not(:disabled):active { transform:translateY(1.2px) scale(0.985); }
+    body.bm-lg-on .bm-assistant-voice-btn:disabled { opacity:0.42; }
     /* Tasto Ascolta barra inferiore: acceso giallo/arancione (non azzurro),
        tre bagliori dorati all'avvio e poi resta acceso arancione. */
     #ttsChapterBtn.active { color:#ffb300; font-weight:900; }
@@ -44762,7 +44784,15 @@ function bmAssistantExtractiveSynthesis(query, sources) {
     if (best && bestScore > 12) picks.push(`• ${bmAssistantPlain(best, 300)} [${src.title || src.label}]`);
     if (picks.length >= 3) break;
   }
-  return picks.length ? "Sintesi estrattiva BM (solo frasi dalle fonti sotto, citate):\n" + picks.join("\n") : "";
+  return picks.length ? "Sintesi estrattiva BM (solo frasi dalle fonti sotto, citate): " + picks.join("\n") : "";
+}
+function bmAssistantSynthesisSpeechText(extractive) {
+  return bmAssistantPlain(String(extractive || "")
+    .replace(/^Sintesi estrattiva BM \(solo frasi dalle fonti sotto, citate\):\s*/, "Dalle fonti locali. ")
+    .replace(/^•\s*/gm, "")
+    .replace(/\s*\[([^\]]+)\]/g, ", riferimento $1.")
+    .replace(/\.\s*,/g, ",")
+    .replace(/\s+/g, " "), 650);
 }
 function bmAssistantDictationPunctuation(text) {
   return String(text || "")
@@ -44929,7 +44959,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   bmAssistantSetMode("modal", "Risposta da fonti locali");
   return bmAssistantSay(synthesis + onlineNote, uniqueSources, {
     speak: options.speak,
-    speakText: extractive ? bmAssistantPlain(extractive, 650) : `Ho trovato ${uniqueSources.length} riscontri locali. Il primo è ${uniqueSources[0].title || uniqueSources[0].label}.`,
+    speakText: extractive ? bmAssistantSynthesisSpeechText(extractive) : `Ho trovato ${uniqueSources.length} riscontri locali. Il primo è ${uniqueSources[0].title || uniqueSources[0].label}.`,
     actions: [bmAssistantActionButton("Leggi tutto", "speak_last", {}), bmAssistantActionButton("Confronta Perspicacia", "study_source", { source:"insight" }), bmAssistantActionButton("Confronta Tutta la Scrittura", "study_source", { source:"si" })]
   });
 }
