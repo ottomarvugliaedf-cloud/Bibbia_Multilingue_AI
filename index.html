@@ -7813,6 +7813,14 @@ body.oled-mode .pub-ref-badge {
       border-radius: 999px; padding: 7px 11px; font-size: 12.5px; font-weight: 800; cursor: pointer;
     }
     .bm-assistant-action.is-confirm { background: #ccff00; color: #0a1b33; border-color: #99cc00; }
+    /* Regola illuminazione BM: persistente solo per stato/sezione corrente
+       (Voce Sì, microfono in ascolto, Leggi tutto in lettura/pausa, sezione
+       Confronta corrente); lampo breve per azioni istantanee (Apri/Leggi);
+       nessuna illuminazione persistente per Conferma/Annulla/Ferma/Pulisci/Chiudi. */
+    .bm-assistant-action.is-active, .bm-assistant-voice-btn.is-active { background:#ccff00; color:#0a1b33; border-color:#99cc00; box-shadow:0 0 12px rgba(204,255,0,0.75); }
+    .bm-assistant-action.is-flash, .bm-assistant-voice-btn.is-flash, .bm-assistant-icon-btn.is-flash { filter:brightness(1.65); box-shadow:0 0 14px rgba(0,229,255,0.9); }
+    .bm-assistant-icon-btn:active, .bm-assistant-close:active, .bm-assistant-voice-btn:active { filter:brightness(1.5); }
+    .bm-assistant-source.is-current-section { border-color:#00e5ff; box-shadow:0 0 0 2px rgba(0,229,255,0.55), 0 0 16px rgba(0,229,255,0.35); }
     .bm-assistant-card { border-radius: 18px; }
     .bm-assistant-messages { background: color-mix(in srgb, var(--bg-main) 72%, transparent); }
     .bm-assistant-action { box-shadow: inset 0 1px 0 rgba(255,255,255,0.22), 0 3px 10px rgba(0,0,0,0.28); }
@@ -7855,11 +7863,11 @@ body.oled-mode .pub-ref-badge {
       -webkit-mask-composite:xor; mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite:exclude;
       z-index:1; pointer-events:none;
     }
-    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-voice-btn.is-on) {
+    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active) {
       background:var(--bm-lg-lime-specular), var(--bm-lg-lime-sheen), var(--bm-lg-lime-caustic), var(--bm-lg-lime-refract);
       box-shadow:var(--bm-lg-lime-shadow); color:#ffffff; text-shadow:0 1px 2.6px rgba(4,22,4,0.85);
     }
-    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-voice-btn.is-on)::before { background:var(--bm-lg-lime-ring); }
+    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active)::before { background:var(--bm-lg-lime-ring); }
     body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn):not(:disabled):active { transform:translateY(1.2px) scale(0.985); }
     body.bm-lg-on .bm-assistant-voice-btn:disabled { opacity:0.42; }
     /* Tasto Ascolta barra inferiore: azzurro come approvato, ma distinto dagli
@@ -43891,14 +43899,16 @@ function bmAssistantSetMode(mode, statusText = "") {
 }
 function bmAssistantActionButton(label, actionId, payload = {}, confirm = false) {
   const seq = ++bmAssistantState.actionSeq;
-  bmAssistantState.actions.set("ui:" + seq, { id: "ui:" + seq, level: confirm ? "yellow" : "green", run: () => executeBmAction(actionId, payload) });
+  bmAssistantState.actions.set("ui:" + seq, { id: "ui:" + seq, level: confirm ? "yellow" : "green", run: btn => executeBmAction(actionId, payload, btn) });
   while (bmAssistantState.actions.size > 120) bmAssistantState.actions.delete(bmAssistantState.actions.keys().next().value);
-  return `<button type="button" class="bm-assistant-action${confirm ? " is-confirm" : ""}" data-bm-action="ui:${seq}">${escapeHtml(label)}</button>`;
+  const stateful = actionId === "speak_last" || actionId === "study_source";
+  return `<button type="button" class="bm-assistant-action${confirm ? " is-confirm" : ""}" data-bm-action="ui:${seq}" data-bm-kind="${escapeHtml(actionId)}"${payload && payload.source ? ` data-bm-source="${escapeHtml(payload.source)}"` : ""}${stateful ? ` aria-pressed="false"` : ""}>${escapeHtml(label)}</button>`;
 }
 function bmAssistantSourceCard(source) {
   if (!source) return "";
   const actions = Array.isArray(source.actions) ? source.actions.join("") : "";
-  return `<div class="bm-assistant-source"><div class="bm-assistant-source-label">${escapeHtml(source.label || "Fonte locale")}</div>${source.title ? `<div class="bm-assistant-source-title">${escapeHtml(source.title)}</div>` : ""}${source.text ? `<div class="bm-assistant-source-text">${escapeHtml(source.text)}</div>` : ""}${actions ? `<div class="bm-assistant-actions">${actions}</div>` : ""}</div>`;
+  const kind = source.kind || (/Perspicacia/i.test(source.label||"") ? "insight" : /Tutta la Scrittura/i.test(source.label||"") ? "si" : /Cartine/i.test(source.label||"") ? "maps" : /Cronologia/i.test(source.label||"") ? "chrono" : /online/i.test(source.label||"") ? "online" : "bi12");
+  return `<div class="bm-assistant-source" data-bm-source-kind="${escapeHtml(kind)}"><div class="bm-assistant-source-label">${escapeHtml(source.label || "Fonte locale")}</div>${source.title ? `<div class="bm-assistant-source-title">${escapeHtml(source.title)}</div>` : ""}${source.text ? `<div class="bm-assistant-source-text">${escapeHtml(source.text)}</div>` : ""}${actions ? `<div class="bm-assistant-actions">${actions}</div>` : ""}</div>`;
 }
 function bmAssistantAppendMessage(role, html, plainForTurn = "", options = {}) {
   const box = document.getElementById("bmAssistantMessages");
@@ -43907,7 +43917,15 @@ function bmAssistantAppendMessage(role, html, plainForTurn = "", options = {}) {
   el.className = "bm-assistant-msg " + (role === "user" ? "is-user" : role === "system" ? "is-system" : "is-bm");
   el.innerHTML = html;
   box.appendChild(el);
-  if (options.scrollToStart) {
+  if (options.scrollToSource) {
+    const alignSource = () => {
+      const card = el.querySelector(`[data-bm-source-kind="${options.scrollToSource}"]`);
+      if (!card) { box.scrollTop = Math.max(0, el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6); return; }
+      box.scrollTop = Math.max(0, card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6);
+      bmAssistantMarkCurrentSection(el, options.scrollToSource);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(alignSource));
+  } else if (options.scrollToStart) {
     // Una sola volta, all'arrivo della risposta: inizio risposta/Sintesi in alto,
     // così display e lettura vocale coincidono. Nessun ri-scroll successivo:
     // se l'utente scorre a mano durante la lettura, la vista resta dov'è.
@@ -43930,9 +43948,33 @@ function bmAssistantSay(text, sources = [], options = {}) {
   const synthesis = text ? `<div class="bm-assistant-synthesis">${escapeHtml(text)}</div>` : "";
   const cards = (sources || []).map(bmAssistantSourceCard).join("");
   const actions = Array.isArray(options.actions) && options.actions.length ? `<div class="bm-assistant-actions">${options.actions.join("")}</div>` : "";
-  bmAssistantAppendMessage(options.system ? "system" : "bm", origin + synthesis + cards + actions, text, { scrollToStart: !options.system });
+  const element = bmAssistantAppendMessage(options.system ? "system" : "bm", origin + synthesis + cards + actions, text, { scrollToStart: !options.system && !options.focusSource, scrollToSource: options.focusSource || "" });
   if (options.speakForce || (options.speak && bmVoiceRepliesEnabled())) speakBmAssistantText(options.speakText || text);
-  return { message: text, sources };
+  return { message: text, sources, element };
+}
+function bmAssistantMarkCurrentSection(msgEl, kind) {
+  if (!msgEl) return null;
+  let first = null;
+  msgEl.querySelectorAll("[data-bm-source-kind]").forEach(card => {
+    const current = card.getAttribute("data-bm-source-kind") === kind;
+    card.classList.toggle("is-current-section", current);
+    if (current && !first) first = card;
+  });
+  msgEl.querySelectorAll('[data-bm-kind="study_source"]').forEach(btn => {
+    const current = btn.getAttribute("data-bm-source") === kind;
+    btn.classList.toggle("is-active", current);
+    btn.setAttribute("aria-pressed", current ? "true" : "false");
+  });
+  return first;
+}
+function bmAssistantScrollToSection(btn, kind) {
+  const msgEl = btn && btn.closest ? btn.closest(".bm-assistant-msg") : null;
+  const box = document.getElementById("bmAssistantMessages");
+  if (!msgEl || !box) return false;
+  const card = bmAssistantMarkCurrentSection(msgEl, kind);
+  if (!card) return false;
+  box.scrollTo({ top: Math.max(0, card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6), behavior: "smooth" });
+  return true;
 }
 function syncBmAssistantViewport() {
   const modal = document.getElementById("bmAssistantModal");
@@ -44049,7 +44091,14 @@ function ensureBmAssistantDom() {
       const btn = ev.target.closest ? ev.target.closest("[data-bm-action]") : null;
       if (!btn) return;
       const action = bmAssistantState.actions.get(btn.getAttribute("data-bm-action"));
-      if (action && typeof action.run === "function") Promise.resolve(action.run()).catch(err => bmAssistantHandleError(err));
+      if (!action || typeof action.run !== "function") return;
+      const kind = btn.getAttribute("data-bm-kind") || "";
+      // Lampo breve solo azioni istantanee; stati persistenti gestiti da sync/scroll;
+      // conferma/annulla nessuna illuminazione fuorviante oltre :active.
+      if (!["speak_last","study_source","cancel_confirm"].includes(kind) && !btn.classList.contains("is-confirm")) {
+        btn.classList.add("is-flash"); setTimeout(() => btn.classList.remove("is-flash"), 450);
+      }
+      Promise.resolve(action.run(btn)).catch(err => bmAssistantHandleError(err));
     });
   }
 }
@@ -44313,6 +44362,12 @@ function syncBmAssistantVoiceControls() {
     pauseBtn.setAttribute("aria-label", bmAssistantState.ttsPaused ? "Riprendi la lettura BM" : "Metti in pausa la lettura BM");
   }
   if (stopBtn) stopBtn.disabled = !active;
+  if (pauseBtn) { pauseBtn.classList.toggle("is-active", active && bmAssistantState.ttsPaused); pauseBtn.setAttribute("aria-pressed", active && bmAssistantState.ttsPaused ? "true" : "false"); }
+  document.querySelectorAll('[data-bm-kind="speak_last"]').forEach(btn => {
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+    btn.textContent = active ? (bmAssistantState.ttsPaused ? "▶ Riprendi lettura" : "⏸ In lettura") : "Leggi tutto";
+  });
   // Barra inferiore sincronizzata col modale BM (stesso stato, scelta libera dei tasti).
   if (active && typeof syncTtsChapterBtnUI === "function") {
     syncTtsChapterBtnUI(bmAssistantState.ttsPaused ? "paused" : "playing");
@@ -44705,7 +44760,7 @@ function bmAssistantStripCommand(text, patterns) {
   patterns.forEach(re => { out = out.replace(re, " "); });
   return out.replace(/\s+/g, " ").replace(/^[,;:.-]+|[,;:.-]+$/g, "").trim();
 }
-async function executeBmAction(actionId, payload = {}) {
+async function executeBmAction(actionId, payload = {}, btn = null) {
   if (!bmAssistantEnabled()) return null;
   const token = bmAssistantState.token;
   const closeForNative = () => { if (bmAssistantState.modalOpen) closeBmAssistantModal(); };
@@ -44745,8 +44800,16 @@ async function executeBmAction(actionId, payload = {}) {
     case "open_books": closeForNative(); showBooksView(); return null;
     case "open_reading": closeForNative(); openBibleTabFromMenu(); return null;
     case "open_daily": closeForNative(); showDailyTextView(Number(payload.offset) || 0); return null;
-    case "speak_last": speakBmAssistantText(bmAssistantState.lastAnswerText || "Non ho ancora una risposta da leggere."); return null;
-    case "study_source": return bmAssistantStudyAnswer(bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic || bmAssistantState.lastQuery, ++bmAssistantState.token, { source: payload.source, speak: payload.speak });
+    case "speak_last":
+      if (bmAssistantState.ttsActive) { toggleBmAssistantTtsPause(); return null; }
+      speakBmAssistantText(bmAssistantState.lastAnswerText || "Non ho ancora una risposta da leggere."); syncBmAssistantVoiceControls(); return null;
+    case "study_source":
+      // Se la sezione è già in questa risposta, scorri lì nel modale (niente
+      // rigenerazione, niente salto alla Sintesi): da lì Apri in Perspicacia /
+      // Apri in Tutta la Scrittura porta all'opera. Solo se assente, cerca e
+      // atterra direttamente sulla sezione richiesta.
+      if (btn && bmAssistantScrollToSection(btn, payload.source)) return null;
+      return bmAssistantStudyAnswer(bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic || bmAssistantState.lastQuery, ++bmAssistantState.token, { source: payload.source, speak: payload.speak, focusSource: payload.source });
     case "open_search_query": {
       closeForNative(); showSearchView();
       setTimeout(() => { const input = document.getElementById("searchInput"); if (input && payload.query) { input.value = payload.query; input.dispatchEvent(new Event("input", { bubbles:true })); } }, 80);
@@ -45066,7 +45129,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   bmAssistantState.lastAnswerText = synthesis + onlineNote + "\n" + uniqueSources.map(x => `${x.title || x.label}: ${x.text || ""}`).join("\n");
   bmAssistantSetMode("modal", origin.kind === "online" ? `Risposta online gratuita · ${online.provider} + locale` : "Risposta locale da fonti sul dispositivo");
   return bmAssistantSay(synthesis + onlineNote, uniqueSources, {
-    origin: origin.text, originKind: origin.kind,
+    origin: origin.text, originKind: origin.kind, focusSource: options.focusSource || "",
     speak: options.speak,
     speakText: extractive ? bmAssistantSynthesisSpeechText(extractive) : `Ho trovato ${uniqueSources.length} riscontri locali. Il primo è ${uniqueSources[0].title || uniqueSources[0].label}.`,
     actions: [bmAssistantActionButton("Leggi tutto", "speak_last", {}), bmAssistantActionButton("Confronta Perspicacia", "study_source", { source:"insight" }), bmAssistantActionButton("Confronta Tutta la Scrittura", "study_source", { source:"si" })]
