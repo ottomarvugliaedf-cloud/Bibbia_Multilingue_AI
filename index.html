@@ -7671,7 +7671,7 @@ body.oled-mode .pub-ref-badge {
     grid-column: span 2;
   }
 
-    /* ===== ASSISTENTE BM — FASE 1 LOCALE (candidata) ===== */
+    /* ===== ASSISTENTE BM — LOCALE E ONLINE GRATUITO ===== */
     #bmAssistantHeaderBtn {
       width: 34px; height: 30px; min-width: 34px; padding: 0;
       display: inline-flex; align-items: center; justify-content: center;
@@ -8998,7 +8998,7 @@ body.oled-mode .pub-ref-badge {
     <div class="bp-vhead">
       <div class="bp-vtitle">
         <div id="bmManualViewerTitle">⚜️ Manuale Ufficiale</div>
-        <div id="bmManualViewerSub">Bibbia Multilingue PRO · 23.7.78 · BM candidata</div>
+        <div id="bmManualViewerSub">Bibbia Multilingue PRO · 23.7.78 v48</div>
       </div>
       <div class="chapter-nav-btns">
         <a id="bmManualPdfLink" class="bp-vbtn bm-manual-pdf-link" href="./manuale.html" target="_blank" rel="noopener noreferrer" title="Apri in scheda Chrome per esportare PDF A4" aria-label="Apri manuale in nuova scheda per esportare PDF">🖨️ PDF</a>
@@ -9043,7 +9043,7 @@ body.oled-mode .pub-ref-badge {
   <div id="bmSettingsDrawer" class="bm-drawer-overlay" role="dialog" aria-modal="true" aria-label="Impostazioni PRO" onpointerdown="onBmBackdropDown(event,'bmSettingsDrawer')" onclick="onBmBackdropClick(event,'bmSettingsDrawer',closeSettingsDrawer)">
     <div class="bm-drawer-panel">
       <div class="bm-drawer-head">
-        <div class="bm-drawer-title"><span>⚙️</span><span>Impostazioni PRO</span><span class="bm-drawer-ver">23.7.78 · BM candidata</span></div>
+        <div class="bm-drawer-title"><span>⚙️</span><span>Impostazioni PRO</span><span class="bm-drawer-ver">23.7.78 v48</span></div>
         <button type="button" class="nav-btn" style="padding:4px 10px;" aria-label="Chiudi Impostazioni" onclick="closeSettingsDrawer()">✕</button>
       </div>
       <div id="bmSettingsDrawerBody" class="bm-drawer-body"></div>
@@ -43837,7 +43837,7 @@ function closeStudyImageLightbox() {
   schedulePendingBmSwUpdateFlush();
 }
 // ============================================================================
-// ASSISTENTE BM — FASE 1 LOCALE (candidata, nessuna API/rete nuova)
+// ASSISTENTE BM — LOCALE E ONLINE GRATUITO (provider ufficiali, fallback locale)
 // Sezione nativa unica: UI generata solo se bmSettings.bmAssistantEnabled.
 // Con master spento non crea header/FAB/modale e non registra ascolto vocale.
 // ============================================================================
@@ -43862,7 +43862,6 @@ const bmAssistantState = {
   lastQuery: "",
   pendingConfirm: null,
   lastTopic: "", lastPlace: "", lastSource: "", lastAnswerText: "", lastStudyQuery: "",
-  turns: [],
   speakingTimer: null,
   ttsText: "", ttsChunks: [], ttsIndex: 0, ttsPaused: false, ttsActive: false,
   actionSeq: 0,
@@ -43926,7 +43925,7 @@ function bmAssistantSetMode(mode, statusText = "") {
   const fab = document.getElementById("bmAssistantFab");
   if (fab) {
     fab.classList.toggle("is-visible", bmAssistantEnabled() && bmAssistantState.fabVisible && !bmAssistantState.modalOpen);
-    fab.classList.toggle("is-listening", mode === "listening" || mode === "wake");
+    fab.classList.toggle("is-listening", mode === "listening");
     fab.classList.toggle("is-thinking", mode === "thinking");
     fab.classList.toggle("is-speaking", mode === "speaking");
     fab.classList.toggle("is-error", mode === "error");
@@ -43986,8 +43985,6 @@ function bmAssistantAppendMessage(role, html, plainForTurn = "", options = {}) {
   } else {
     box.scrollTop = box.scrollHeight;
   }
-  bmAssistantState.turns.push({ role, text: plainForTurn || el.textContent || "", ts: Date.now() });
-  if (bmAssistantState.turns.length > 40) bmAssistantState.turns.splice(0, bmAssistantState.turns.length - 40);
   return el;
 }
 function bmAssistantSay(text, sources = [], options = {}) {
@@ -44078,7 +44075,7 @@ function ensureBmAssistantDom() {
           <span class="splash-box bm-assistant-mark" aria-hidden="true"><span class="splash-text">BM</span></span>
           <div>
             <div class="bm-assistant-title" id="bmAssistantTitle">BM</div>
-            <div class="bm-assistant-status" id="bmAssistantStatus">Assistente locale · candidata BM</div>
+            <div class="bm-assistant-status" id="bmAssistantStatus">Assistente locale · BM</div>
             <div class="bm-assistant-origin-status" id="bmAssistantOriginStatus">🏠 Locale</div>
           </div>
           <button type="button" class="bm-assistant-close" id="bmAssistantCloseBtn" aria-label="Chiudi BM">×</button>
@@ -44385,9 +44382,14 @@ async function startBmRecognition(mode, fromGesture = false) {
   rec.interimResults = true;
   rec.maxAlternatives = 3;
   if (mode === "command") {
+    if (!bmAssistantState.commandDeadline) bmAssistantState.commandDeadline = Date.now() + 25000;
+    const remaining = bmAssistantState.commandDeadline - Date.now();
+    if (remaining <= 0) { bmAssistantState.recognitionDesired = false; bmAssistantState.commandDeadline = 0; bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo"); return false; }
+    clearTimeout(bmAssistantState.commandTimer);
     bmAssistantState.commandTimer = setTimeout(() => {
-      if (bmAssistantState.recognition === rec) { stopBmRecognition(); bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Assistente locale · pronto"); }
-    }, 25000);
+      bmAssistantState.commandDeadline = 0;
+      if (bmAssistantState.recognition === rec) { stopBmRecognition(); bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo"); }
+    }, remaining);
   }
   rec.onresult = ev => {
     if (!bmAssistantEnabled() || bmAssistantState.recognition !== rec) return;
@@ -44449,6 +44451,7 @@ async function startBmRecognition(mode, fromGesture = false) {
 }
 async function startBmCommandListening(fromGesture = false) {
   if (!bmAssistantEnabled() || !fromGesture) return false; // solo tocco esplicito su 🎙️
+  bmAssistantState.commandDeadline = Date.now() + 25000; // deadline assoluta, i riavvii non la rinnovano
   openBmAssistantModal();
   return startBmRecognition("command", true);
 }
@@ -44806,7 +44809,7 @@ function bmRetrievePersonal(query) {
   const tokens = bmAssistantTokens(query);
   const phraseNorm = bmAssistantNorm(query);
   const notes = (state.notes || []).map(n => ({
-    kind: "note", id: n.id, title: n.ref || "Appunto", text: bmAssistantExcerptAround(n.text || n.verseText || "", tokens, 420),
+    kind: "note", id: n.id, title: n.ref || "Appunto", bookId: n.bookId, chapter: n.chapter, verse: n.verse, text: bmAssistantExcerptAround(n.text || n.verseText || "", tokens, 420),
     score: bmAssistantScoreNorm(bmAssistantNorm([n.ref, n.text, n.verseText, (n.tags || []).join(" ")].join(" ")), tokens, phraseNorm)
   })).filter(x => x.score > 20);
   const bookmarks = (state.bookmarks || []).map(b => ({
@@ -44942,11 +44945,6 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
       // atterra direttamente sulla sezione richiesta.
       if (btn && bmAssistantScrollToSection(btn, payload.source)) return null;
       return bmAssistantStudyAnswer(bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic || bmAssistantState.lastQuery, ++bmAssistantState.token, { source: payload.source, speak: payload.speak, focusSource: payload.source });
-    case "open_search_query": {
-      closeForNative(); showSearchView();
-      setTimeout(() => { const input = document.getElementById("searchInput"); if (input && payload.query) { input.value = payload.query; input.dispatchEvent(new Event("input", { bubbles:true })); } }, 80);
-      return null;
-    }
     case "open_plan": closeForNative(); openReadingPlanModal(); return null;
     case "open_my_reading": closeForNative(); goToMyPersonalReadingNow(); return null;
     case "prev_chapter": closeForNative(); prevChapter(); return null;
@@ -45091,8 +45089,10 @@ function saveBmOnlineKeyFromSettings() {
   alert("Chiave salvata solo su questo telefono. Non entra in backup o repository.");
 }
 function deleteBmOnlineKey() {
+  const label = BM_ONLINE_PROVIDERS[bmOnlineProvider()].label;
+  if (!confirm("Cancello la chiave " + label + " da questo telefono? L'eventuale chiave dell'altro provider resta salvata.")) return;
   try { localStorage.removeItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName); } catch (_e) {}
-  renderSettingsDrawerContent();
+  renderSettingsDrawerContent(); syncBmAssistantOriginStatus();
 }
 function bmOnlineReady() {
   return bmAssistantEnabled() && bmSettings.bmOnlineEnabled === true && navigator.onLine !== false && Boolean(bmOnlineKey());
@@ -45122,14 +45122,15 @@ async function testBmOnlineConnection() {
   if (navigator.onLine === false) { alert("Sei offline: BM resta locale. Riprova con rete attiva."); return; }
   const wasEnabled = bmSettings.bmOnlineEnabled === true;
   bmSettings.bmOnlineEnabled = true;
-  const res = await bmOnlineAsk("Rispondi solo: collegamento BM riuscito.", []);
+  const res = await bmOnlineAsk("Rispondi solo: collegamento BM riuscito.", [], { forceTest: true });
   bmSettings.bmOnlineEnabled = wasEnabled;
   if (res && res.text) alert("Collegamento gratuito riuscito con " + res.provider + ". Ora accendi Potenziamento online gratuito per usarlo nelle domande.");
   else if (res && res.quota) alert("Chiave riconosciuta ma quota gratuita esaurita per ora: BM resta locale, nessun costo.");
   else alert("Collegamento non riuscito: controlla provider, chiave e rete. BM resta locale.");
 }
-async function bmOnlineAsk(query, localSources) {
-  if (!bmOnlineReady()) return null;
+async function bmOnlineAsk(query, localSources, opts = {}) {
+  if (!opts.forceTest && !bmOnlineReady()) return null;
+  if (opts.forceTest && (!bmOnlineKey() || navigator.onLine === false)) return null;
   const providerId = bmOnlineProvider();
   const provider = BM_ONLINE_PROVIDERS[providerId];
   const key = bmOnlineKey();
@@ -45143,13 +45144,13 @@ async function bmOnlineAsk(query, localSources) {
     if (providerId === "groq") {
       res = await fetch(provider.url, { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-        body: JSON.stringify({ model: provider.model, messages: [{ role: "user", content: prompt }], temperature: 0.3, max_tokens: 900 }) });
+        body: JSON.stringify({ model: provider.model, messages: [{ role: "user", content: prompt }], temperature: 0.3, max_tokens: 1600, reasoning_effort: "low" }) });
       data = await res.json().catch(() => ({}));
       text = data && data.choices && data.choices[0] && data.choices[0].message ? String(data.choices[0].message.content || "") : "";
     } else {
       res = await fetch(provider.url, { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 900 } }) });
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: 1600 } }) });
       data = await res.json().catch(() => ({}));
       const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content ? data.candidates[0].content.parts || [] : [];
       text = parts.map(x => x.text || "").join("\n");
@@ -45308,8 +45309,9 @@ async function submitBmAssistantText(rawText, source = "text") {
     if (/^(no|annulla|lascia perdere)$/.test(norm) && bmAssistantState.pendingConfirm) return executeBmAction("cancel_confirm", {});
     if (bmAssistantState.pendingConfirm) bmAssistantState.pendingConfirm = null;
     if (/^(chiudi|chiuditi|basta|grazie|a dopo)$/.test(norm)) { closeBmAssistantModal(); return null; }
-    const compound = text.split(/\s+(?:e poi|poi|inoltre)\s+|;\s*/i).map(x => x.trim()).filter(Boolean);
-    if (compound.length > 1 && compound.length <= 4 && source !== "compound") {
+    const isStudyQuestion = /^(che cosa|cosa|perche|chi|quando|dove|come|spiega|significa|dimmi perche)\b/.test(norm) || /\?\s*$/.test(text) && !/^(apri|leggi|mostra|cerca|vai)\b/.test(norm);
+    const compound = isStudyQuestion ? [text] : text.split(/\s+e poi\s+/i).map(x => x.trim()).filter(Boolean);
+    if (compound.length > 1 && compound.length <= 4 && source !== "compound" && compound.every(x => /^(apri|leggi|mostra|cerca|vai|confronta|salva|evidenzia|ritrova|pausa|ferma|ripeti|approfondisci)\b/i.test(bmAssistantNorm(x)))) {
       let last = null;
       for (const part of compound) last = await submitBmAssistantText(part, "compound");
       return last;
@@ -45336,7 +45338,7 @@ async function submitBmAssistantText(rawText, source = "text") {
       const q = bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic;
       return bmAssistantStudyAnswer(/semplice/.test(norm) ? q + " (spiegazione semplice)" : q, token, { ref: bmAssistantState.lastRef, speak, all: true });
     }
-    if (/^(apri|leggi|mostra) (il )?(primo|secondo|terzo|quarto|quinto) (risultato|passo)?$/.test(norm) && bmAssistantState.lastCandidates.length) {
+    if (/^(?:(apri|leggi|mostra) )?(il )?(primo|secondo|terzo|quarto|quinto) (risultato|passo)$/.test(norm) && bmAssistantState.lastCandidates.length) {
       const ord = { primo:0, secondo:1, terzo:2, quarto:3, quinto:4 };
       const idx = ord[norm.match(/primo|secondo|terzo|quarto|quinto/)[0]] || 0;
       const cand = bmAssistantState.lastCandidates[idx];
@@ -45349,17 +45351,21 @@ async function submitBmAssistantText(rawText, source = "text") {
       if (!personal.length) return bmAssistantSay("Non ho trovato nulla nei tuoi appunti o preferiti locali per questa ricerca.", [], { speak, actions: [bmAssistantActionButton("Apri Appunti", "open_notes", {}), bmAssistantActionButton("Apri Preferiti", "open_saved", {})] });
       return bmAssistantSay("Dai tuoi dati locali (mai inviati online):", personal.map(r => ({ label: r.kind === "note" ? "Tuo appunto locale" : "Tuo preferito locale", title: r.title, text: r.text, actions: r.bookId ? [bmAssistantActionButton("Apri passo", "open_ref", r)] : [bmAssistantActionButton("Apri Appunti", "open_notes", {})] })), { speak });
     }
-    if (/che cosa sai fare|cosa sai fare|aiuto|comandi|help/.test(norm)) return executeBmAction("help", { speak });
-    if (/\b(elimina|cancella|rimuovi|reset|ripristina|formatta)\b/.test(norm) || /importa.*backup|sovrascrivi/.test(norm)) {
+    if (/^(che cosa sai fare|cosa sai fare|aiuto|comandi|help)\??$/.test(norm)) return executeBmAction("help", { speak });
+    if (!isStudyQuestion && (/^(elimina|cancella|rimuovi|reset|ripristina|formatta)\b/.test(norm) || /^(importa|sovrascrivi)\b.*backup/.test(norm))) {
       return bmAssistantSay("Questa è un'azione delicata: non la eseguo a voce o da BM. Ti accompagno alla schermata nativa, dove restano le conferme esistenti.", [], {
         actions: [bmAssistantActionButton("Apri Backup/Moduli", "open_backup", {}), bmAssistantActionButton("Apri Impostazioni", "open_settings", {}), bmAssistantActionButton("Apri Appunti", "open_notes", {})]
       });
     }
-    if (/\b(pausa|riprendi audio|continua audio)\b/.test(norm)) return executeBmAction("audio_pause", {});
+    if (/^(pausa|riprendi audio|continua audio|metti in pausa)\??$/.test(norm)) return executeBmAction("audio_pause", {});
     if (/\b(ferma|stop|silenzio)\b.*\b(audio|lettura|voce)\b/.test(norm) || norm === "stop") return executeBmAction("audio_stop", {});
-    const rateMatch = norm.match(/velocita.*?(\d+(?:[.,]\d+)?)\s*x?/);
+    const rateMatch = /^(imposta |metti )?(la )?velocita\b/.test(norm) ? norm.match(/velocita.*?(\d+(?:[.,]\d+)?)\s*x?/) : null;
     if (rateMatch) return executeBmAction("audio_rate", { rate: Number(rateMatch[1].replace(",", ".")) });
-    if (/leggi|ascolta/.test(norm) && /capitolo/.test(norm)) return executeBmAction("audio_chapter", {});
+    if (/^(leggi|ascolta)\b/.test(norm) && /capitolo/.test(norm)) {
+      const r0 = bmAssistantExtractReference(text);
+      if (r0) return executeBmAction("read_ref", { bookId: r0.bookId, chapter: r0.chapter, verse: parseInt(String(r0.vSpec || "1"), 10) || 1, vSpec: r0.vSpec || "" });
+      return executeBmAction("audio_chapter", {});
+    }
     if (/leggi|ascolta/.test(norm) && /(versetto|questo|selezione)/.test(norm) && !bmAssistantExtractReference(text)) return executeBmAction("audio_verse", {});
     const ref = bmAssistantExtractReference(text);
     if (source === "voice" && ref && !/capitolo|versetto|[:.]/.test(norm)) {
@@ -45392,9 +45398,9 @@ async function submitBmAssistantText(rawText, source = "text") {
       const color = /azzurr|blu/.test(norm) ? "hl-blue" : /verde/.test(norm) ? "hl-green" : /rosa/.test(norm) ? "hl-pink" : /viola/.test(norm) ? "hl-purple" : "hl-yellow";
       return bmAssistantAskConfirm(`Evidenzio ${bmAssistantRefLabel(target)}?`, "confirm_highlight", { ref: target, color });
     }
-    if (/impostazioni|settings/.test(norm)) return executeBmAction("open_settings", {});
-    if (/backup/.test(norm)) return executeBmAction("open_backup", {});
-    if (/moduli|catalogo|importa/.test(norm)) return executeBmAction("open_modules", {});
+    if (/^(apri |mostra |vai a |vai nelle )?(impostazioni|settings)\??$/.test(norm)) return executeBmAction("open_settings", {});
+    if (/^(apri |mostra |vai a )?(backup|backup e moduli)\??$/.test(norm)) return executeBmAction("open_backup", {});
+    if (/^(apri |mostra |vai a )?(moduli|catalogo moduli|importa moduli)\??$/.test(norm)) return executeBmAction("open_modules", {});
     if (/parallelo|affianca|confronta.*version/.test(norm)) return executeBmAction("toggle_parallel", {});
     if (/\bdiff\b|differenze.*version/.test(norm)) return executeBmAction("toggle_diff", {});
     if (/capitolo (successivo|seguente|dopo)|vai avanti|avanti capitolo/.test(norm)) return executeBmAction("next_chapter", {});
@@ -45405,8 +45411,8 @@ async function submitBmAssistantText(rawText, source = "text") {
     if (/scrittura del giorno|testo del giorno/.test(norm)) return executeBmAction("open_daily", {});
     if (/piano di lettura|lettura settimanale|lettura annuale/.test(norm)) return executeBmAction("open_plan", {});
     if (/mia lettura|riprendi.*lettura|segnalibro personale/.test(norm)) return executeBmAction("open_my_reading", {});
-    if (/preferiti/.test(norm) && !/salva/.test(norm)) return executeBmAction("open_saved", {});
-    if (/appunti|note di studio/.test(norm) && !/cerca|trova/.test(norm)) return executeBmAction("open_notes", {});
+    if (/^(apri |mostra |vai a |vai nei )?(preferiti|miei preferiti)\??$/.test(norm)) return executeBmAction("open_saved", {});
+    if (/^(apri |mostra |vai a |vai negli )?(appunti|note di studio|miei appunti)\??$/.test(norm)) return executeBmAction("open_notes", {});
     if (/^lettura$|apri lettura|torna alla lettura/.test(norm)) return executeBmAction("open_reading", {});
     if (/riferimenti incrociati|passi paralleli/.test(norm)) {
       const target = ref ? { bookId: ref.bookId, chapter: ref.chapter, verse: parseInt(String(ref.vSpec || "1"), 10) || 1 } : bmAssistantCurrentRef();
