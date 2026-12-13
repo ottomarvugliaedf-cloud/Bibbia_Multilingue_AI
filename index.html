@@ -43699,7 +43699,7 @@ function ensureBmAssistantDom() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = "bmAssistantHeaderBtn";
-    btn.innerHTML = BM_GENIE_SVG;
+    btn.textContent = "BM";
     btn.title = "Chiama BM — assistente di studio locale";
     btn.setAttribute("aria-label", "Chiama BM, assistente di studio locale");
     btn.setAttribute("aria-pressed", "false");
@@ -43711,7 +43711,7 @@ function ensureBmAssistantDom() {
     fab.type = "button";
     fab.id = "bmAssistantFab";
     fab.setAttribute("aria-label", "BM assistente di studio");
-    fab.innerHTML = `<span class="bm-genie-disc">${BM_GENIE_SVG}</span>`;
+    fab.innerHTML = `<span class="splash-box" aria-hidden="true"><span class="splash-text">BM</span></span>`;
     fab.addEventListener("click", () => openBmAssistantModal());
     document.body.appendChild(fab);
   }
@@ -43726,7 +43726,7 @@ function ensureBmAssistantDom() {
     modal.innerHTML = `
       <div class="modal-card bm-assistant-card">
         <div class="bm-assistant-head">
-          <span class="splash-box bm-assistant-mark bm-genie-mark" aria-hidden="true">${BM_GENIE_SVG}</span>
+          <span class="splash-box bm-assistant-mark" aria-hidden="true"><span class="splash-text">BM</span></span>
           <div>
             <div class="bm-assistant-title" id="bmAssistantTitle">BM</div>
             <div class="bm-assistant-status" id="bmAssistantStatus">Assistente locale · fase 1 candidata</div>
@@ -43736,8 +43736,8 @@ function ensureBmAssistantDom() {
         <div class="bm-assistant-messages" id="bmAssistantMessages" aria-live="polite"></div>
         <div class="bm-assistant-footer">
           <textarea id="bmAssistantInput" rows="1" aria-label="Scrivi a BM" placeholder="Scrivi o detta: «Apri Giovanni 3:16»"></textarea>
-          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>⌫</button>
-          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM"><svg viewBox="0 0 24 24" width="21" height="21" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="#4fc3f7" stroke="#d4af37" stroke-width="1.4"/><path d="M6 11a6 6 0 0 0 12 0M12 17v4M8.5 21h7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>🧽</button>
+          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM">🎙️</button>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia">➤</button>
         </div>
         <span class="bm-assistant-live" id="bmAssistantLive" aria-live="polite"></span>
@@ -43919,7 +43919,7 @@ async function startBmRecognition(mode, fromGesture = false) {
     let interim = "", finalText = "";
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const res = ev.results[i];
-      const txt = res && res[0] ? String(res[0].transcript || "") : "";
+      const txt = bmAssistantBestTranscript(res);
       if (res.isFinal) finalText += txt + " "; else interim += txt + " ";
     }
     const heard = (finalText || interim).trim();
@@ -44280,6 +44280,20 @@ function bmAssistantSpokenNumbers(text) {
   s = s.replace(/\b(zero|uno|una|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)\b/gi, m => String(units[m.toLowerCase()]));
   return s;
 }
+function bmAssistantBestTranscript(res) {
+  if (!res || !res.length) return "";
+  let best = String(res[0].transcript || ""), bestScore = -1;
+  for (let i = 0; i < res.length; i++) {
+    const txt = String(res[i].transcript || "");
+    const norm = bmAssistantSpokenNumbers(txt.toLowerCase());
+    let score = (res[i].confidence || 0);
+    if (/\b\d{1,3}\s*[:.]\s*\d{1,3}\b/.test(norm)) score += 5;
+    else if (/\b\d{1,3}\s+\d{1,3}\b/.test(norm)) score += 4;
+    else if (/capitolo\s+\d+.*versetto\s+\d+/.test(norm)) score += 5;
+    if (score > bestScore) { bestScore = score; best = txt; }
+  }
+  return best;
+}
 function bmAssistantExtractReference(text) {
   let s = bmAssistantSpokenNumbers(String(text || "").trim());
   s = s.replace(/\b(prima|seconda|terza)\s+(samuele|re|cronache|corinti|tessalonicesi|timoteo|pietro|giovanni)\b/gi, (m, ord, book) => `${ord.toLowerCase() === "prima" ? 1 : ord.toLowerCase() === "seconda" ? 2 : 3} ${book}`);
@@ -44546,6 +44560,22 @@ async function submitBmAssistantText(rawText, source = "text") {
     if (/leggi|ascolta/.test(norm) && /capitolo/.test(norm)) return executeBmAction("audio_chapter", {});
     if (/leggi|ascolta/.test(norm) && /(versetto|questo|selezione)/.test(norm) && !bmAssistantExtractReference(text)) return executeBmAction("audio_verse", {});
     const ref = bmAssistantExtractReference(text);
+    if (source === "voice" && ref && !/capitolo|versetto|[:.]/.test(norm)) {
+      const spoken = bmAssistantSpokenNumbers(text);
+      const amb = spoken.match(/\b(\d{2})\s*$/);
+      if (amb && Number(amb[1]) === Number(ref.chapter) && !ref.vSpec) {
+        const c1 = Number(amb[1][0]), v1 = Number(amb[1][1]);
+        if (c1 > 0 && v1 > 0) {
+          return bmAssistantSay(`Ho sentito “${original}”. Intendi ${getBook(ref.bookId).name} capitolo ${ref.chapter}, oppure ${getBook(ref.bookId).name} ${c1}:${v1}?`, [], {
+            speak,
+            actions: [
+              bmAssistantActionButton(`${getBook(ref.bookId).name} ${c1}:${v1}`, "open_ref", { bookId: ref.bookId, chapter: c1, verse: v1, vSpec: String(v1) }),
+              bmAssistantActionButton(`${getBook(ref.bookId).name} capitolo ${ref.chapter}`, "open_ref", { bookId: ref.bookId, chapter: ref.chapter, verse: 1, vSpec: "1" })
+            ]
+          });
+        }
+      }
+    }
     if (/\b(salva|segna)\b/.test(norm) && /(preferit|segnalibro)/.test(norm)) {
       const target = ref ? { bookId: ref.bookId, chapter: ref.chapter, verse: parseInt(String(ref.vSpec || "1"), 10) || 1 } : bmAssistantCurrentRef();
       return bmAssistantAskConfirm(`Salvo ${bmAssistantRefLabel(target)} nei Preferiti?`, "confirm_save_bookmark", { ref: target });
