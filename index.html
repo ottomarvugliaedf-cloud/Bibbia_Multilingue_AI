@@ -7735,17 +7735,18 @@ body.oled-mode .pub-ref-badge {
     body:has(#bmAudioMiniPlayer.visible) #bmAssistantFab { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
     #bmAssistantModal {
       z-index: 1280;
-      top: var(--bm-assistant-vv-top, 0px);
-      height: var(--bm-assistant-vv-height, 100dvh);
-      align-items: flex-end;
-      padding-top: max(10px, env(safe-area-inset-top, 10px));
-      padding-bottom: max(10px, env(safe-area-inset-bottom, 10px));
+      top: 0; height: 100dvh;
+      align-items: center;
+      padding-top: max(34px, calc(env(safe-area-inset-top, 0px) + 26px));
+      padding-bottom: calc(max(14px, env(safe-area-inset-bottom, 14px)) + var(--bm-assistant-kb, 0px));
+      transition: padding-bottom 0.22s ease;
     }
     .bm-assistant-card {
       display: flex; flex-direction: column; overflow: hidden; padding: 0;
       width: min(560px, 100%); max-width: 560px;
-      height: min(82dvh, 760px, calc(var(--bm-assistant-vv-height, 100dvh) - 20px));
-      max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 20px);
+      height: min(82dvh, 760px, calc(100dvh - var(--bm-assistant-kb, 0px) - 72px));
+      max-height: calc(100dvh - var(--bm-assistant-kb, 0px) - 72px);
+      transition: height 0.22s ease, max-height 0.22s ease;
     }
     .bm-assistant-head {
       display: flex; align-items: center; gap: 10px; padding: 12px 14px;
@@ -7815,7 +7816,7 @@ body.oled-mode .pub-ref-badge {
     @media (max-width: 430px) {
       #bmAssistantHeaderBtn { width: 31px; min-width: 31px; height: 29px; font-size: 11px; }
       .header-controls { gap: 1px; }
-      .bm-assistant-card { height: min(88dvh, 760px, calc(var(--bm-assistant-vv-height, 100dvh) - 20px)); }
+      .bm-assistant-card { height: min(88dvh, 760px, calc(100dvh - var(--bm-assistant-kb, 0px) - 72px)); }
       .bm-assistant-msg { max-width: 96%; }
     }
 
