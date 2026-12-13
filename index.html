@@ -19665,11 +19665,16 @@ let bmSettings = {
   ...(_rawSavedBmSettings && typeof _rawSavedBmSettings === "object" && !Array.isArray(_rawSavedBmSettings) ? _rawSavedBmSettings : {})
 };
 bmSettings.hlLabels = sanitizeHighlightLabelsMap(bmSettings.hlLabels);
+// Sicurezza voce BM: le risposte vocali non sono una preferenza salvata.
+// Un eventuale vecchio "Sì" persistito viene scartato a ogni avvio app:
+// BM parte sempre con Voce: No e si attiva solo esplicitamente in sessione.
+bmSettings.bmVoiceRepliesEnabled = false;
 
 let currentViewContext = { type: "daily", offset: 0 };
 
 function saveBmSettings() {
-  const ok = safeSaveStorage("bm_user_settings_v1", JSON.stringify(bmSettings));
+  // Mai salvare Voce: Sì: in storage resta sempre false (stato solo di sessione).
+  const ok = safeSaveStorage("bm_user_settings_v1", JSON.stringify({ ...bmSettings, bmVoiceRepliesEnabled: false }));
   applyBmSettingsToDOM();
   return ok;
 }
@@ -20309,9 +20314,9 @@ function renderSettingsDrawerContent() {
           </label>
         </div>
         <div class="bm-set-row">
-          <span>🔈 Risposte vocali BM<br><small style="color:var(--text-muted); font-weight:600;">Spente di default. Se accese, BM legge le risposte con voce nativa; una domanda a voce non le attiva da sola. Puoi cambiarlo anche nella scheda BM.</small></span>
+          <span>🔈 Risposte vocali BM (solo questa sessione)<br><small style="color:var(--text-muted); font-weight:600;">Sempre No a ogni avvio app e dopo la chiusura della scheda BM: non vengono mai salvate, così BM non legge in pubblico a sorpresa. Accendile solo quando vuoi ascoltarle, qui o con «Voce: Sì» nella scheda; una domanda a voce non le attiva da sola.</small></span>
           <label class="bm-switch">
-            <input type="checkbox" aria-label="Risposte vocali BM" ${bmSettings.bmVoiceRepliesEnabled === true ? 'checked' : ''} onchange="setBmVoiceRepliesEnabled(this.checked)">
+            <input type="checkbox" aria-label="Risposte vocali BM solo questa sessione" ${bmVoiceRepliesEnabled() ? 'checked' : ''} onchange="setBmVoiceRepliesEnabled(this.checked)">
             <span class="bm-slider"></span>
           </label>
         </div>
@@ -31311,11 +31316,11 @@ function applyStudioBackupObject(parsed, mode = "replace") {
       const validExit = ["hand", "scroll"];
       const validCards = ["", "aspetto", "backup", "feedback", "speciali", "audio", "moduli"];
       const nextSet = { ...BM_DEFAULT_SETTINGS, ...bmSettings };
-      ["haptic", "soundTick", "showInlineBadges", "showFootnotes", "showOutlines", "showStudyBadges", "messianicBulb", "nameLinks", "unitLinks", "morphLinks", "liquidGlass", "paperMode", "bilingualTts", "bmAssistantEnabled", "bmVoiceRepliesEnabled", "bmOnlineEnabled", "bmOnlineProvider"].forEach(k => {
+      ["haptic", "soundTick", "showInlineBadges", "showFootnotes", "showOutlines", "showStudyBadges", "messianicBulb", "nameLinks", "unitLinks", "morphLinks", "liquidGlass", "paperMode", "bilingualTts", "bmAssistantEnabled", "bmOnlineEnabled", "bmOnlineProvider"].forEach(k => {
         if (typeof srcSet[k] === "boolean") nextSet[k] = srcSet[k];
       });
       if (!isMerge && typeof srcSet.bmAssistantEnabled !== "boolean") nextSet.bmAssistantEnabled = false;
-      if (!isMerge && typeof srcSet.bmVoiceRepliesEnabled !== "boolean") nextSet.bmVoiceRepliesEnabled = false;
+      nextSet.bmVoiceRepliesEnabled = false; // voce BM solo di sessione: un backup non la accende mai
       if (!isMerge && typeof srcSet.bmOnlineEnabled !== "boolean") nextSet.bmOnlineEnabled = false;
       if (srcSet.bmOnlineProvider === "groq" || srcSet.bmOnlineProvider === "gemini") nextSet.bmOnlineProvider = srcSet.bmOnlineProvider;
       if (validLH.includes(String(srcSet.lineHeight))) nextSet.lineHeight = String(srcSet.lineHeight);
@@ -31662,6 +31667,7 @@ function applyStudioBackupObject(parsed, mode = "replace") {
   invalidateStudioNoteIndex();
   applySavedTheme();
   applyBmSettingsToDOM();
+  if (typeof resetBmVoiceRepliesSession === "function") resetBmVoiceRepliesSession(); // import backup: Voce sempre No
   if (typeof syncBmAssistantUi === "function") syncBmAssistantUi();
   syncParallelAndDiffUI();
   syncHighlightLabelsToDOM();
@@ -43791,6 +43797,7 @@ const bmAssistantState = {
   permissionKnown: false,
   permissionDenied: false,
   modalOpen: false,
+  voiceRepliesSession: false, // Voce BM: solo sessione, mai persistita; No a avvio/chiusura/background
   fabVisible: false,
   welcomed: false,
   lastRef: null,
@@ -44008,7 +44015,7 @@ function ensureBmAssistantDom() {
     document.getElementById("bmAssistantSendBtn")?.addEventListener("click", () => submitBmAssistantFromInput());
     document.getElementById("bmAssistantClearBtn")?.addEventListener("click", () => clearBmAssistantInput(true));
     document.getElementById("bmAssistantMicBtn")?.addEventListener("click", () => toggleBmCommandListening());
-    document.getElementById("bmAssistantVoiceToggleBtn")?.addEventListener("click", () => setBmVoiceRepliesEnabled(!(bmSettings.bmVoiceRepliesEnabled === true)));
+    document.getElementById("bmAssistantVoiceToggleBtn")?.addEventListener("click", () => setBmVoiceRepliesEnabled(!bmVoiceRepliesEnabled()));
     document.getElementById("bmAssistantTtsPauseBtn")?.addEventListener("click", () => toggleBmAssistantTtsPause());
     document.getElementById("bmAssistantTtsStopBtn")?.addEventListener("click", () => stopBmAssistantTts(true));
     const input = document.getElementById("bmAssistantInput");
@@ -44053,6 +44060,7 @@ function removeBmAssistantDom() {
 }
 function syncBmAssistantUi() {
   if (!bmAssistantEnabled()) {
+    resetBmVoiceRepliesSession();
     stopBmRecognition();
     bmAssistantState.token++;
     removeBmAssistantDom();
@@ -44070,6 +44078,7 @@ function setBmAssistantEnabled(on) {
   saveBmSettings();
   bmAssistantState.token++;
   if (!next) {
+    resetBmVoiceRepliesSession();
     stopBmRecognition();
     stopBmAssistantTts(false);
     if (bmAssistantState.speakingTimer) { clearInterval(bmAssistantState.speakingTimer); bmAssistantState.speakingTimer = null; }
@@ -44077,6 +44086,7 @@ function setBmAssistantEnabled(on) {
     bmAssistantState.mode = "off";
     bmAssistantState.pendingConfirm = null;
   } else {
+    resetBmVoiceRepliesSession(); // accendere BM non accende mai la voce
     ensureBmAssistantDom();
     bmAssistantState.fabVisible = false;
     bmAssistantState.userActivated = false;
@@ -44130,6 +44140,7 @@ function openBmAssistantModal() {
 function closeBmAssistantModal() {
   const modal = document.getElementById("bmAssistantModal");
   if (modal) modal.style.display = "none";
+  resetBmVoiceRepliesSession(); // chiusura scheda: torna Voce: No e ferma la lettura
   bmAssistantState.modalOpen = false;
   bmAssistantState.fabVisible = false;
   bmAssistantState.token++;
@@ -44268,10 +44279,18 @@ function toggleBmCommandListening() {
   }
   startBmCommandListening(true).catch(() => {});
 }
-function bmVoiceRepliesEnabled() { return Boolean(bmSettings && bmSettings.bmVoiceRepliesEnabled === true); }
+function bmVoiceRepliesEnabled() { return bmAssistantState.voiceRepliesSession === true; }
+function resetBmVoiceRepliesSession() {
+  // Torna a Voce: No senza toccare preferenze salvate (non ne esistono per la voce).
+  bmAssistantState.voiceRepliesSession = false;
+  if (typeof bmSettings !== "undefined" && bmSettings) bmSettings.bmVoiceRepliesEnabled = false;
+  stopBmAssistantTts(false);
+  syncBmAssistantVoiceControls();
+}
 function setBmVoiceRepliesEnabled(on) {
-  bmSettings.bmVoiceRepliesEnabled = on === true;
-  saveBmSettings();
+  // Attivazione solo esplicita e solo per la sessione corrente: nessun salvataggio.
+  bmAssistantState.voiceRepliesSession = on === true;
+  if (typeof bmSettings !== "undefined" && bmSettings) bmSettings.bmVoiceRepliesEnabled = false;
   if (!bmVoiceRepliesEnabled()) stopBmAssistantTts(false);
   syncBmAssistantVoiceControls();
   const drawerBody = document.getElementById("bmSettingsDrawerBody");
@@ -45284,9 +45303,9 @@ function initBmAssistant() {
   bmAssistantState.initialized = true;
   document.addEventListener("visibilitychange", () => {
     if (!bmAssistantEnabled()) return;
-    if (document.visibilityState === "hidden") stopBmRecognition();
+    if (document.visibilityState === "hidden") { stopBmRecognition(); resetBmVoiceRepliesSession(); }
   });
-  window.addEventListener("pagehide", () => { if (bmAssistantEnabled()) stopBmRecognition(); });
+  window.addEventListener("pagehide", () => { if (bmAssistantEnabled()) { stopBmRecognition(); resetBmVoiceRepliesSession(); } });
   syncBmAssistantUi();
 }
 
