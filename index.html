@@ -7830,6 +7830,11 @@ body.oled-mode .pub-ref-badge {
     }
     .bm-assistant-icon-btn.is-listening { background: #ccff00; color: #0a1b33; border-color: #99cc00; box-shadow: 0 0 12px rgba(204,255,0,0.85); }
     .bm-assistant-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .bm-assistant-voicebar { display:flex; align-items:center; gap:7px; padding:7px 10px; border-top:1px solid var(--border-color); background:var(--bg-card); flex-shrink:0; }
+    .bm-assistant-voice-btn { border:1px solid var(--border-color); background:var(--bg-main); color:var(--text-main); border-radius:999px; padding:6px 10px; font-size:12.5px; font-weight:850; cursor:pointer; }
+    .bm-assistant-voice-btn.is-on { background:#ccff00; color:#0a1b33; border-color:#99cc00; }
+    .bm-assistant-voice-btn:disabled { opacity:0.38; cursor:not-allowed; }
+    .bm-assistant-voicebar .bm-assistant-voice-spacer { flex:1; }
     .bm-assistant-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
     body.bm-paper-on .bm-assistant-msg.is-bm,
     body.bm-paper-on .bm-assistant-source { background: #fffaf0; color: #2b2118; }
@@ -19227,6 +19232,7 @@ const BM_DEFAULT_SETTINGS = {
   paperMode: false,
   bilingualTts: false,
   bmAssistantEnabled: false,
+  bmVoiceRepliesEnabled: false,
   bmOnlineEnabled: false,
   bmOnlineProvider: "groq",
   exitAnimStyle: "hand",
@@ -20198,6 +20204,13 @@ function renderSettingsDrawerContent() {
           <span>🧞 Assistente BM (voce e scrittura)<br><small style="color:var(--text-muted); font-weight:600;">Locale e gratuito · microfono solo in primo piano; Chrome può usare i suoi servizi vocali. Nessun audio salvato.</small></span>
           <label class="bm-switch">
             <input type="checkbox" aria-label="Assistente BM voce e scrittura" ${bmSettings.bmAssistantEnabled === true ? 'checked' : ''} onchange="setBmAssistantEnabled(this.checked)">
+            <span class="bm-slider"></span>
+          </label>
+        </div>
+        <div class="bm-set-row">
+          <span>🔈 Risposte vocali BM<br><small style="color:var(--text-muted); font-weight:600;">Spente di default. Se accese, BM legge le risposte con voce nativa; una domanda a voce non le attiva da sola. Puoi cambiarlo anche nella scheda BM.</small></span>
+          <label class="bm-switch">
+            <input type="checkbox" aria-label="Risposte vocali BM" ${bmSettings.bmVoiceRepliesEnabled === true ? 'checked' : ''} onchange="setBmVoiceRepliesEnabled(this.checked)">
             <span class="bm-slider"></span>
           </label>
         </div>
@@ -31174,10 +31187,11 @@ function applyStudioBackupObject(parsed, mode = "replace") {
       const validExit = ["hand", "scroll"];
       const validCards = ["", "aspetto", "backup", "feedback", "speciali", "audio", "moduli"];
       const nextSet = { ...BM_DEFAULT_SETTINGS, ...bmSettings };
-      ["haptic", "soundTick", "showInlineBadges", "showFootnotes", "showOutlines", "showStudyBadges", "messianicBulb", "nameLinks", "unitLinks", "morphLinks", "liquidGlass", "paperMode", "bilingualTts", "bmAssistantEnabled", "bmOnlineEnabled", "bmOnlineProvider"].forEach(k => {
+      ["haptic", "soundTick", "showInlineBadges", "showFootnotes", "showOutlines", "showStudyBadges", "messianicBulb", "nameLinks", "unitLinks", "morphLinks", "liquidGlass", "paperMode", "bilingualTts", "bmAssistantEnabled", "bmVoiceRepliesEnabled", "bmOnlineEnabled", "bmOnlineProvider"].forEach(k => {
         if (typeof srcSet[k] === "boolean") nextSet[k] = srcSet[k];
       });
       if (!isMerge && typeof srcSet.bmAssistantEnabled !== "boolean") nextSet.bmAssistantEnabled = false;
+      if (!isMerge && typeof srcSet.bmVoiceRepliesEnabled !== "boolean") nextSet.bmVoiceRepliesEnabled = false;
       if (!isMerge && typeof srcSet.bmOnlineEnabled !== "boolean") nextSet.bmOnlineEnabled = false;
       if (srcSet.bmOnlineProvider === "groq" || srcSet.bmOnlineProvider === "gemini") nextSet.bmOnlineProvider = srcSet.bmOnlineProvider;
       if (validLH.includes(String(srcSet.lineHeight))) nextSet.lineHeight = String(srcSet.lineHeight);
@@ -43641,6 +43655,7 @@ const bmAssistantState = {
   lastTopic: "", lastPlace: "", lastSource: "", lastAnswerText: "", lastStudyQuery: "",
   turns: [],
   speakingTimer: null,
+  ttsText: "", ttsChunks: [], ttsIndex: 0, ttsPaused: false, ttsActive: false,
   actionSeq: 0,
   actions: new Map()
 };
@@ -43716,7 +43731,10 @@ function bmAssistantSetMode(mode, statusText = "") {
   if (micBtn) {
     micBtn.classList.toggle("is-listening", mode === "listening");
     micBtn.setAttribute("aria-pressed", mode === "listening" ? "true" : "false");
+    micBtn.setAttribute("aria-label", mode === "listening" ? "Ferma il microfono BM" : "Parla con BM");
+    micBtn.title = mode === "listening" ? "Ferma il microfono" : "Parla con BM";
   }
+  syncBmAssistantVoiceControls();
 }
 function bmAssistantActionButton(label, actionId, payload = {}, confirm = false) {
   const seq = ++bmAssistantState.actionSeq;
@@ -43748,7 +43766,7 @@ function bmAssistantSay(text, sources = [], options = {}) {
   const cards = (sources || []).map(bmAssistantSourceCard).join("");
   const actions = Array.isArray(options.actions) && options.actions.length ? `<div class="bm-assistant-actions">${options.actions.join("")}</div>` : "";
   bmAssistantAppendMessage(options.system ? "system" : "bm", synthesis + cards + actions, text);
-  if (options.speak) speakBmAssistantText(options.speakText || text);
+  if (options.speakForce || (options.speak && bmVoiceRepliesEnabled())) speakBmAssistantText(options.speakText || text);
   return { message: text, sources };
 }
 function syncBmAssistantViewport() {
@@ -43807,6 +43825,12 @@ function ensureBmAssistantDom() {
           <button type="button" class="bm-assistant-close" id="bmAssistantCloseBtn" aria-label="Chiudi BM">×</button>
         </div>
         <div class="bm-assistant-messages" id="bmAssistantMessages" aria-live="polite"></div>
+        <div class="bm-assistant-voicebar" aria-label="Controlli voce BM">
+          <button type="button" class="bm-assistant-voice-btn" id="bmAssistantVoiceToggleBtn" aria-pressed="false" title="Attiva o disattiva le risposte vocali">🔈 Voce: No</button>
+          <span class="bm-assistant-voice-spacer"></span>
+          <button type="button" class="bm-assistant-voice-btn" id="bmAssistantTtsPauseBtn" aria-label="Pausa o riprendi la lettura BM" title="Pausa / Riprendi" disabled>⏸ Pausa</button>
+          <button type="button" class="bm-assistant-voice-btn" id="bmAssistantTtsStopBtn" aria-label="Ferma la lettura BM" title="Ferma lettura" disabled>⏹ Ferma</button>
+        </div>
         <div class="bm-assistant-footer">
           <textarea id="bmAssistantInput" rows="1" aria-label="Scrivi a BM" placeholder="Scrivi o detta a BM"></textarea>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>🧽</button>
@@ -43826,7 +43850,10 @@ function ensureBmAssistantDom() {
     document.getElementById("bmAssistantCloseBtn")?.addEventListener("click", () => closeBmAssistantModal());
     document.getElementById("bmAssistantSendBtn")?.addEventListener("click", () => submitBmAssistantFromInput());
     document.getElementById("bmAssistantClearBtn")?.addEventListener("click", () => clearBmAssistantInput(true));
-    document.getElementById("bmAssistantMicBtn")?.addEventListener("click", () => startBmCommandListening(true));
+    document.getElementById("bmAssistantMicBtn")?.addEventListener("click", () => toggleBmCommandListening());
+    document.getElementById("bmAssistantVoiceToggleBtn")?.addEventListener("click", () => setBmVoiceRepliesEnabled(!(bmSettings.bmVoiceRepliesEnabled === true)));
+    document.getElementById("bmAssistantTtsPauseBtn")?.addEventListener("click", () => toggleBmAssistantTtsPause());
+    document.getElementById("bmAssistantTtsStopBtn")?.addEventListener("click", () => stopBmAssistantTts(true));
     const input = document.getElementById("bmAssistantInput");
     input?.addEventListener("keydown", ev => {
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); submitBmAssistantFromInput(); }
@@ -43887,6 +43914,7 @@ function setBmAssistantEnabled(on) {
   bmAssistantState.token++;
   if (!next) {
     stopBmRecognition();
+    stopBmAssistantTts(false);
     if (bmAssistantState.speakingTimer) { clearInterval(bmAssistantState.speakingTimer); bmAssistantState.speakingTimer = null; }
     removeBmAssistantDom();
     bmAssistantState.mode = "off";
@@ -43910,8 +43938,7 @@ function callBmAssistant(fromGesture = false) {
   bmAssistantState.userActivated = true;
   ensureBmAssistantDom();
   bmAssistantState.fabVisible = true;
-  openBmAssistantModal();
-  if (fromGesture) startBmCommandListening(true).catch(() => {});
+  openBmAssistantModal(); // microfono a riposo: parte solo toccando 🎙️
 }
 function openBmAssistantModal() {
   if (!bmAssistantEnabled()) return;
@@ -43926,7 +43953,8 @@ function openBmAssistantModal() {
   const card0 = modal.querySelector(".bm-assistant-card");
   if (card0) { card0.style.setProperty("--bm-assistant-drag-x", "0px"); card0.style.setProperty("--bm-assistant-drag-y", "0px"); }
   syncBmAssistantViewport();
-  bmAssistantSetMode("modal", "Assistente locale · scrivi o parla");
+  if (bmAssistantState.recognitionMode !== "command") stopBmRecognition();
+  bmAssistantSetMode("modal", "Assistente locale · microfono a riposo, tocca 🎙️ per parlare");
   const msgBox = document.getElementById("bmAssistantMessages");
   if (!bmAssistantState.welcomed || !msgBox || !msgBox.children.length) {
     bmAssistantState.welcomed = true;
@@ -43947,11 +43975,10 @@ function closeBmAssistantModal() {
   bmAssistantState.modalOpen = false;
   bmAssistantState.fabVisible = false;
   bmAssistantState.token++;
-  if (bmAssistantState.recognitionMode === "command") stopBmRecognition();
+  stopBmRecognition();
   bmAssistantSetMode("idle", "Assistente locale · pronto");
   bmRestoreOverlayFocus("bmAssistantModal");
   schedulePendingBmSwUpdateFlush();
-  maybeResumeBmWakeListening();
 }
 function bmAssistantHandleError(err) {
   console.debug(err);
@@ -44033,7 +44060,7 @@ async function startBmRecognition(mode, fromGesture = false) {
       stopBmRecognition();
       openBmAssistantModal();
       if (rest && finalText) submitBmAssistantText(rest, "voice");
-      else startBmCommandListening(false);
+      else bmAssistantSetMode("modal", "Assistente locale · microfono a riposo, tocca 🎙️ per parlare");
       return;
     }
     const input = document.getElementById("bmAssistantInput");
@@ -44096,14 +44123,47 @@ async function startBmWakeListening(fromGesture = false) {
   return startBmRecognition("wake", fromGesture);
 }
 async function startBmCommandListening(fromGesture = false) {
-  if (!bmAssistantEnabled()) return false;
+  if (!bmAssistantEnabled() || !fromGesture) return false; // solo tocco esplicito su 🎙️
   openBmAssistantModal();
-  return startBmRecognition("command", fromGesture);
+  return startBmRecognition("command", true);
+}
+function toggleBmCommandListening() {
+  if (bmAssistantState.recognitionMode === "command" && bmAssistantState.recognition) {
+    stopBmRecognition();
+    bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo");
+    return;
+  }
+  startBmCommandListening(true).catch(() => {});
 }
 function maybeResumeBmWakeListening() {
-  if (!bmAssistantEnabled() || !bmAssistantState.userActivated || bmAssistantState.modalOpen || bmAssistantState.permissionDenied) return;
-  if (bmAudioPlaying && !bmAudioPaused) return;
-  bmAssistantMicPermissionGranted().then(ok => { if (ok) startBmWakeListening(false).catch(() => {}); }).catch(() => {});
+  return; // nessuna auto-attivazione: microfono solo al tocco
+}
+function bmVoiceRepliesEnabled() { return Boolean(bmSettings && bmSettings.bmVoiceRepliesEnabled === true); }
+function setBmVoiceRepliesEnabled(on) {
+  bmSettings.bmVoiceRepliesEnabled = on === true;
+  saveBmSettings();
+  if (!bmVoiceRepliesEnabled()) stopBmAssistantTts(false);
+  syncBmAssistantVoiceControls();
+  const drawerBody = document.getElementById("bmSettingsDrawerBody");
+  if (drawerBody && document.getElementById("bmSettingsDrawer")?.classList.contains("open")) renderSettingsDrawerContent();
+}
+function syncBmAssistantVoiceControls() {
+  const toggle = document.getElementById("bmAssistantVoiceToggleBtn");
+  if (toggle) {
+    const on = bmVoiceRepliesEnabled();
+    toggle.textContent = on ? "🔈 Voce: Sì" : "🔈 Voce: No";
+    toggle.classList.toggle("is-on", on);
+    toggle.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+  const pauseBtn = document.getElementById("bmAssistantTtsPauseBtn");
+  const stopBtn = document.getElementById("bmAssistantTtsStopBtn");
+  const active = Boolean(bmAssistantState.ttsActive);
+  if (pauseBtn) {
+    pauseBtn.disabled = !active;
+    pauseBtn.textContent = bmAssistantState.ttsPaused ? "▶ Riprendi" : "⏸ Pausa";
+    pauseBtn.setAttribute("aria-label", bmAssistantState.ttsPaused ? "Riprendi la lettura BM" : "Metti in pausa la lettura BM");
+  }
+  if (stopBtn) stopBtn.disabled = !active;
 }
 function syncBmAssistantClearBtn() {
   const input = document.getElementById("bmAssistantInput");
@@ -44122,15 +44182,45 @@ function submitBmAssistantFromInput() {
   clearBmAssistantInput(false);
   submitBmAssistantText(text, "text");
 }
-function speakBmAssistantText(text) {
+function bmAssistantTtsChunks(text) {
   const clean = bmAssistantPlain(text, 1400);
-  if (!clean || !bmAssistantEnabled()) return;
+  if (!clean) return [];
+  const parts = clean.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g) || [clean];
+  const chunks = [];
+  parts.forEach(part => {
+    let rest = part.trim();
+    while (rest.length > 220) {
+      let cut = rest.lastIndexOf(" ", 220);
+      if (cut < 80) cut = 220;
+      chunks.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (rest) chunks.push(rest);
+  });
+  return chunks.filter(Boolean);
+}
+function speakBmAssistantText(text) {
+  const chunks = bmAssistantTtsChunks(text);
+  if (!chunks.length || !bmAssistantEnabled()) return;
   stopBmRecognition();
+  bmAssistantState.ttsText = chunks.join(" ");
+  bmAssistantState.ttsChunks = chunks;
+  bmAssistantState.ttsIndex = 0;
+  bmAssistantState.ttsPaused = false;
+  bmAssistantState.ttsActive = true;
   bmAssistantState.fabVisible = true;
-  bmAssistantSetMode("speaking", "BM sta parlando con voce nativa");
+  bmAssistantSetMode("speaking", "BM sta leggendo con voce nativa · ⏸ pausa, ⏹ ferma");
+  syncBmAssistantVoiceControls();
+  speakBmAssistantChunk();
+}
+function speakBmAssistantChunk() {
+  if (!bmAssistantState.ttsActive || bmAssistantState.ttsPaused || !bmAssistantEnabled()) return;
+  if (bmAssistantState.ttsIndex >= bmAssistantState.ttsChunks.length) { finishBmAssistantTts(); return; }
+  const chunk = bmAssistantState.ttsChunks[bmAssistantState.ttsIndex];
   try {
-    startUniversalSpeech(clean, false, false, "bm_assistant", "", { locale: "it-IT", tl: "it" }, { allowOnlineFallback: false, onNativeFailure: () => showBmAssistantTtsNativeFailure() });
+    startUniversalSpeech(chunk, false, false, "bm_assistant", "", { locale: "it-IT", tl: "it" }, { allowOnlineFallback: false, onNativeFailure: () => { stopBmAssistantTts(false); showBmAssistantTtsNativeFailure(); } });
   } catch (err) {
+    stopBmAssistantTts(false);
     showBmAssistantTtsNativeFailure();
     return;
   }
@@ -44138,15 +44228,50 @@ function speakBmAssistantText(text) {
   let ticks = 0;
   bmAssistantState.speakingTimer = setInterval(() => {
     ticks++;
-    if (!bmAssistantEnabled() || ticks > 240 || (!bmAudioPlaying && !bmAudioPaused)) {
+    if (!bmAssistantState.ttsActive || bmAssistantState.ttsPaused) { clearInterval(bmAssistantState.speakingTimer); bmAssistantState.speakingTimer = null; return; }
+    if (!bmAssistantEnabled() || ticks > 240) { stopBmAssistantTts(false); return; }
+    if (!bmAudioPlaying && !bmAudioPaused) {
       clearInterval(bmAssistantState.speakingTimer);
       bmAssistantState.speakingTimer = null;
-      if (bmAssistantEnabled() && bmAssistantState.mode === "speaking") {
-        bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Assistente locale · pronto");
-        maybeResumeBmWakeListening();
-      }
+      bmAssistantState.ttsIndex++;
+      speakBmAssistantChunk();
     }
-  }, 500);
+  }, 400);
+}
+function toggleBmAssistantTtsPause() {
+  if (!bmAssistantState.ttsActive) return;
+  if (bmAssistantState.ttsPaused) {
+    bmAssistantState.ttsPaused = false;
+    bmAssistantSetMode("speaking", "BM riprende la lettura dal punto in pausa");
+    syncBmAssistantVoiceControls();
+    // Chrome Android: speechSynthesis.pause/resume è inaffidabile con code a chunk;
+    // riprendiamo in modo deterministico dall'inizio della frase corrente.
+    speakBmAssistantChunk();
+    return;
+  }
+  bmAssistantState.ttsPaused = true;
+  if (bmAssistantState.speakingTimer) { clearInterval(bmAssistantState.speakingTimer); bmAssistantState.speakingTimer = null; }
+  try { if ("speechSynthesis" in window) window.speechSynthesis.cancel(); } catch (_e) {}
+  if (typeof stopAllAudio === "function") stopAllAudio();
+  bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Lettura BM in pausa · ▶ Riprendi o ⏹ Ferma");
+  syncBmAssistantVoiceControls();
+}
+function stopBmAssistantTts(announce = true) {
+  const wasActive = Boolean(bmAssistantState.ttsActive);
+  bmAssistantState.ttsActive = false;
+  bmAssistantState.ttsPaused = false;
+  bmAssistantState.ttsChunks = [];
+  bmAssistantState.ttsIndex = 0;
+  if (bmAssistantState.speakingTimer) { clearInterval(bmAssistantState.speakingTimer); bmAssistantState.speakingTimer = null; }
+  if (wasActive && typeof stopAllAudio === "function") stopAllAudio();
+  syncBmAssistantVoiceControls();
+  if (wasActive && announce && bmAssistantEnabled()) bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Lettura BM fermata");
+}
+function finishBmAssistantTts() {
+  bmAssistantState.ttsActive = false;
+  bmAssistantState.ttsPaused = false;
+  syncBmAssistantVoiceControls();
+  if (bmAssistantEnabled() && bmAssistantState.mode === "speaking") bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Assistente locale · pronto");
 }
 function showBmAssistantTtsNativeFailure() {
   if (!bmAssistantEnabled()) return;
@@ -44497,8 +44622,8 @@ async function executeBmAction(actionId, payload = {}) {
     case "toggle_diff": closeForNative(); toggleDiffMode(); return null;
     case "audio_chapter": closeForNative(); toggleChapterTTS(); return null;
     case "audio_verse": closeForNative(); speakSelectedVerse(); return null;
-    case "audio_pause": toggleMiniPlayerPauseResume(); return bmAssistantSay("Audio in pausa o ripreso dal Mini-Player nativo.");
-    case "audio_stop": stopAllAudio(); return bmAssistantSay("Audio fermato.");
+    case "audio_pause": if (bmAssistantState.ttsActive) { toggleBmAssistantTtsPause(); return null; } toggleMiniPlayerPauseResume(); return bmAssistantSay("Audio in pausa o ripreso dal Mini-Player nativo.");
+    case "audio_stop": if (bmAssistantState.ttsActive) { stopBmAssistantTts(true); return null; } stopAllAudio(); return bmAssistantSay("Audio fermato.");
     case "audio_rate": setBmTtsRate(Number(payload.rate) || 1, "modal"); return bmAssistantSay(`Velocità di lettura impostata a ${Number(payload.rate) || 1}x.`);
     case "confirm_save_bookmark": {
       const ref = payload.ref || bmAssistantCurrentRef();
@@ -44768,7 +44893,7 @@ async function submitBmAssistantText(rawText, source = "text") {
   const token = ++bmAssistantState.token;
   bmAssistantAppendMessage("user", escapeHtml(original), original);
   bmAssistantState.lastQuery = original;
-  const speak = source === "voice";
+  const speak = bmVoiceRepliesEnabled(); // domanda vocale non implica risposta vocale
   let text = original.replace(/^(?:ehi\s+)?(?:bm|bi\s*emme)[,:\s-]*/i, "").trim();
   const norm = bmAssistantNorm(text);
   try {
@@ -44804,7 +44929,7 @@ async function submitBmAssistantText(rawText, source = "text") {
       const cur = bmAssistantCurrentRef(); bmAssistantState.lastRef = cur;
       return bmAssistantStudyAnswer(bmAssistantRefLabel(cur), token, { ref:cur, speak, all:true });
     }
-    if (/^(ripeti|ridillo|rileggi la risposta)$/.test(norm) && bmAssistantState.lastAnswerText) return bmAssistantSay(bmAssistantState.lastAnswerText, [], { speak: true });
+    if (/^(ripeti|ridillo|rileggi la risposta)$/.test(norm) && bmAssistantState.lastAnswerText) return bmAssistantSay(bmAssistantState.lastAnswerText, [], { speakForce: true });
     if (/^(approfondisci|spiega meglio|piu semplice|più semplice|in parole semplici)$/.test(norm) && (bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic)) {
       const q = bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic;
       return bmAssistantStudyAnswer(/semplice/.test(norm) ? q + " (spiegazione semplice)" : q, token, { ref: bmAssistantState.lastRef, speak, all: true });
