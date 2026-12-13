@@ -7684,6 +7684,15 @@ body.oled-mode .pub-ref-badge {
       background: #ccff00; color: #0a1b33; border-color: #99cc00;
       box-shadow: 0 0 12px rgba(204,255,0,0.9);
     }
+    #bmAssistantHeaderBtn .bm-header-genie { display:none; line-height:0; }
+    #bmAssistantHeaderBtn.is-active .bm-header-label { display:none; }
+    #bmAssistantHeaderBtn.is-active .bm-header-genie { display:inline-flex; }
+    #bmAssistantHeaderBtn .bm-header-genie svg { width:26px; height:26px; }
+    #bmAssistantHeaderBtn.bm-gold-flash { animation: bmDailyBootGoldPill 1.8s ease-in-out 1; }
+    .bm-assistant-mark .splash-text { opacity:1 !important; color:#fff; position:relative; z-index:2; }
+    #bmAssistantInput { height:48px; min-height:48px; max-height:96px; overflow-y:auto; }
+    .bm-assistant-footer { align-items:center; padding-bottom:max(12px, env(safe-area-inset-bottom, 12px)); }
+    #bmAssistantModal { padding-bottom:max(14px, env(safe-area-inset-bottom, 14px)); }
     body.bm-lg-on #bmAssistantHeaderBtn { border-radius: 10px; }
     body.bm-lg-on #bmAssistantHeaderBtn.is-active {
       background: var(--bm-lg-lime-specular), var(--bm-lg-lime-sheen), var(--bm-lg-lime-caustic), var(--bm-lg-lime-refract);
@@ -43620,8 +43629,15 @@ function bmAssistantSetMode(mode, statusText = "") {
   const active = ["wake", "listening", "thinking", "speaking", "modal"].includes(bmAssistantState.mode) || bmAssistantState.modalOpen;
   const headerBtn = document.getElementById("bmAssistantHeaderBtn");
   if (headerBtn) {
+    const wasActive = headerBtn.classList.contains("is-active");
     headerBtn.classList.toggle("is-active", active);
     headerBtn.setAttribute("aria-pressed", active ? "true" : "false");
+    if (active && !wasActive) {
+      headerBtn.classList.remove("bm-gold-flash");
+      void headerBtn.offsetWidth;
+      headerBtn.classList.add("bm-gold-flash");
+      setTimeout(() => headerBtn.classList.remove("bm-gold-flash"), 1900);
+    }
   }
   const fab = document.getElementById("bmAssistantFab");
   if (fab) {
@@ -43699,7 +43715,7 @@ function ensureBmAssistantDom() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = "bmAssistantHeaderBtn";
-    btn.textContent = "BM";
+    btn.innerHTML = `<span class="bm-header-label">BM</span><span class="bm-header-genie">${BM_GENIE_SVG}</span>`;
     btn.title = "Chiama BM — assistente di studio locale";
     btn.setAttribute("aria-label", "Chiama BM, assistente di studio locale");
     btn.setAttribute("aria-pressed", "false");
@@ -43735,7 +43751,7 @@ function ensureBmAssistantDom() {
         </div>
         <div class="bm-assistant-messages" id="bmAssistantMessages" aria-live="polite"></div>
         <div class="bm-assistant-footer">
-          <textarea id="bmAssistantInput" rows="1" aria-label="Scrivi a BM" placeholder="Scrivi o detta: «Apri Giovanni 3:16»"></textarea>
+          <textarea id="bmAssistantInput" rows="1" aria-label="Scrivi a BM" placeholder="Scrivi o detta a BM"></textarea>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>🧽</button>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM">🎙️</button>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia">➤</button>
