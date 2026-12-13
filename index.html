@@ -1255,7 +1255,7 @@
 
     /* TASTI STANDARD DELLA BARRA INFERIORE (Ascolta, Mia lettura, Preferiti, Appunti Studio):
        Transizione radiale verso Azzurro Fosforescente (#00e5ff) all'attivazione */
-    .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn).active .tab-icon:not(.bm-coin-stage) {
+    .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn):not(#ttsChapterBtn).active .tab-icon:not(.bm-coin-stage) {
       animation: bmRadialToCyanGlow 0.32s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       background: #00e5ff;
       color: #041a42;
@@ -7736,18 +7736,6 @@ body.oled-mode .pub-ref-badge {
     .bm-genie-icon { display:inline-flex; align-items:center; justify-content:center; line-height:0; }
     .bm-genie-icon svg { display:block; overflow:visible; }
     #bmAssistantHeaderBtn .bm-genie-icon svg { width:27px; height:27px; }
-    #bmAssistantFab .bm-genie-disc {
-      width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center;
-      background:radial-gradient(circle at 35% 25%, #274b8f 0%, #102a5c 48%, #071633 100%);
-      border:2px solid #d4af37; box-shadow:0 12px 28px rgba(0,0,0,0.58), 0 0 24px rgba(79,195,247,0.55), inset 0 0 0 2px rgba(255,213,79,0.25);
-    }
-    #bmAssistantFab .bm-genie-icon svg { width:54px; height:54px; }
-    #bmAssistantFab.is-listening .bm-genie-disc { animation:splashPulse 1.35s ease-in-out infinite; box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 30px rgba(204,255,0,0.85); }
-    #bmAssistantFab.is-thinking .bm-genie-disc { box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 30px rgba(41,182,246,0.9); }
-    #bmAssistantFab.is-speaking .bm-genie-disc { box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 30px rgba(204,255,0,0.72); }
-    #bmAssistantFab.is-error .bm-genie-disc { box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 24px rgba(255,145,0,0.66); }
-    .bm-assistant-mark.bm-genie-mark { background:radial-gradient(circle at 35% 25%, #274b8f, #071633); border:1.5px solid #d4af37; }
-    .bm-assistant-mark .bm-genie-icon svg { width:34px; height:34px; }
     body:has(#bmAudioMiniPlayer.visible) #bmAssistantFab { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
     #bmAssistantModal {
       z-index: 1280; top:0; left:0; width:100%; height:100dvh;
@@ -7769,7 +7757,7 @@ body.oled-mode .pub-ref-badge {
     /* Tastiera aperta (campo a fuoco): +48px sopra l'inset visualViewport,
        spazio visibile tra scheda e tastiera; altezza ridotta di conseguenza
        per mantenere la X raggiungibile senza enormi vuoti. */
-    #bmAssistantModal.is-kb-open .bm-assistant-card {
+    #bmAssistantModal .bm-assistant-card {
       bottom: calc(var(--bm-assistant-kb-inset, 0px) + 48px);
       max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 156px);
       background: var(--surface-grad); border:1.5px solid var(--border-color);
@@ -7823,7 +7811,7 @@ body.oled-mode .pub-ref-badge {
       border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-main);
       border-radius: 999px; padding: 7px 11px; font-size: 12.5px; font-weight: 800; cursor: pointer;
     }
-    .bm-assistant-action.is-confirm { background: #ccff00; color: #0a1b33; border-color: #99cc00; }
+    .bm-assistant-action.is-confirm { border-color: #99cc00; }
     /* Regola illuminazione BM: persistente solo per stato/sezione corrente
        (Voce Sì, microfono in ascolto, Leggi tutto in lettura/pausa, sezione
        Confronta corrente); lampo breve per azioni istantanee (Apri/Leggi);
@@ -7886,25 +7874,25 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-return-btn:active, .bm-assistant-return-dismiss:active { transform:translateY(1.2px) scale(0.985); }
     /* Liquid Glass BM: Apri/Leggi/azioni e controlli voce con stessa architettura
        tridimensionale zaffiro dei tasti Ieri/Oggi/Domani (.nav-btn). */
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss) {
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, .bm-assistant-icon-btn, .bm-assistant-close, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss) {
       position:relative; isolation:isolate; border:none; color:#ffffff; font-weight:850;
       background:var(--bm-lg-specular), var(--bm-lg-sheen), var(--bm-lg-sapphire-caustic), var(--bm-lg-sapphire-refract);
       box-shadow:var(--bm-lg-sapphire-shadow); text-shadow:0 1px 2.4px rgba(2,16,44,0.85);
       transition:transform 0.14s ease, box-shadow 0.2s ease, background 0.2s ease;
     }
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss)::before {
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, .bm-assistant-icon-btn, .bm-assistant-close, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss)::before {
       content:""; position:absolute; inset:0; box-sizing:border-box; border-radius:inherit; padding:2px;
       background:var(--bm-lg-sapphire-ring);
       -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
       -webkit-mask-composite:xor; mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); mask-composite:exclude;
       z-index:1; pointer-events:none;
     }
-    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active) {
+    body.bm-lg-on :is(.bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active) {
       background:var(--bm-lg-lime-specular), var(--bm-lg-lime-sheen), var(--bm-lg-lime-caustic), var(--bm-lg-lime-refract);
       box-shadow:var(--bm-lg-lime-shadow); color:#ffffff; text-shadow:0 1px 2.6px rgba(4,22,4,0.85);
     }
-    body.bm-lg-on :is(.bm-assistant-action.is-confirm, .bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active)::before { background:var(--bm-lg-lime-ring); }
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss):not(:disabled):active { transform:translateY(1.2px) scale(0.985); }
+    body.bm-lg-on :is(.bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active)::before { background:var(--bm-lg-lime-ring); }
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, .bm-assistant-icon-btn, .bm-assistant-close, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss):not(:disabled):active { transform:translateY(1.2px) scale(0.985); }
     body.bm-lg-on .bm-assistant-voice-btn:disabled { opacity:0.42; }
     /* Tasto Ascolta barra inferiore: azzurro come approvato, ma distinto dagli
        altri tasti standard: cerchio esterno luminoso, centro scuro, perché è
@@ -7969,7 +7957,7 @@ body.oled-mode .pub-ref-badge {
     .myread-action-btn:not(.btn-color-anim):active,
     .bm-select-opt:active,
     body:not(.bm-lg-on) .quick-pill:not(#booksTabBtn):not(#readTabBtn):active,
-    .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn):active .tab-icon:not(.bm-coin-stage) {
+    .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn):not(#ttsChapterBtn):active .tab-icon:not(.bm-coin-stage) {
       animation: bmRadialToCyanGlow 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
       background: #00e5ff;
       color: #041a42;
@@ -8335,8 +8323,8 @@ body.oled-mode .pub-ref-badge {
       .quick-pill:not(#booksTabBtn):not(#readTabBtn):active,
       .quick-pill:not(#booksTabBtn):not(#readTabBtn).highlight,
       .bm-drawer-quick-btn.bm-lit,
-      .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn):active .tab-icon:not(.bm-coin-stage),
-      .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn).active .tab-icon:not(.bm-coin-stage),
+      .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn):not(#ttsChapterBtn):active .tab-icon:not(.bm-coin-stage),
+      .tab-btn:not(#tabSearch):not(#parallelBtn):not(#whereBtn):not(#ttsChapterBtn).active .tab-icon:not(.bm-coin-stage),
       .btn-color-anim:active,
       .btn-color-anim.bm-exit-lit,
       .jw-btn:active,
@@ -43990,7 +43978,8 @@ function bmAssistantAppendMessage(role, html, plainForTurn = "", options = {}) {
 function bmAssistantSay(text, sources = [], options = {}) {
   if (options.system && text && bmAssistantState.lastSystemText === text) return { message: text, sources, deduplicated: true };
   if (options.system && text) bmAssistantState.lastSystemText = text;
-  const origin = options.origin ? `<div class="bm-assistant-origin${options.originKind === "online" ? " is-online" : options.originKind === "fallback" ? " is-fallback" : ""}">${escapeHtml(options.origin)}</div>` : "";
+  const originText = options.origin || (options.system ? "" : "🏠 Locale");
+  const origin = originText ? `<div class="bm-assistant-origin${options.originKind === "online" ? " is-online" : options.originKind === "fallback" ? " is-fallback" : ""}">${escapeHtml(originText)}</div>` : "";
   const synthesis = text ? `<div class="bm-assistant-synthesis">${escapeHtml(text)}</div>` : "";
   const cards = (sources || []).map(bmAssistantSourceCard).join("");
   const actions = Array.isArray(options.actions) && options.actions.length ? `<div class="bm-assistant-actions">${options.actions.join("")}</div>` : "";
@@ -44297,6 +44286,7 @@ function dismissBmAssistantReturn() {
   bmAssistantSetMode("idle", "Assistente locale · pronto");
 }
 function restoreBmAssistantFromNative() {
+  document.getElementById("bmAssistantModal")?.classList.remove("is-kb-open");
   if (!bmAssistantReturnPending()) return false;
   // Chiudi overlay della pubblicazione aperti sopra la vista (Cartine, Dove/Quando,
   // riferimenti, impostazioni, note): la scheda BM torna in primo piano intatta.
@@ -45462,7 +45452,7 @@ async function submitBmAssistantText(rawText, source = "text") {
     if (/concordanza/.test(norm) || /^(cerca|trova)\s+/.test(norm) && !/perspicacia|tutta la scrittura|appunti|preferiti/.test(norm)) {
       const q = bmAssistantStripCommand(text, [/^(cerca|trova)\s+/i, /\b(in|nella|nella concordanza|concordanza)\b/gi]);
       if (q && q.split(/\s+/).length >= 4) return bmAssistantPhraseSearch(q, token, speak);
-      closeBmAssistantModal();
+      suspendBmAssistantForNative();
       showSearchView();
       setTimeout(() => {
         const input = document.getElementById("searchInput");
