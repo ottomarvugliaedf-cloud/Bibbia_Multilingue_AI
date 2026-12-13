@@ -7795,6 +7795,11 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-msg.is-bm { align-self: flex-start; background: var(--bg-main); color: var(--text-main); border: 1px solid var(--border-color); border-bottom-left-radius: 4px; }
     .bm-assistant-msg.is-system { align-self: stretch; max-width: 100%; background: rgba(255,213,79,0.12); border: 1px solid rgba(255,213,79,0.5); color: var(--text-main); }
     .bm-assistant-synthesis { margin-bottom: 8px; white-space: pre-line; }
+    .bm-assistant-origin { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 800; line-height: 1.25; border: 1px solid var(--border-color); background: rgba(21,101,192,0.16); color: var(--text-main); }
+    .bm-assistant-origin.is-online { background: rgba(46,125,50,0.22); border-color: rgba(129,199,132,0.75); }
+    .bm-assistant-origin.is-fallback { background: rgba(255,193,7,0.16); border-color: rgba(255,213,79,0.65); }
+    .bm-assistant-origin-status { font-size: 11.5px; font-weight: 800; line-height: 1.25; color: var(--text-muted); }
+    .bm-assistant-origin-status.is-online { color: #81c784; }
     .bm-assistant-source {
       margin-top: 8px; padding: 9px 10px; border-radius: 10px;
       background: var(--surface-base, var(--bg-card)); border: 1px solid var(--border-subtle, var(--border-color));
@@ -43875,6 +43880,7 @@ function bmAssistantSetMode(mode, statusText = "") {
     micBtn.title = mode === "listening" ? "Ferma il microfono" : "Parla con BM";
   }
   syncBmAssistantVoiceControls();
+  if (typeof syncBmAssistantOriginStatus === "function") { try { syncBmAssistantOriginStatus(); } catch (_e) {} }
 }
 function bmAssistantActionButton(label, actionId, payload = {}, confirm = false) {
   const seq = ++bmAssistantState.actionSeq;
@@ -43887,14 +43893,25 @@ function bmAssistantSourceCard(source) {
   const actions = Array.isArray(source.actions) ? source.actions.join("") : "";
   return `<div class="bm-assistant-source"><div class="bm-assistant-source-label">${escapeHtml(source.label || "Fonte locale")}</div>${source.title ? `<div class="bm-assistant-source-title">${escapeHtml(source.title)}</div>` : ""}${source.text ? `<div class="bm-assistant-source-text">${escapeHtml(source.text)}</div>` : ""}${actions ? `<div class="bm-assistant-actions">${actions}</div>` : ""}</div>`;
 }
-function bmAssistantAppendMessage(role, html, plainForTurn = "") {
+function bmAssistantAppendMessage(role, html, plainForTurn = "", options = {}) {
   const box = document.getElementById("bmAssistantMessages");
   if (!box) return null;
   const el = document.createElement("div");
   el.className = "bm-assistant-msg " + (role === "user" ? "is-user" : role === "system" ? "is-system" : "is-bm");
   el.innerHTML = html;
   box.appendChild(el);
-  box.scrollTop = box.scrollHeight;
+  if (options.scrollToStart) {
+    // Una sola volta, all'arrivo della risposta: inizio risposta/Sintesi in alto,
+    // così display e lettura vocale coincidono. Nessun ri-scroll successivo:
+    // se l'utente scorre a mano durante la lettura, la vista resta dov'è.
+    const alignStart = () => {
+      const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6;
+      box.scrollTop = Math.max(0, top);
+    };
+    requestAnimationFrame(() => requestAnimationFrame(alignStart));
+  } else {
+    box.scrollTop = box.scrollHeight;
+  }
   bmAssistantState.turns.push({ role, text: plainForTurn || el.textContent || "", ts: Date.now() });
   if (bmAssistantState.turns.length > 40) bmAssistantState.turns.splice(0, bmAssistantState.turns.length - 40);
   return el;
@@ -43902,10 +43919,11 @@ function bmAssistantAppendMessage(role, html, plainForTurn = "") {
 function bmAssistantSay(text, sources = [], options = {}) {
   if (options.system && text && bmAssistantState.lastSystemText === text) return { message: text, sources, deduplicated: true };
   if (options.system && text) bmAssistantState.lastSystemText = text;
+  const origin = options.origin ? `<div class="bm-assistant-origin${options.originKind === "online" ? " is-online" : options.originKind === "fallback" ? " is-fallback" : ""}">${escapeHtml(options.origin)}</div>` : "";
   const synthesis = text ? `<div class="bm-assistant-synthesis">${escapeHtml(text)}</div>` : "";
   const cards = (sources || []).map(bmAssistantSourceCard).join("");
   const actions = Array.isArray(options.actions) && options.actions.length ? `<div class="bm-assistant-actions">${options.actions.join("")}</div>` : "";
-  bmAssistantAppendMessage(options.system ? "system" : "bm", synthesis + cards + actions, text);
+  bmAssistantAppendMessage(options.system ? "system" : "bm", origin + synthesis + cards + actions, text, { scrollToStart: !options.system });
   if (options.speakForce || (options.speak && bmVoiceRepliesEnabled())) speakBmAssistantText(options.speakText || text);
   return { message: text, sources };
 }
@@ -43917,10 +43935,8 @@ function syncBmAssistantViewport() {
   const top = vv ? vv.offsetTop : 0;
   modal.style.setProperty("--bm-assistant-vv-height", Math.round(height) + "px");
   modal.style.setProperty("--bm-assistant-vv-top", Math.max(0, Math.round(top)) + "px");
-  const messages = document.getElementById("bmAssistantMessages");
-  if (messages && document.activeElement && document.activeElement.id === "bmAssistantInput") {
-    requestAnimationFrame(() => { messages.scrollTop = messages.scrollHeight; });
-  }
+  // Niente scroll automatico al resize/tastiera: la vista resta dove l'utente
+  // l'ha messa, soprattutto durante la lettura vocale.
 }
 const BM_GENIE_SVG = `<span class="bm-genie-icon" aria-hidden="true"><svg viewBox="0 0 100 100" role="img" aria-label="Capoccetta del Genio BM"><circle cx="50" cy="50" r="29" fill="#81d4fa"/><path d="M20 40c5-19 55-20 61-2-15 8-46 8-61 2z" fill="#fff8e1" stroke="#d4af37" stroke-width="3"/><circle cx="50" cy="20" r="6.5" fill="#e53935" stroke="#ffd54f" stroke-width="2"/><circle cx="40" cy="52" r="3.2" fill="#06233f"/><circle cx="60" cy="52" r="3.2" fill="#06233f"/><path d="M38 66c8 6 16 6 24 0" fill="none" stroke="#06233f" stroke-width="3.2" stroke-linecap="round"/><circle cx="24" cy="61" r="5.5" fill="none" stroke="#ffd54f" stroke-width="3"/><circle cx="76" cy="61" r="5.5" fill="none" stroke="#ffd54f" stroke-width="3"/><path d="M34 87c10 5 22 5 32 0" stroke="#d4af37" stroke-width="4" fill="none" stroke-linecap="round"/></svg></span>`;
 function ensureBmAssistantDom() {
@@ -43961,6 +43977,7 @@ function ensureBmAssistantDom() {
           <div>
             <div class="bm-assistant-title" id="bmAssistantTitle">BM</div>
             <div class="bm-assistant-status" id="bmAssistantStatus">Assistente locale · candidata BM</div>
+            <div class="bm-assistant-origin-status" id="bmAssistantOriginStatus">🏠 Locale</div>
           </div>
           <button type="button" class="bm-assistant-close" id="bmAssistantCloseBtn" aria-label="Chiudi BM">×</button>
         </div>
@@ -44094,11 +44111,12 @@ function openBmAssistantModal() {
   if (card0) { card0.style.setProperty("--bm-assistant-drag-x", "0px"); card0.style.setProperty("--bm-assistant-drag-y", "0px"); }
   syncBmAssistantViewport();
   if (bmAssistantState.recognitionMode !== "command") stopBmRecognition();
-  bmAssistantSetMode("modal", "Assistente locale · microfono a riposo, tocca 🎙️ per parlare");
+  bmAssistantSetMode("modal", (bmOnlineReady() ? "Online gratuito attivo" : "Assistente locale") + " · microfono a riposo, tocca 🎙️ per parlare");
   const msgBox = document.getElementById("bmAssistantMessages");
   if (!bmAssistantState.welcomed || !msgBox || !msgBox.children.length) {
     bmAssistantState.welcomed = true;
-    bmAssistantSay("Sono BM, assistente locale di studio. Posso aprire passi, ritrovare frasi nella TNM 1987 (bi12) se importata, cercare in Perspicacia e Tutta la Scrittura, mostrare Cartine, Cronologia e riferimenti, leggere e salvare con conferma. Nessuna API e nessuna rete nuova.", [], {
+    bmAssistantSay("Sono BM, assistente di studio. Posso aprire passi, ritrovare frasi nella TNM 1987 (bi12) se importata, cercare in Perspicacia e Tutta la Scrittura, mostrare Cartine, Cronologia e riferimenti, leggere e salvare con conferma. Locale di base; online gratuito solo se lo accendi tu in Funzioni Speciali.", [], {
+      origin: bmAssistantOriginStatusText().text, originKind: bmAssistantOriginStatusText().kind,
       actions: [
         bmAssistantActionButton("Apri Giovanni 3:16", "open_ref_text", { text: "Giovanni 3:16" }),
         bmAssistantActionButton("Che cosa sai fare?", "help", {}),
@@ -44812,12 +44830,12 @@ function bmAssistantExtractiveSynthesis(query, sources) {
     if (best && bestScore > 12) picks.push(`• ${bmAssistantPlain(best, 300)} [${src.title || src.label}]`);
     if (picks.length >= 3) break;
   }
-  return picks.length ? "Sintesi estrattiva BM (solo frasi dalle fonti sotto, citate): " + picks.join("\n") : "";
+  return picks.length ? "Sintesi estrattiva BM (solo frasi dalle fonti sotto, citate):\n\u00a0" + picks.join("\n\u00a0") : "";
 }
 function bmAssistantSynthesisSpeechText(extractive) {
   return bmAssistantPlain(String(extractive || "")
     .replace(/^Sintesi estrattiva BM \(solo frasi dalle fonti sotto, citate\):\s*/, "Dalle fonti locali. ")
-    .replace(/^•\s*/gm, "")
+    .replace(/^[\s\u00a0]*•\s*/gm, "")
     .replace(/\s*\[([^\]]+)\]/g, ", riferimento $1.")
     .replace(/\.\s*,/g, ",")
     .replace(/\s+/g, " "), 650);
@@ -44843,10 +44861,12 @@ function bmOnlineProvider() { return BM_ONLINE_PROVIDERS[bmSettings.bmOnlineProv
 function bmOnlineKey() { try { return localStorage.getItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName) || ""; } catch (_e) { return ""; } }
 function bmOnlineKeyStatusText() {
   const has = Boolean(bmOnlineKey());
-  return has ? `Chiave ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label} presente su questo telefono (mascherata).` : `Nessuna chiave ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label} salvata: BM resta locale.`;
+  const label = BM_ONLINE_PROVIDERS[bmOnlineProvider()].label;
+  const sw = bmSettings.bmOnlineEnabled === true ? "Interruttore online ACCESO" : "Interruttore online SPENTO (BM locale)";
+  return has ? `${sw} · Chiave ${label} presente su questo telefono (mascherata).` : `${sw} · Nessuna chiave ${label} salvata: BM resta locale.`;
 }
-function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; saveBmSettings(); renderSettingsDrawerContent(); }
-function setBmOnlineProvider(v) { bmSettings.bmOnlineProvider = BM_ONLINE_PROVIDERS[v] ? v : "groq"; saveBmSettings(); renderSettingsDrawerContent(); }
+function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(); }
+function setBmOnlineProvider(v) { bmSettings.bmOnlineProvider = BM_ONLINE_PROVIDERS[v] ? v : "groq"; saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(); }
 function saveBmOnlineKeyFromSettings() {
   const input = document.getElementById("bmOnlineKeyInput");
   const key = input ? input.value.trim() : "";
@@ -44862,6 +44882,26 @@ function deleteBmOnlineKey() {
 }
 function bmOnlineReady() {
   return bmAssistantEnabled() && bmSettings.bmOnlineEnabled === true && navigator.onLine !== false && Boolean(bmOnlineKey());
+}
+function bmOnlineUnavailableReason() {
+  const label = BM_ONLINE_PROVIDERS[bmOnlineProvider()].label;
+  if (bmSettings.bmOnlineEnabled !== true) return { kind: "local", text: "🏠 Locale · online gratuito spento" };
+  if (!bmOnlineKey()) return { kind: "fallback", text: `🏠 Locale · online acceso ma senza chiave ${label}` };
+  if (navigator.onLine === false) return { kind: "fallback", text: `🏠 Locale · sei offline, ${label} non raggiungibile` };
+  return null;
+}
+function bmAssistantOriginStatusText() {
+  const label = BM_ONLINE_PROVIDERS[bmOnlineProvider()].label;
+  if (bmOnlineReady()) return { kind: "online", text: `🌐 Online gratuito attivo · ${label} · chiave presente` };
+  const reason = bmOnlineUnavailableReason();
+  return reason || { kind: "local", text: "🏠 Locale" };
+}
+function syncBmAssistantOriginStatus() {
+  const el = document.getElementById("bmAssistantOriginStatus");
+  if (!el) return;
+  const st = bmAssistantOriginStatusText();
+  el.textContent = st.text;
+  el.classList.toggle("is-online", st.kind === "online");
 }
 async function testBmOnlineConnection() {
   if (!bmOnlineKey()) { alert("Prima incolla e salva la chiave gratuita del provider scelto."); return; }
@@ -44970,11 +45010,17 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     const onlineOnly = await bmOnlineAsk(query, []);
     if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
     if (onlineOnly && onlineOnly.text) {
-      bmAssistantSetMode("modal", "Risposta online gratuita + locale");
-      return bmAssistantSay("Non ho trovato abbastanza materiale locale, quindi ho chiesto aiuto online gratuito. Verifica sempre i passi citati nella lettura.", [{ label: `Risposta online · ${onlineOnly.provider} (${onlineOnly.model})`, title: "Potenziamento online gratuito", text: onlineOnly.text }], { speak: options.speak, speakText: bmAssistantPlain(onlineOnly.text, 650) });
+      bmAssistantSetMode("modal", `Risposta online gratuita · ${onlineOnly.provider}`);
+      return bmAssistantSay("Non ho trovato abbastanza materiale locale, quindi ho chiesto aiuto online gratuito. Verifica sempre i passi citati nella lettura.", [{ label: `Risposta online · ${onlineOnly.provider} (${onlineOnly.model})`, title: "Potenziamento online gratuito", text: onlineOnly.text }], { speak: options.speak, speakText: bmAssistantPlain(onlineOnly.text, 650), origin: `🌐 Online gratuito · ${onlineOnly.provider}`, originKind: "online" });
     }
     const missingText = missing.length ? ` Non trovo sul dispositivo: ${missing.join(", ")}.` : "";
+    const noSrcOrigin = (onlineOnly && onlineOnly.quota)
+      ? { kind: "fallback", text: `🏠 Locale · fallback: quota gratuita ${onlineOnly.provider} esaurita, nessun costo` }
+      : (onlineOnly && onlineOnly.error)
+        ? { kind: "fallback", text: `🏠 Locale · fallback: ${onlineOnly.provider} non riuscito` }
+        : (bmOnlineUnavailableReason() || { kind: "local", text: "🏠 Locale" });
     return bmAssistantSay(`Non ho trovato abbastanza materiale locale per rispondere senza inventare.${missingText} Prova con una frase più precisa, un nome o un riferimento; oppure apri la ricerca nativa.`, missing.map(m => bmAssistantModuleMissing(m)), {
+      origin: noSrcOrigin.text, originKind: noSrcOrigin.kind,
       actions: [bmAssistantActionButton("Apri Ricerca", "open_search", {}), bmAssistantActionButton("Apri Moduli", "open_modules", {})]
     });
   }
@@ -44986,17 +45032,22 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const online = await bmOnlineAsk(query, uniqueSources);
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
   let onlineNote = "";
+  let origin = bmOnlineUnavailableReason() || { kind: "local", text: "🏠 Locale · fonti sul dispositivo" };
   if (online && online.text) {
     uniqueSources.push({ label: `Risposta online · ${online.provider} (${online.model})`, title: "Potenziamento online gratuito, separato dalle fonti locali", text: online.text });
-    onlineNote = " In fondo trovi anche la risposta online gratuita, etichettata e separata dalle fonti locali.";
+    onlineNote = `\n\n🌐 Risposta online gratuita · ${online.provider}: la trovi in fondo, etichettata e separata dalle fonti locali qui sotto.`;
+    origin = { kind: "online", text: `🌐 Online gratuito · ${online.provider} + fonti locali` };
   } else if (online && online.quota) {
-    onlineNote = ` Quota gratuita ${online.provider} esaurita per ora: resto sulle fonti locali, nessun costo.`;
+    onlineNote = `\n\n🏠 Fallback locale: quota gratuita ${online.provider} esaurita per ora, nessun costo.`;
+    origin = { kind: "fallback", text: `🏠 Locale · fallback: quota ${online.provider} esaurita` };
   } else if (online && online.error) {
-    onlineNote = ` Potenziamento online ${online.provider} non riuscito: resto sulle fonti locali.`;
+    onlineNote = `\n\n🏠 Fallback locale: potenziamento online ${online.provider} non riuscito.`;
+    origin = { kind: "fallback", text: `🏠 Locale · fallback: ${online.provider} non riuscito` };
   }
   bmAssistantState.lastAnswerText = synthesis + onlineNote + "\n" + uniqueSources.map(x => `${x.title || x.label}: ${x.text || ""}`).join("\n");
-  bmAssistantSetMode("modal", "Risposta da fonti locali");
+  bmAssistantSetMode("modal", origin.kind === "online" ? `Risposta online gratuita · ${online.provider} + locale` : "Risposta locale da fonti sul dispositivo");
   return bmAssistantSay(synthesis + onlineNote, uniqueSources, {
+    origin: origin.text, originKind: origin.kind,
     speak: options.speak,
     speakText: extractive ? bmAssistantSynthesisSpeechText(extractive) : `Ho trovato ${uniqueSources.length} riscontri locali. Il primo è ${uniqueSources[0].title || uniqueSources[0].label}.`,
     actions: [bmAssistantActionButton("Leggi tutto", "speak_last", {}), bmAssistantActionButton("Confronta Perspicacia", "study_source", { source:"insight" }), bmAssistantActionButton("Confronta Tutta la Scrittura", "study_source", { source:"si" })]
