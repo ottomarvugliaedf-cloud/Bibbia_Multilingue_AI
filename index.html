@@ -7756,13 +7756,22 @@ body.oled-mode .pub-ref-badge {
     }
     .bm-assistant-card {
       pointer-events:auto; position:fixed; left:50%;
-      /* Margine sicuro sopra tastiera: inset visualViewport + 22px, così
-         campo scrittura e tasti 🧽/🎙️/invio non restano coperti di poco. */
+      /* Margine sicuro sopra tastiera: inset visualViewport + 22px a riposo;
+         con campo a fuoco (tastiera aperta) la regola .is-kb-open solleva
+         ulteriormente la scheda, perché su Pixel/Chrome Android il solo
+         inset può sottostimare il bordo superiore della tastiera. */
       bottom: calc(var(--bm-assistant-kb-inset, 0px) + 22px);
       transform: translate3d(calc(-50% + var(--bm-assistant-drag-x, 0px)), var(--bm-assistant-drag-y, 0px), 0);
       display:flex; flex-direction:column; overflow:hidden; padding:0;
       width:min(520px, calc(100vw - 24px)); max-width:520px; height:auto;
       max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 112px);
+    }
+    /* Tastiera aperta (campo a fuoco): +48px sopra l'inset visualViewport,
+       spazio visibile tra scheda e tastiera; altezza ridotta di conseguenza
+       per mantenere la X raggiungibile senza enormi vuoti. */
+    #bmAssistantModal.is-kb-open .bm-assistant-card {
+      bottom: calc(var(--bm-assistant-kb-inset, 0px) + 48px);
+      max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 156px);
       background: var(--surface-grad); border:1.5px solid var(--border-color);
       border-radius:16px 16px 4px 16px;
       box-shadow:-7px 14px 28px rgba(0,4,16,0.84), -3px 6px 12px rgba(0,3,12,0.72), 0 0 16px rgba(0,229,255,0.24), inset 0 1px 0 rgba(255,255,255,0.28);
@@ -7859,7 +7868,7 @@ body.oled-mode .pub-ref-badge {
       transition:transform 0.14s ease, box-shadow 0.2s ease, filter 0.2s ease;
     }
     #bmAssistantSendBtn::before { content:""; position:absolute; inset:2px; border-radius:9px; border:1px solid rgba(255,255,255,0.34); box-shadow:inset 0 1px 0 rgba(255,255,255,0.55); pointer-events:none; }
-    #bmAssistantSendBtn .bm-send-icon { width:23px; height:23px; display:block; filter:drop-shadow(-1.2px 2px 1.6px rgba(0,4,24,0.72)) drop-shadow(0 0 3px rgba(132,255,255,0.55)); transform:translate(1px,-0.5px); }
+    #bmAssistantSendBtn .bm-send-icon { width:23px; height:23px; display:block; filter:drop-shadow(-1.2px 2px 1.6px rgba(0,4,24,0.72)) drop-shadow(0 0 3px rgba(132,255,255,0.55)); transform:translate(0.5px,0); }
     #bmAssistantSendBtn:not(:disabled):active { transform:translateY(1.4px) scale(0.975); box-shadow:inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -4px 8px rgba(0,8,32,0.48), 0 2px 7px rgba(0,4,16,0.55), 0 0 14px rgba(0,229,255,0.62); }
     /* Ritorno a BM: pillola discreta quando una pubblicazione è stata aperta
        dalla scheda; conversazione/scroll restano preservati finché non chiudi con ×. */
@@ -44085,7 +44094,7 @@ function ensureBmAssistantDom() {
           <textarea id="bmAssistantInput" rows="1" aria-label="Scrivi a BM" placeholder="Scrivi o detta a BM"></textarea>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>🧽</button>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM">🎙️</button>
-          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia"><svg class="bm-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="bmSendPlaneGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.45" stop-color="#b3e5fc"/><stop offset="1" stop-color="#4fc3f7"/></linearGradient></defs><path d="M21.9 2.1 10.7 13.3M21.9 2.1 15.2 21.5l-4.5-8.2L2.5 8.8Z" fill="url(#bmSendPlaneGrad)" stroke="rgba(224,251,255,0.95)" stroke-width="1.15" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia"><svg class="bm-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="bmSendPlaneGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.45" stop-color="#b3e5fc"/><stop offset="1" stop-color="#4fc3f7"/></linearGradient></defs><path d="M22.2 12 2.8 4.2l4.7 7.8-4.7 7.8Z M7.5 12h14.7" fill="url(#bmSendPlaneGrad)" stroke="rgba(224,251,255,0.95)" stroke-width="1.15" stroke-linejoin="round"/></svg></button>
         </div>
         <span class="bm-assistant-live" id="bmAssistantLive" aria-live="polite"></span>
       </div>`;
@@ -44118,14 +44127,20 @@ function ensureBmAssistantDom() {
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); submitBmAssistantFromInput(); }
     });
     input?.addEventListener("focus", () => {
+      modal.classList.add("is-kb-open");
       if (bmAssistantState.recognitionMode !== "command") stopBmRecognition();
       // La tastiera entra con animazione: riallinea scheda sopra il suo bordo
       // a più riprese, senza spostare scroll/conversazione dell'utente.
       syncBmAssistantViewport();
       requestAnimationFrame(syncBmAssistantViewport);
-      [80, 220, 450].forEach(ms => setTimeout(syncBmAssistantViewport, ms));
+      [80, 220, 450, 750, 1100].forEach(ms => setTimeout(syncBmAssistantViewport, ms));
     });
     input?.addEventListener("input", () => syncBmAssistantClearBtn());
+    input?.addEventListener("blur", () => {
+      // Ritardo: tocchi su 🧽/🎙️/invio non devono far cadere la scheda
+      // mentre la tastiera si chiude; poi torna la posizione a riposo.
+      setTimeout(() => { if (document.activeElement !== input) { modal.classList.remove("is-kb-open"); syncBmAssistantViewport(); } }, 350);
+    });
     const dragHead = modal.querySelector(".bm-assistant-head");
     const dragCard = modal.querySelector(".bm-assistant-card");
     if (dragHead && dragCard) {
