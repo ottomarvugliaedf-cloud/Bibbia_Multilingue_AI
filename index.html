@@ -7734,20 +7734,24 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-mark .bm-genie-icon svg { width:34px; height:34px; }
     body:has(#bmAudioMiniPlayer.visible) #bmAssistantFab { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
     #bmAssistantModal {
-      z-index: 1280;
-      top: 0; height: 100dvh;
-      align-items: center;
-      padding-top: max(34px, calc(env(safe-area-inset-top, 0px) + 26px));
-      padding-bottom: calc(max(14px, env(safe-area-inset-bottom, 14px)) + var(--bm-assistant-kb, 0px));
-      transition: padding-bottom 0.22s ease;
+      z-index: 1280; top:0; left:0; width:100%; height:100dvh;
+      background: transparent; backdrop-filter:none; -webkit-backdrop-filter:none;
+      pointer-events:none; padding:0;
     }
     .bm-assistant-card {
-      display: flex; flex-direction: column; overflow: hidden; padding: 0;
-      width: min(560px, 100%); max-width: 560px;
-      height: auto;
-      max-height: calc(100dvh - var(--bm-assistant-kb, 0px) - 72px);
-      transition: height 0.22s ease, max-height 0.22s ease;
+      pointer-events:auto; position:fixed; left:50%;
+      bottom: calc(100dvh - var(--bm-assistant-vv-top, 0px) - var(--bm-assistant-vv-height, 100dvh) + 12px);
+      transform: translate3d(calc(-50% + var(--bm-assistant-drag-x, 0px)), var(--bm-assistant-drag-y, 0px), 0);
+      display:flex; flex-direction:column; overflow:hidden; padding:0;
+      width:min(520px, calc(100vw - 24px)); max-width:520px; height:auto;
+      max-height: calc(var(--bm-assistant-vv-height, 100dvh) - 96px);
+      background: var(--surface-grad); border:1.5px solid var(--border-color);
+      border-radius:16px 16px 4px 16px;
+      box-shadow:-7px 14px 28px rgba(0,4,16,0.84), -3px 6px 12px rgba(0,3,12,0.72), 0 0 16px rgba(0,229,255,0.24), inset 0 1px 0 rgba(255,255,255,0.28);
+      backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
     }
+    .bm-assistant-head { cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
+    .bm-assistant-head:active { cursor:grabbing; }
     .bm-assistant-head {
       display: flex; align-items: center; gap: 10px; padding: 12px 14px;
       border-bottom: 1px solid var(--border-color); background: var(--surface-grad); flex-shrink: 0;
@@ -7766,7 +7770,7 @@ body.oled-mode .pub-ref-badge {
       font-size: 18px; font-weight: 900;
     }
     .bm-assistant-messages {
-      flex: 0 1 auto; min-height: 150px; max-height: min(46dvh, 430px, calc(100dvh - var(--bm-assistant-kb, 0px) - 230px));
+      flex: 0 1 auto; min-height: 150px; max-height: min(38dvh, 360px, calc(var(--bm-assistant-vv-height, 100dvh) - 250px));
       overflow-y: auto; overscroll-behavior: contain;
       padding: 12px; display: flex; flex-direction: column; gap: 10px;
     }
@@ -43780,6 +43784,27 @@ function ensureBmAssistantDom() {
     });
     input?.addEventListener("focus", () => { if (bmAssistantState.recognitionMode === "wake") stopBmRecognition(); });
     input?.addEventListener("input", () => syncBmAssistantClearBtn());
+    const dragHead = modal.querySelector(".bm-assistant-head");
+    const dragCard = modal.querySelector(".bm-assistant-card");
+    if (dragHead && dragCard) {
+      let drag = null;
+      dragHead.addEventListener("pointerdown", ev => {
+        if (ev.target.closest("button")) return;
+        drag = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, dx: bmAssistantState.dragX || 0, dy: bmAssistantState.dragY || 0 };
+        dragHead.setPointerCapture(ev.pointerId);
+      });
+      dragHead.addEventListener("pointermove", ev => {
+        if (!drag || ev.pointerId !== drag.id) return;
+        const nx = Math.max(-window.innerWidth/2 + 60, Math.min(window.innerWidth/2 - 60, drag.dx + ev.clientX - drag.x));
+        const ny = Math.max(-window.innerHeight + 140, Math.min(0, drag.dy + ev.clientY - drag.y));
+        bmAssistantState.dragX = nx; bmAssistantState.dragY = ny;
+        dragCard.style.setProperty("--bm-assistant-drag-x", nx + "px");
+        dragCard.style.setProperty("--bm-assistant-drag-y", ny + "px");
+      });
+      const endDrag = ev => { if (drag && ev.pointerId === drag.id) drag = null; };
+      dragHead.addEventListener("pointerup", endDrag);
+      dragHead.addEventListener("pointercancel", endDrag);
+    }
     document.getElementById("bmAssistantMessages")?.addEventListener("click", ev => {
       const btn = ev.target.closest ? ev.target.closest("[data-bm-action]") : null;
       if (!btn) return;
