@@ -43872,6 +43872,9 @@ function openBmAssistantModal() {
   bmAssistantState.modalOpen = true;
   bmAssistantState.fabVisible = false;
   modal.style.display = "flex";
+  bmAssistantState.dragX = 0; bmAssistantState.dragY = 0;
+  const card0 = modal.querySelector(".bm-assistant-card");
+  if (card0) { card0.style.setProperty("--bm-assistant-drag-x", "0px"); card0.style.setProperty("--bm-assistant-drag-y", "0px"); }
   syncBmAssistantViewport();
   bmAssistantSetMode("modal", "Assistente locale · scrivi o parla");
   const msgBox = document.getElementById("bmAssistantMessages");
