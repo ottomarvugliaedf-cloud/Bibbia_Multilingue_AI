@@ -7744,7 +7744,7 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-card {
       display: flex; flex-direction: column; overflow: hidden; padding: 0;
       width: min(560px, 100%); max-width: 560px;
-      height: min(82dvh, 760px, calc(100dvh - var(--bm-assistant-kb, 0px) - 72px));
+      height: auto;
       max-height: calc(100dvh - var(--bm-assistant-kb, 0px) - 72px);
       transition: height 0.22s ease, max-height 0.22s ease;
     }
@@ -7766,7 +7766,8 @@ body.oled-mode .pub-ref-badge {
       font-size: 18px; font-weight: 900;
     }
     .bm-assistant-messages {
-      flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+      flex: 0 1 auto; min-height: 150px; max-height: min(46dvh, 430px, calc(100dvh - var(--bm-assistant-kb, 0px) - 230px));
+      overflow-y: auto; overscroll-behavior: contain;
       padding: 12px; display: flex; flex-direction: column; gap: 10px;
     }
     .bm-assistant-msg { max-width: 92%; padding: 10px 12px; border-radius: 14px; line-height: 1.45; font-size: 14.5px; overflow-wrap: anywhere; }
@@ -7816,7 +7817,7 @@ body.oled-mode .pub-ref-badge {
     @media (max-width: 430px) {
       #bmAssistantHeaderBtn { width: 31px; min-width: 31px; height: 29px; font-size: 11px; }
       .header-controls { gap: 1px; }
-      .bm-assistant-card { height: min(88dvh, 760px, calc(100dvh - var(--bm-assistant-kb, 0px) - 72px)); }
+      .bm-assistant-card { height: auto; }
       .bm-assistant-msg { max-width: 96%; }
     }
 
@@ -43627,7 +43628,7 @@ function bmAssistantPlain(text, max = 900) {
 }
 function bmAssistantSetMode(mode, statusText = "") {
   bmAssistantState.mode = bmAssistantEnabled() ? mode : "off";
-  const active = ["wake", "listening", "thinking", "speaking", "modal"].includes(bmAssistantState.mode) || bmAssistantState.modalOpen;
+  const active = ["listening", "thinking", "speaking", "modal"].includes(bmAssistantState.mode) || bmAssistantState.modalOpen;
   const headerBtn = document.getElementById("bmAssistantHeaderBtn");
   if (headerBtn) {
     const wasActive = headerBtn.classList.contains("is-active");
@@ -43817,11 +43818,9 @@ function setBmAssistantEnabled(on) {
     bmAssistantState.pendingConfirm = null;
   } else {
     ensureBmAssistantDom();
-    bmAssistantState.fabVisible = true;
-    bmAssistantSetMode("idle", "BM attivo · tocca il quadrato o dì «BM»");
-    setTimeout(() => { if (bmAssistantEnabled() && !bmAssistantState.modalOpen) bmAssistantState.fabVisible = false, bmAssistantSetMode("idle", "Assistente locale · pronto"); }, 2600);
-    // Il gesto sul toggle autorizza il tentativo di permesso; se negato resta scrittura/header.
-    startBmWakeListening(true).catch(() => {});
+    bmAssistantState.fabVisible = false;
+    bmAssistantState.userActivated = false;
+    bmAssistantSetMode("idle", "Assistente locale · pronto");
   }
   const drawerBody = document.getElementById("bmSettingsDrawerBody");
   if (drawerBody && document.getElementById("bmSettingsDrawer")?.classList.contains("open")) {
@@ -43833,6 +43832,7 @@ function setBmAssistantEnabled(on) {
 }
 function callBmAssistant(fromGesture = false) {
   if (!bmAssistantEnabled()) return;
+  bmAssistantState.userActivated = true;
   ensureBmAssistantDom();
   bmAssistantState.fabVisible = true;
   openBmAssistantModal();
@@ -43849,7 +43849,8 @@ function openBmAssistantModal() {
   modal.style.display = "flex";
   syncBmAssistantViewport();
   bmAssistantSetMode("modal", "Assistente locale · scrivi o parla");
-  if (!bmAssistantState.welcomed) {
+  const msgBox = document.getElementById("bmAssistantMessages");
+  if (!bmAssistantState.welcomed || !msgBox || !msgBox.children.length) {
     bmAssistantState.welcomed = true;
     bmAssistantSay("Sono BM, assistente locale di studio. Posso aprire passi, ritrovare frasi nella TNM 1987 (bi12) se importata, cercare in Perspicacia e Tutta la Scrittura, mostrare Cartine, Cronologia e riferimenti, leggere e salvare con conferma. Nessuna API e nessuna rete nuova in questa fase.", [], {
       actions: [
@@ -44020,7 +44021,7 @@ async function startBmCommandListening(fromGesture = false) {
   return startBmRecognition("command", fromGesture);
 }
 function maybeResumeBmWakeListening() {
-  if (!bmAssistantEnabled() || bmAssistantState.modalOpen || bmAssistantState.permissionDenied) return;
+  if (!bmAssistantEnabled() || !bmAssistantState.userActivated || bmAssistantState.modalOpen || bmAssistantState.permissionDenied) return;
   if (bmAudioPlaying && !bmAudioPaused) return;
   bmAssistantMicPermissionGranted().then(ok => { if (ok) startBmWakeListening(false).catch(() => {}); }).catch(() => {});
 }
