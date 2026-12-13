@@ -7708,6 +7708,21 @@ body.oled-mode .pub-ref-badge {
     #bmAssistantFab.is-thinking .splash-box::before { animation: bmOrbitClockwise 0.9s linear infinite; }
     #bmAssistantFab.is-speaking .splash-box { box-shadow: 0 12px 28px rgba(0,0,0,0.58), 0 0 30px rgba(204,255,0,0.72); }
     #bmAssistantFab.is-error .splash-box { box-shadow: 0 12px 28px rgba(0,0,0,0.58), 0 0 24px rgba(255,145,0,0.66); }
+    .bm-genie-icon { display:inline-flex; align-items:center; justify-content:center; line-height:0; }
+    .bm-genie-icon svg { display:block; overflow:visible; }
+    #bmAssistantHeaderBtn .bm-genie-icon svg { width:27px; height:27px; }
+    #bmAssistantFab .bm-genie-disc {
+      width:64px; height:64px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+      background:radial-gradient(circle at 35% 25%, #274b8f 0%, #102a5c 48%, #071633 100%);
+      border:2px solid #d4af37; box-shadow:0 12px 28px rgba(0,0,0,0.58), 0 0 24px rgba(79,195,247,0.55), inset 0 0 0 2px rgba(255,213,79,0.25);
+    }
+    #bmAssistantFab .bm-genie-icon svg { width:54px; height:54px; }
+    #bmAssistantFab.is-listening .bm-genie-disc { animation:splashPulse 1.35s ease-in-out infinite; box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 30px rgba(204,255,0,0.85); }
+    #bmAssistantFab.is-thinking .bm-genie-disc { box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 30px rgba(41,182,246,0.9); }
+    #bmAssistantFab.is-speaking .bm-genie-disc { box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 30px rgba(204,255,0,0.72); }
+    #bmAssistantFab.is-error .bm-genie-disc { box-shadow:0 12px 28px rgba(0,0,0,0.58),0 0 24px rgba(255,145,0,0.66); }
+    .bm-assistant-mark.bm-genie-mark { background:radial-gradient(circle at 35% 25%, #274b8f, #071633); border:1.5px solid #d4af37; }
+    .bm-assistant-mark .bm-genie-icon svg { width:34px; height:34px; }
     body:has(#bmAudioMiniPlayer.visible) #bmAssistantFab { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
     #bmAssistantModal {
       z-index: 1280;
@@ -20142,7 +20157,7 @@ function renderSettingsDrawerContent() {
       </button>
       <div class="bm-acc-content">
         <div class="bm-set-row">
-          <span>⬛ Assistente BM (voce e scrittura)<br><small style="color:var(--text-muted); font-weight:600;">Locale e gratuito · microfono solo in primo piano; Chrome può usare i suoi servizi vocali. Nessun audio salvato.</small></span>
+          <span>🪔 Assistente BM (voce e scrittura)<br><small style="color:var(--text-muted); font-weight:600;">Locale e gratuito · microfono solo in primo piano; Chrome può usare i suoi servizi vocali. Nessun audio salvato.</small></span>
           <label class="bm-switch">
             <input type="checkbox" aria-label="Assistente BM voce e scrittura" ${bmSettings.bmAssistantEnabled === true ? 'checked' : ''} onchange="setBmAssistantEnabled(this.checked)">
             <span class="bm-slider"></span>
@@ -43649,6 +43664,8 @@ function bmAssistantAppendMessage(role, html, plainForTurn = "") {
   return el;
 }
 function bmAssistantSay(text, sources = [], options = {}) {
+  if (options.system && text && bmAssistantState.lastSystemText === text) return { message: text, sources, deduplicated: true };
+  if (options.system && text) bmAssistantState.lastSystemText = text;
   const synthesis = text ? `<div class="bm-assistant-synthesis">${escapeHtml(text)}</div>` : "";
   const cards = (sources || []).map(bmAssistantSourceCard).join("");
   const actions = Array.isArray(options.actions) && options.actions.length ? `<div class="bm-assistant-actions">${options.actions.join("")}</div>` : "";
@@ -43669,6 +43686,7 @@ function syncBmAssistantViewport() {
     requestAnimationFrame(() => { messages.scrollTop = messages.scrollHeight; });
   }
 }
+const BM_GENIE_SVG = `<span class="bm-genie-icon" aria-hidden="true"><svg viewBox="0 0 64 64" role="img" aria-label="Genio della lampada BM"><defs><linearGradient id="bmGold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe082"/><stop offset=".55" stop-color="#d4af37"/><stop offset="1" stop-color="#8d6e00"/></linearGradient><linearGradient id="bmSmoke" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#29b6f6" stop-opacity=".25"/><stop offset=".55" stop-color="#4fc3f7"/><stop offset="1" stop-color="#b3e5fc"/></linearGradient></defs><path d="M32 43c-5-4-9-7-8-12 1-4 5-5 6-9 1-5-2-7-1-11 1-3 4-4 7-3 4 1 5 5 4 8-1 4 3 6 3 10 0 6-5 10-11 17z" fill="url(#bmSmoke)"/><circle cx="34" cy="13" r="6" fill="#81d4fa"/><path d="M27 10c2-5 12-6 15-1-4 2-11 2-15 1z" fill="#fff8e1" stroke="#d4af37" stroke-width="1.4"/><circle cx="34" cy="6.5" r="2.2" fill="#e53935"/><circle cx="32" cy="13" r="1" fill="#06233f"/><circle cx="37" cy="13" r="1" fill="#06233f"/><path d="M31 17c2 1.4 5 1.4 7 0" fill="none" stroke="#06233f" stroke-width="1.4" stroke-linecap="round"/><path d="M25 27c-5-2-9 0-11 4 4 1 8 0 12-2zM43 27c5-2 9 0 11 4-4 1-8 0-12-2z" fill="#4fc3f7"/><path d="M10 49c8-6 16-8 24-7 7 1 13 4 18 8-6 4-14 6-22 6-8 0-15-2-20-7z" fill="url(#bmGold)" stroke="#6d4c00" stroke-width="1.2"/><path d="M49 47c5-4 10-3 12 1-3 3-8 3-12 1zM16 55h32l-4 4H20z" fill="url(#bmGold)" stroke="#6d4c00" stroke-width="1.2"/><ellipse cx="34" cy="43" rx="7" ry="3" fill="#8d6e00"/><text x="32" y="54" text-anchor="middle" font-family="Georgia,serif" font-size="8" font-weight="900" fill="#3e2723">BM</text></svg></span>`;
 function ensureBmAssistantDom() {
   if (!bmAssistantEnabled()) return;
   const controls = document.querySelector(".header-controls");
@@ -43676,7 +43694,7 @@ function ensureBmAssistantDom() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = "bmAssistantHeaderBtn";
-    btn.textContent = "BM";
+    btn.innerHTML = BM_GENIE_SVG;
     btn.title = "Chiama BM — assistente di studio locale";
     btn.setAttribute("aria-label", "Chiama BM, assistente di studio locale");
     btn.setAttribute("aria-pressed", "false");
@@ -43688,7 +43706,7 @@ function ensureBmAssistantDom() {
     fab.type = "button";
     fab.id = "bmAssistantFab";
     fab.setAttribute("aria-label", "BM assistente di studio");
-    fab.innerHTML = `<span class="splash-box" aria-hidden="true"><span class="splash-text">BM</span></span>`;
+    fab.innerHTML = `<span class="bm-genie-disc">${BM_GENIE_SVG}</span>`;
     fab.addEventListener("click", () => openBmAssistantModal());
     document.body.appendChild(fab);
   }
@@ -43703,7 +43721,7 @@ function ensureBmAssistantDom() {
     modal.innerHTML = `
       <div class="modal-card bm-assistant-card">
         <div class="bm-assistant-head">
-          <span class="splash-box bm-assistant-mark" aria-hidden="true"><span class="splash-text">BM</span></span>
+          <span class="splash-box bm-assistant-mark bm-genie-mark" aria-hidden="true">${BM_GENIE_SVG}</span>
           <div>
             <div class="bm-assistant-title" id="bmAssistantTitle">BM</div>
             <div class="bm-assistant-status" id="bmAssistantStatus">Assistente locale · fase 1 candidata</div>
@@ -44230,12 +44248,33 @@ function bmAssistantCurrentRef() {
 function bmAssistantRefLabel(ref) {
   return `${getBook(ref.bookId).name} ${ref.chapter}${ref.verse ? ":" + ref.verse : ""}`;
 }
+function bmAssistantSpokenNumbers(text) {
+  const units = { zero:0, uno:1, una:1, un:1, due:2, tre:3, quattro:4, cinque:5, sei:6, sette:7, otto:8, nove:9, dieci:10, undici:11, dodici:12, tredici:13, quattordici:14, quindici:15, sedici:16, diciassette:17, diciotto:18, diciannove:19 };
+  const tens = { venti:20, trenta:30, quaranta:40, cinquanta:50, sessanta:60, settanta:70, ottanta:80, novanta:90, cento:100 };
+  let s = String(text || "");
+  // "ventuno", "trentadue", "centoventi", "centocinquantuno" e simili
+  s = s.replace(/\b(cento|venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta)(uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove|venti|trenta|quaranta|cinquanta|sessanta|settanta|ottanta|novanta)?\b/gi, (m,a,b) => {
+    let total = tens[a.toLowerCase()] || 0;
+    if (b) total += (tens[b.toLowerCase()] || units[b.toLowerCase()] || 0);
+    return String(total);
+  });
+  s = s.replace(/\b(zero|uno|una|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)\b/gi, m => String(units[m.toLowerCase()]));
+  return s;
+}
 function bmAssistantExtractReference(text) {
-  let s = String(text || "").trim();
+  let s = bmAssistantSpokenNumbers(String(text || "").trim());
   s = s.replace(/\b(prima|seconda|terza)\s+(samuele|re|cronache|corinti|tessalonicesi|timoteo|pietro|giovanni)\b/gi, (m, ord, book) => `${ord.toLowerCase() === "prima" ? 1 : ord.toLowerCase() === "seconda" ? 2 : 3} ${book}`);
   s = s.replace(/\bsalmo\s+(\d{1,3})/gi, "Salmi $1");
   s = s.replace(/\bcapitolo\s+(\d{1,3})\s+(?:versetto|versi|v\.?)\s+(\d{1,3}(?:\s*[-,]\s*\d{1,3})?)/gi, "$1:$2");
   s = s.replace(/\b(\d{1,3})\s+(?:versetto|versi|v\.?)\s+(\d{1,3}(?:\s*[-,]\s*\d{1,3})?)/gi, "$1:$2");
+  // Dettatura naturale: "Marco 1 1" significa Marco 1:1, non Marco 11.
+  {
+    const names0 = [];
+    BIBLE_BOOKS.forEach(b => { names0.push(b.name); if (b.abbr) names0.push(b.abbr); });
+    names0.sort((a,b) => b.length-a.length);
+    const esc0 = names0.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    s = s.replace(new RegExp(`(${esc0})\\.?\\s+(\\d{1,3})\\s+(\\d{1,3})(?=\\s|$|[,.;])`, "i"), "$1 $2:$3");
+  }
   const direct = parseRefStringToTarget(s, false, "it");
   if (direct) return direct;
   const names = [];
