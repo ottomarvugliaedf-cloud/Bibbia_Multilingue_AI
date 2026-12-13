@@ -20327,6 +20327,7 @@ function renderSettingsDrawerContent() {
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="myread-action-btn" style="flex:1;" onclick="saveBmOnlineKeyFromSettings()">Salva chiave sul telefono</button>
             <button type="button" class="myread-action-btn" style="flex:1;" onclick="deleteBmOnlineKey()">Cancella chiave</button>
+            <button type="button" class="myread-action-btn" style="flex:1;" onclick="testBmOnlineConnection()">Prova collegamento gratuito</button>
           </div>
           <small id="bmOnlineKeyStatus" style="color:var(--text-muted); font-weight:700;">${bmOnlineKeyStatusText()}</small>
           <small style="color:var(--text-muted); font-weight:600;">Privacy: la domanda e pochi estratti vanno al provider scelto e valgono le sue condizioni gratuite. Non inserire dati sensibili. Se il provider chiede carta o billing, fermati: non serve.</small>
@@ -43997,7 +43998,7 @@ function ensureBmAssistantDom() {
     input?.addEventListener("keydown", ev => {
       if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); submitBmAssistantFromInput(); }
     });
-    input?.addEventListener("focus", () => { if (bmAssistantState.recognitionMode === "wake") stopBmRecognition(); });
+    input?.addEventListener("focus", () => { if (bmAssistantState.recognitionMode !== "command") stopBmRecognition(); });
     input?.addEventListener("input", () => syncBmAssistantClearBtn());
     const dragHead = modal.querySelector(".bm-assistant-head");
     const dragCard = modal.querySelector(".bm-assistant-card");
@@ -44189,19 +44190,6 @@ async function startBmRecognition(mode, fromGesture = false) {
     }
     const heard = (finalText || interim).trim();
     if (!heard) return;
-    if (mode === "wake") {
-      const norm = bmAssistantNorm(heard);
-      const m = norm.match(/(?:^|\s)(?:ehi\s+)?(?:bm|bi\s*emme)(?:\s+(.*))?$/);
-      if (!m) return;
-      bmAssistantState.permissionKnown = true;
-      bmAssistantState.fabVisible = true;
-      const rest = (m[1] || "").trim();
-      stopBmRecognition();
-      openBmAssistantModal();
-      if (rest && finalText) submitBmAssistantText(rest, "voice");
-      else bmAssistantSetMode("modal", "Assistente locale · microfono a riposo, tocca 🎙️ per parlare");
-      return;
-    }
     const input = document.getElementById("bmAssistantInput");
     if (input) { input.value = heard; syncBmAssistantClearBtn(); }
     bmAssistantSetMode("listening", finalText ? "Ho capito, elaboro…" : "Ti ascolto…");
@@ -44239,12 +44227,8 @@ async function startBmRecognition(mode, fromGesture = false) {
   try {
     rec.start();
     bmAssistantState.recognitionBackoffMs = 700;
-    if (mode === "command") {
-      bmAssistantState.fabVisible = true;
-      bmAssistantSetMode("listening", "Ti ascolto… dì pure");
-    } else {
-      bmAssistantSetMode("wake", "BM in ascolto in primo piano · dì «BM»");
-    }
+    bmAssistantState.fabVisible = true;
+    bmAssistantSetMode("listening", "Ti ascolto… dì pure");
     return true;
   } catch (err) {
     bmAssistantState.recognition = null;
@@ -44252,14 +44236,6 @@ async function startBmRecognition(mode, fromGesture = false) {
     bmAssistantSetMode("error", "Microfono non avviato: usa la scrittura");
     return false;
   }
-}
-async function startBmWakeListening(fromGesture = false) {
-  if (!bmAssistantEnabled() || bmAssistantState.modalOpen || bmAssistantState.permissionDenied) return false;
-  if (document.getElementById("splashScreen") && document.getElementById("splashScreen").style.display !== "none" && !fromGesture) {
-    setTimeout(() => maybeResumeBmWakeListening(), 5200);
-    return false;
-  }
-  return startBmRecognition("wake", fromGesture);
 }
 async function startBmCommandListening(fromGesture = false) {
   if (!bmAssistantEnabled() || !fromGesture) return false; // solo tocco esplicito su 🎙️
@@ -44273,9 +44249,6 @@ function toggleBmCommandListening() {
     return;
   }
   startBmCommandListening(true).catch(() => {});
-}
-function maybeResumeBmWakeListening() {
-  return; // nessuna auto-attivazione: microfono solo al tocco
 }
 function bmVoiceRepliesEnabled() { return Boolean(bmSettings && bmSettings.bmVoiceRepliesEnabled === true); }
 function setBmVoiceRepliesEnabled(on) {
@@ -44890,6 +44863,17 @@ function deleteBmOnlineKey() {
 function bmOnlineReady() {
   return bmAssistantEnabled() && bmSettings.bmOnlineEnabled === true && navigator.onLine !== false && Boolean(bmOnlineKey());
 }
+async function testBmOnlineConnection() {
+  if (!bmOnlineKey()) { alert("Prima incolla e salva la chiave gratuita del provider scelto."); return; }
+  if (navigator.onLine === false) { alert("Sei offline: BM resta locale. Riprova con rete attiva."); return; }
+  const wasEnabled = bmSettings.bmOnlineEnabled === true;
+  bmSettings.bmOnlineEnabled = true;
+  const res = await bmOnlineAsk("Rispondi solo: collegamento BM riuscito.", []);
+  bmSettings.bmOnlineEnabled = wasEnabled;
+  if (res && res.text) alert("Collegamento gratuito riuscito con " + res.provider + ". Ora accendi Potenziamento online gratuito per usarlo nelle domande.");
+  else if (res && res.quota) alert("Chiave riconosciuta ma quota gratuita esaurita per ora: BM resta locale, nessun costo.");
+  else alert("Collegamento non riuscito: controlla provider, chiave e rete. BM resta locale.");
+}
 async function bmOnlineAsk(query, localSources) {
   if (!bmOnlineReady()) return null;
   const providerId = bmOnlineProvider();
@@ -45250,7 +45234,6 @@ function initBmAssistant() {
   document.addEventListener("visibilitychange", () => {
     if (!bmAssistantEnabled()) return;
     if (document.visibilityState === "hidden") stopBmRecognition();
-    else maybeResumeBmWakeListening();
   });
   window.addEventListener("pagehide", () => { if (bmAssistantEnabled()) stopBmRecognition(); });
   syncBmAssistantUi();
