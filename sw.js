@@ -1,5 +1,5 @@
 // Service Worker — Bibbia Multilingue PRO (23.7.78 v48 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
-const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r91-bm19";
+const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r92-bm20";
 const BM_SW_DISPLAY_VERSION = "23.7.78 v48";
 const BM_API_CACHE = "bm-pro-api-v1";
 const BM_API_CACHE_MAX = 150;
@@ -7,14 +7,14 @@ const BM_API_NET_TIMEOUT_MS = 3200;
 const BM_CRITICAL_SHELL = [
   "./index.html",
   "./jszip.min.js",
-  "./manifest.json"
+  "./manifest.json",
+  "./manuale.html"
 ];
 const BM_OPTIONAL_SHELL = [
   "./icon-192.png",
   "./icon-512.png",
   "./icon-192-maskable.png",
-  "./icon-512-maskable.png",
-  "./manuale.html"
+  "./icon-512-maskable.png"
 ];
 
 function getCanonicalUrl(relPath) {
