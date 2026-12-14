@@ -45604,7 +45604,7 @@ function bmAssistantExtractReference(text) {
       if (book.ch > 1 && (reqCh < 1 || reqCh > book.ch)) {
         return { invalid: true, bookId: parsed.bookId, message: `«${book.name} ${reqCh}» non esiste: ${book.name} ha ${book.ch} capitoli. Controlla il capitolo e riprova, per esempio «${book.name} ${book.ch}».` };
       }
-      if (badRange || (book.ch === 1 && !cleanSpec && reqCh > 176)) {
+      if (badRange || (book.ch === 1 && !cleanSpec && (reqCh < 1 || reqCh > 176))) {
         return { invalid: true, bookId: parsed.bookId, message: `Il versetto indicato per ${book.name} ${book.ch === 1 ? "" : reqCh + ":"}${cleanSpec || reqCh} è fuori intervallo o invertito. Controlla i numeri e riprova.` };
       }
       return parsed;
