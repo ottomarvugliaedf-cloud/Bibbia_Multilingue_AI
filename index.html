@@ -7841,7 +7841,7 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-icon-btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .bm-assistant-voicebar { display:flex; align-items:center; gap:7px; padding:7px 10px; border-top:1px solid var(--border-color); background:var(--bg-card); flex-shrink:0; }
     .bm-assistant-voice-btn { border:1px solid var(--border-color); background:var(--bg-main); color:var(--text-main); border-radius:999px; padding:6px 10px; font-size:12.5px; font-weight:800; cursor:pointer; }
-    .bm-assistant-voice-btn.is-on { background:#ccff00; color:#0a1b33; border-color:#99cc00; }
+    .bm-assistant-voice-btn.is-on { background:#ccff00; color:#0a1b33; border-color:#99cc00; box-shadow:0 0 12px rgba(204,255,0,0.85); }
     .bm-assistant-voice-btn:disabled { opacity:0.38; cursor:not-allowed; }
     .bm-assistant-voicebar .bm-assistant-voice-spacer { flex:1; }
     /* Invio BM: freccia tridimensionale, non piatta/bianca: zaffiro con
@@ -7889,8 +7889,10 @@ body.oled-mode .pub-ref-badge {
       z-index:1; pointer-events:none;
     }
     body.bm-lg-on :is(.bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active, .bm-assistant-icon-btn.is-listening) {
-      background:var(--bm-lg-lime-specular), var(--bm-lg-lime-sheen), var(--bm-lg-lime-caustic), var(--bm-lg-lime-refract);
-      box-shadow:var(--bm-lg-lime-shadow); color:#ffffff; text-shadow:0 1px 2.6px rgba(4,22,4,0.85);
+      /* Stato attivo inequivocabile anche in Liquid Glass: base lime piena
+         sotto specular/sheen/caustic, non vetro traslucido sullo zaffiro. */
+      background:var(--bm-lg-lime-specular), var(--bm-lg-lime-sheen), var(--bm-lg-lime-caustic), var(--bm-lg-lime-refract), linear-gradient(160deg, #d8ff3d 0%, #aeea00 52%, #76b900 100%);
+      box-shadow:var(--bm-lg-lime-shadow), 0 0 16px rgba(204,255,0,0.78); color:#0a1b33; text-shadow:0 1px 1.6px rgba(255,255,255,0.55);
     }
     body.bm-lg-on :is(.bm-assistant-action.is-active, .bm-assistant-voice-btn.is-on, .bm-assistant-voice-btn.is-active, .bm-assistant-icon-btn.is-listening)::before { background:var(--bm-lg-lime-ring); }
     body.bm-lg-on .bm-assistant-voice-btn:disabled { opacity:0.42; }
