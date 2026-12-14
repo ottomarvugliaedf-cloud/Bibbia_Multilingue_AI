@@ -7859,7 +7859,7 @@ body.oled-mode .pub-ref-badge {
     #bmAssistantSendBtn:not(:disabled):active { transform:translateY(1.4px) scale(0.975); box-shadow:inset 0 1px 0 rgba(255,255,255,0.55), inset 0 -4px 8px rgba(0,8,32,0.48), 0 2px 7px rgba(0,4,16,0.55), 0 0 14px rgba(0,229,255,0.62); }
     /* Ritorno a BM: pillola discreta quando una pubblicazione è stata aperta
        dalla scheda; conversazione/scroll restano preservati finché non chiudi con ✕. */
-    #bmAssistantReturnBar { position:fixed; right:max(12px, env(safe-area-inset-right, 12px)); bottom:calc(88px + env(safe-area-inset-bottom, 0px)); z-index:1270; display:none; align-items:center; gap:6px; }
+    #bmAssistantReturnBar { position:fixed; right:max(12px, env(safe-area-inset-right, 12px)); bottom:calc(88px + env(safe-area-inset-bottom, 0px)); z-index:1240; display:none; align-items:center; gap:6px; }
     #bmAssistantReturnBar.is-visible { display:flex; }
     body.bm-miniplayer-open #bmAssistantReturnBar,
     body.bm-actionbar-open #bmAssistantReturnBar { bottom:calc(150px + env(safe-area-inset-bottom, 0px)); }
@@ -45579,8 +45579,25 @@ function bmAssistantExtractReference(text) {
       // Fuori range: chiarimento esplicito, mai clamp silenzioso al capitolo/versetto vicino.
       const reqCh = Number(m[3]);
       const book = getBook(parsed.bookId);
-      const verseNums = cleanSpec ? cleanSpec.split(/[-,]/).map(Number) : [];
-      const badRange = verseNums.some((v, i) => !(v >= 1 && v <= 176) || (i > 0 && cleanSpec.includes("-") && v < verseNums[i - 1]));
+      // Liste miste valide anche non ordinate (Matteo 5:10, 1-3): valida ogni
+      // segmento separatamente, poi ordina e deduplica; un singolo intervallo
+      // rovesciato (Giovanni 3:16-12) resta esplicitamente non valido.
+      const verseSegments = cleanSpec ? cleanSpec.split(",").map(part => part.split("-").map(Number)) : [];
+      const badRange = verseSegments.some(seg =>
+        seg.length > 2 || seg.some(v => !(v >= 1 && v <= 176)) || (seg.length === 2 && seg[1] < seg[0])
+      );
+      if (!badRange && verseSegments.length) {
+        const verses = [...new Set(verseSegments.flatMap(([a, b = a]) =>
+          Array.from({ length: b - a + 1 }, (_v, i) => a + i)
+        ))].sort((a, b) => a - b);
+        const normalized = [];
+        verses.forEach(v => {
+          const last = normalized[normalized.length - 1];
+          if (last && v === last[1] + 1) last[1] = v;
+          else normalized.push([v, v]);
+        });
+        parsed.vSpec = normalized.map(([a, b]) => a === b ? String(a) : `${a}-${b}`).join(",");
+      }
       if (book.ch === 1 && cleanSpec && reqCh !== 1) {
         return { invalid: true, bookId: parsed.bookId, message: `«${book.name} ${reqCh}:${cleanSpec}» non esiste: ${book.name} ha un solo capitolo. Intendevi ${book.name} ${cleanSpec}?` };
       }
