@@ -1,5 +1,5 @@
-// Service Worker — Bibbia Multilingue PRO (23.7.78 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
-const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r88-bm16";
+// Service Worker — Bibbia Multilingue PRO (23.7.78 v48 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
+const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r89-bm17";
 const BM_SW_DISPLAY_VERSION = "23.7.78 v48";
 const BM_API_CACHE = "bm-pro-api-v1";
 const BM_API_CACHE_MAX = 150;
@@ -299,7 +299,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
-  if (isExactOrSubHost(url.hostname, "jw.org") || isExactOrSubHost(url.hostname, "translate.googleapis.com")) return;
+  if (isExactOrSubHost(url.hostname, "jw.org") || isExactOrSubHost(url.hostname, "translate.googleapis.com") || isExactOrSubHost(url.hostname, "api.groq.com") || isExactOrSubHost(url.hostname, "generativelanguage.googleapis.com")) return;
   if (isBulkGetBibleJson(url)) return;
 
   // 1. API Bibbie online (GetBible capitoli/catalogo & HelloAO): Network-First con cache API separata e cataloghi protetti
