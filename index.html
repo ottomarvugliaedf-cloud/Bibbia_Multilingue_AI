@@ -7875,13 +7875,17 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-return-btn:active, .bm-assistant-return-dismiss:active { transform:translateY(1.2px) scale(0.985); }
     /* Liquid Glass BM: Apri/Leggi/azioni e controlli voce con stessa architettura
        tridimensionale zaffiro dei tasti Ieri/Oggi/Domani (.nav-btn). */
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, .bm-assistant-icon-btn, .bm-assistant-close, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss) {
+    /* L'ID invio sta fuori da :is(): dentro, darebbe specificità da ID a
+       tutta la lista e gli stati attivi lime perderebbero la cascata. */
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, .bm-assistant-icon-btn, .bm-assistant-close, .bm-assistant-return-btn, .bm-assistant-return-dismiss),
+    body.bm-lg-on #bmAssistantSendBtn {
       position:relative; isolation:isolate; border:none; color:#ffffff; font-weight:800;
       background:var(--bm-lg-specular), var(--bm-lg-sheen), var(--bm-lg-sapphire-caustic), var(--bm-lg-sapphire-refract);
       box-shadow:var(--bm-lg-sapphire-shadow); text-shadow:0 1px 2.4px rgba(2,16,44,0.85);
       transition:transform 0.14s ease, box-shadow 0.2s ease, background 0.2s ease;
     }
-    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, .bm-assistant-icon-btn, .bm-assistant-close, #bmAssistantSendBtn, .bm-assistant-return-btn, .bm-assistant-return-dismiss)::before {
+    body.bm-lg-on :is(.bm-assistant-action, .bm-assistant-voice-btn, .bm-assistant-icon-btn, .bm-assistant-close, .bm-assistant-return-btn, .bm-assistant-return-dismiss)::before,
+    body.bm-lg-on #bmAssistantSendBtn::before {
       content:""; position:absolute; inset:0; box-sizing:border-box; border-radius:inherit; padding:2px;
       background:var(--bm-lg-sapphire-ring);
       -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
