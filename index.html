@@ -45337,10 +45337,12 @@ function bmAssistantMatchedQueryTokens(text, tokens) {
   });
 }
 function bmAssistantResultRelevant(result, query) {
-  const meta = new Set(["bibbia", "parla", "parlano", "senno", "relazione", "teologia"]);
+  const meta = new Set(["bibbia", "parla", "parlano", "relazione"]);
   const tokens = bmAssistantTokens(query).filter(t => !meta.has(t));
   if (tokens.length <= 2) return true;
-  const matched = bmAssistantMatchedQueryTokens([result && result.title, result && result.label, result && result.text].filter(Boolean).join(" "), tokens);
+  const matched = result && Array.isArray(result.matchedTokens)
+    ? tokens.filter(t => result.matchedTokens.includes(t))
+    : bmAssistantMatchedQueryTokens([result && result.title, result && result.label, result && result.ref, result && result.text].filter(Boolean).join(" "), tokens);
   const coverage = matched.length / tokens.length;
   const score = Number(result && result.score) || 0;
   const numeric = tokens.filter(t => /^\d{3,4}$/.test(t));
@@ -45520,7 +45522,7 @@ async function bmRetrieveInsight(query, token, limit = 5) {
     if (bodyNorm) score += bmAssistantScoreNorm(bodyNorm, tokens, phraseNorm) * 0.55;
     if (score <= 24) continue;
     const entry = data.entries[i];
-    results.push({ idx: i, title: entry.title || "Voce Perspicacia", text: bmAssistantExcerptAround(entry.body || "", tokens, 560), score });
+    results.push({ idx: i, title: entry.title || "Voce Perspicacia", text: bmAssistantExcerptAround(entry.body || "", tokens, 560), score, matchedTokens: bmAssistantMatchedQueryTokens(titleNorm + " " + (bodyNorm || bmAssistantNorm(entry.body || "")), tokens) });
     results.sort((a, b) => b.score - a.score);
     if (results.length > 20) results.length = 20;
   }
@@ -45548,9 +45550,10 @@ async function bmRetrieveSi(query, token, limit = 5) {
     score += bmAssistantScoreNorm(row.contentNorm, tokens, phraseNorm) * 0.6;
     if (row.labelNorm && row.labelNorm === phraseNorm) score += 180;
     if (score <= 24) continue;
+    const matchedTokens = bmAssistantMatchedQueryTokens(row.headNorm + " " + row.contentNorm, tokens);
     const item = row.kind === "b"
-      ? { kind: "b", bi: row.bi, ci: row.ci, bookNumber: row.bookNumber, label: row.label, title: row.title, page: row.page, text: bmAssistantExcerptAround(row.content, tokens, 560), score }
-      : { kind: "x", bi: row.bi, ci: row.ci, label: row.label, title: row.title, page: row.page, text: bmAssistantExcerptAround(row.content, tokens, 560), score };
+      ? { kind: "b", bi: row.bi, ci: row.ci, bookNumber: row.bookNumber, label: row.label, title: row.title, page: row.page, text: bmAssistantExcerptAround(row.content, tokens, 560), score, matchedTokens }
+      : { kind: "x", bi: row.bi, ci: row.ci, label: row.label, title: row.title, page: row.page, text: bmAssistantExcerptAround(row.content, tokens, 560), score, matchedTokens };
     results.push(item);
     results.sort((a, b) => b.score - a.score);
     if (results.length > 20) results.length = 20;
@@ -45558,6 +45561,8 @@ async function bmRetrieveSi(query, token, limit = 5) {
   return { available: true, results: results.slice(0, limit) };
 }
 async function bmRetrieveMaps(query) {
+  const tokens = bmAssistantTokens(query);
+  const phraseNorm = bmAssistantNorm(query);
   const meta = await bpGetMeta().catch(() => null);
   if (!meta || !Array.isArray(meta.places)) return { available: false, results: [] };
   const idxs = bpSearchPlaces(query);
@@ -45585,7 +45590,10 @@ async function bmRetrieveMaps(query) {
     const noteText = (typeof p.w === "string" && p.w.trim())
       ? p.w.trim()
       : (mapSummary || seeDesc || "Luogo presente nell'archivio Cartine locale.");
-    return { pi: openPi, hasMap, title: p.n || "Luogo", text: bmAssistantPlain(noteText, 420) };
+    const title = p.n || "Luogo";
+    const text = bmAssistantPlain(noteText, 420);
+    const score = bmAssistantScoreNorm(bmAssistantNorm(title), tokens, phraseNorm) * 3 + bmAssistantScoreNorm(bmAssistantNorm(text), tokens, phraseNorm);
+    return { pi: openPi, hasMap, title, text, score };
   }) };
 }
 function bmRetrieveChrono(bookId = state.bookId, chapter = state.chapter) {
@@ -46506,7 +46514,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     }));
   } else if (si && !si.available) missing.push("Tutta la Scrittura");
   const maps = settled.maps;
-  const mapsRelevant = maps && maps.available ? bmAssistantFilterRelevant(maps.results.map(r => ({ ...r, score: 120 })), cleanQuery) : { kept: [], suppressed: 0 };
+  const mapsRelevant = maps && maps.available ? bmAssistantFilterRelevant(maps.results, cleanQuery) : { kept: [], suppressed: 0 };
   suppressedWeak += mapsRelevant.suppressed;
   if (maps && maps.available && mapsRelevant.kept.length) {
     mapsRelevant.kept.slice(0, 4).forEach(r => sources.push({
@@ -46580,7 +46588,10 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
           : (onlineOnly && onlineOnly.error)
             ? { kind: "fallback", text: `📲 Locale · fallback: ${onlineOnly.provider} non riuscito` }
             : (bmOnlineUnavailableReason() || { kind: "local", text: "📲 Locale" });
-    return bmAssistantSay(suppressedWeak ? `Nelle tue fonti locali non ho trovato materiale pertinente su questo argomento: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}. Senza potenziamento online attivo e pronto non posso rispondere senza inventare.${missingText} Attiva il potenziamento online gratuito in Funzioni Speciali, oppure prova con una frase più precisa, un nome o un riferimento.` : `Non ho trovato abbastanza materiale locale per rispondere senza inventare.${missingText} Prova con una frase più precisa, un nome o un riferimento; oppure apri la ricerca nativa.`, missing.map(m => bmAssistantModuleMissing(m)), {
+    const noSourceMessage = options.localOnly
+      ? `Nella ricerca esclusivamente locale non ho trovato materiale pertinente su questo argomento${suppressedWeak ? `: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}` : ""}. Questa era una verifica solo locale, quindi non ho interpellato il potenziamento online.${missingText} Prova con una frase più precisa, un nome o un riferimento, oppure apri direttamente l'opera per una ricerca manuale.`
+      : suppressedWeak ? `Nelle tue fonti locali non ho trovato materiale pertinente su questo argomento: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}. Senza potenziamento online attivo e pronto non posso rispondere senza inventare.${missingText} Attiva il potenziamento online gratuito in Funzioni Speciali, oppure prova con una frase più precisa, un nome o un riferimento.` : `Non ho trovato abbastanza materiale locale per rispondere senza inventare.${missingText} Prova con una frase più precisa, un nome o un riferimento; oppure apri la ricerca nativa.`;
+    return bmAssistantSay(noSourceMessage, missing.map(m => bmAssistantModuleMissing(m)), {
       origin: noSrcOrigin.text, originKind: noSrcOrigin.kind,
       actions: [bmAssistantActionButton("Apri Ricerca", "open_search", {}), bmAssistantActionButton("Apri Moduli", "open_modules", {})]
     });
