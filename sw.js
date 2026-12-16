@@ -1,5 +1,5 @@
 // Service Worker — Bibbia Multilingue PRO (23.7.78 v48 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
-const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r109-bm37";
+const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r110-bm38";
 const BM_SW_DISPLAY_VERSION = "23.7.78 v48";
 const BM_API_CACHE = "bm-pro-api-v1";
 const BM_API_CACHE_MAX = 150;
@@ -150,7 +150,7 @@ function safeCachePut(cache, key, res, expectJson = false, shellAssetUrl = "") {
 
 async function fetchValidShellAsset(relPath) {
   const canonicalUrl = getCanonicalUrl(relPath);
-  const res = await fetch(new Request(canonicalUrl, { cache: "reload" }));
+  const res = await fetchWithSwTimeout(new Request(canonicalUrl, { cache: "reload" }), 15000);
   if (!isCacheableResponse(res, false, canonicalUrl)) {
     cancelResponseBody(res);
     throw new Error(`Precache non valida per ${relPath}`);
@@ -197,20 +197,18 @@ self.addEventListener("install", (event) => {
       throw firstCriticalFail.reason;
     }
     const criticalEntries = criticalSettled.map((r) => r.value);
-    const optionalResults = await Promise.allSettled(
-      BM_OPTIONAL_SHELL.map((relPath) => fetchValidShellAsset(relPath))
-    );
+    const hadShellCache = await caches.has(BM_SW_VERSION);
     const cache = await caches.open(BM_SW_VERSION);
     try {
       await Promise.all(criticalEntries.map(({ canonicalUrl, res }) => cache.put(canonicalUrl, res)));
     } catch (putErr) {
       criticalEntries.forEach(({ res }) => cancelResponseBody(res));
-      optionalResults.forEach((r) => {
-        if (r.status === "fulfilled" && r.value) cancelResponseBody(r.value.res);
-      });
-      await caches.delete(BM_SW_VERSION).catch(() => {});
+      if (!hadShellCache) await caches.delete(BM_SW_VERSION).catch(() => {});
       throw putErr;
     }
+    const optionalResults = await Promise.allSettled(
+      BM_OPTIONAL_SHELL.map((relPath) => fetchValidShellAsset(relPath))
+    );
     await Promise.allSettled(
       optionalResults
         .filter((r) => r.status === "fulfilled")
@@ -313,7 +311,10 @@ self.addEventListener("fetch", (event) => {
           ? await fetchWithSwTimeout(req, BM_API_NET_TIMEOUT_MS)
           : await fetch(req);
         if (isCacheableResponse(net, true)) {
-          bgWork = safeCachePut(cache, req, net.clone(), true).then(() => pruneApiCache(cache));
+          const stampedHeaders = new Headers(net.headers);
+          stampedHeaders.set("x-bm-cached-at", String(Date.now()));
+          const stamped = new Response(net.clone().body, { status: net.status, statusText: net.statusText, headers: stampedHeaders });
+          bgWork = safeCachePut(cache, req, stamped, true).then(() => pruneApiCache(cache));
           return net;
         }
         const isBadOrCaptive = !net
@@ -349,11 +350,12 @@ self.addEventListener("fetch", (event) => {
     const isManualNav = rawNavKey === manualKey;
     if (!isAppShellNav && !isManualNav) return;
     const targetKey = isManualNav ? manualKey : indexKey;
+    const forceManualReload = isManualNav && url.searchParams.has("r");
     let bgWork = Promise.resolve();
     const resPromise = (async () => {
       const cache = await caches.open(BM_SW_VERSION);
       const cached = await cache.match(targetKey);
-      if (cached) return cached;
+      if (cached && !forceManualReload) return cached;
       try {
         const net = await fetch(targetKey, { cache: "no-cache" });
         if (isCacheableResponse(net, false, targetKey)) {
@@ -375,7 +377,7 @@ self.addEventListener("fetch", (event) => {
         }
         return net;
       } catch (_e) {
-        return makeOfflineResponse();
+        return cached || makeOfflineResponse();
       }
     })();
     event.respondWith(resPromise);
