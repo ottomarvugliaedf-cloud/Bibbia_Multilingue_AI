@@ -44752,7 +44752,7 @@ function ensureBmAssistantDom() {
           <textarea id="bmAssistantInput" rows="1" maxlength="2000" aria-label="Scrivi a BM" placeholder="Scrivi o detta a BM"></textarea>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantClearBtn" aria-label="Pulisci il campo di comando" title="Pulisci" disabled>🧽</button>
           <button type="button" class="bm-assistant-icon-btn" id="bmAssistantMicBtn" aria-label="Parla con BM" aria-pressed="false" title="Parla con BM">🎙️</button>
-          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia"><svg class="bm-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="bmSendPlaneGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.45" stop-color="#b3e5fc"/><stop offset="1" stop-color="#4fc3f7"/></linearGradient></defs><path d="M22.2 12 2.8 4.2l4.7 7.8-4.7 7.8Z M7.5 12h14.7" fill="url(#bmSendPlaneGrad)" stroke="rgba(224,251,255,0.95)" stroke-width="1.15" stroke-linejoin="round"/></svg></button>
+          <button type="button" class="bm-assistant-icon-btn" id="bmAssistantSendBtn" aria-label="Invia a BM" title="Invia" disabled><svg class="bm-send-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><defs><linearGradient id="bmSendPlaneGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="0.45" stop-color="#b3e5fc"/><stop offset="1" stop-color="#4fc3f7"/></linearGradient></defs><path d="M22.2 12 2.8 4.2l4.7 7.8-4.7 7.8Z M7.5 12h14.7" fill="url(#bmSendPlaneGrad)" stroke="rgba(224,251,255,0.95)" stroke-width="1.15" stroke-linejoin="round"/></svg></button>
         </div>
         <span class="bm-assistant-live" id="bmAssistantLive" aria-live="polite"></span>
       </div>`;
@@ -47074,8 +47074,8 @@ async function submitBmAssistantText(rawText, source = "text") {
       return bmAssistantStepVerse(base, delta);
     }
     if (/^(e\s+)?capitolo (dopo|successivo|prima|precedente)\??$/.test(norm)) return executeBmAction(/prima|precedente/.test(norm) ? "prev_chapter" : "next_chapter", {});
-    const confrontaMatch = text.match(/confronta(?:\s+con)?\s+(?:la\s+|il\s+libro\s+)?(perspicacia|tutta la scrittura)(?:\s+(?:su|sulla|sullo|sulle|sugli|di|del|della|dello|dei|degli|delle))?\s*(.*)$/i)
-      || text.match(/^(?:e\s+in|che cosa dice|cosa dice)\s+(perspicacia|tutta la scrittura)(?:\s+(?:su|sulla|sullo|sulle|sugli|di|del|della|dello|dei|degli|delle))?\s*(.*)$/i);
+    const confrontaMatch = text.match(/confronta(?:\s+con)?\s+(?:la\s+|il\s+libro\s+)?(perspicacia|tutta la scrittura)(?:\s+(?:(?:sull|dell)['’]\s*|(?:sulla|sullo|sulle|sugli|sul|sui|su|della|dello|delle|degli|del|dei|di)\s+))?\s*(.*)$/i)
+      || text.match(/^(?:e\s+in|che cosa dice|cosa dice)\s+(perspicacia|tutta la scrittura)(?:\s+(?:(?:sull|dell)['’]\s*|(?:sulla|sullo|sulle|sugli|sul|sui|su|della|dello|delle|degli|del|dei|di)\s+))?\s*(.*)$/i);
     if (confrontaMatch || /perspicacia su questo|tutta la scrittura su questo/.test(norm)) {
       const sourceKind = confrontaMatch && /tutta/i.test(confrontaMatch[1]) ? "si" : (/tutta la scrittura su questo/.test(norm) ? "si" : "insight");
       let topic = confrontaMatch ? String(confrontaMatch[2] || "").replace(/[?!.]+$/g, "").trim() : "";

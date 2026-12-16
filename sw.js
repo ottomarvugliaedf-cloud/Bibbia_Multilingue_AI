@@ -1,5 +1,5 @@
 // Service Worker — Bibbia Multilingue PRO (23.7.78 v48 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
-const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r114-bm42";
+const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r115-bm43";
 const BM_SW_DISPLAY_VERSION = "23.7.78 v48";
 const BM_API_CACHE = "bm-pro-api-v1";
 const BM_API_CACHE_MAX = 150;
@@ -384,8 +384,9 @@ self.addEventListener("fetch", (event) => {
         }
         if (net && net.redirected) {
           cancelResponseBody(net);
-          return makeOfflineResponse();
+          return cached || makeOfflineResponse();
         }
+        if (cached) { cancelResponseBody(net); return cached; }
         return net;
       } catch (_e) {
         return cached || makeOfflineResponse();
