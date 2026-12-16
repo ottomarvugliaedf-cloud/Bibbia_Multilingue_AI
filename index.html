@@ -45328,6 +45328,32 @@ function bmAssistantScoreNorm(normText, tokens, phraseNorm = "") {
   if (found > 1 && last > first) score += Math.max(0, 28 - (last - first));
   return score;
 }
+function bmAssistantMatchedQueryTokens(text, tokens) {
+  const words = bmAssistantNorm(text).split(/\s+/).filter(Boolean);
+  const wordSet = new Set(words);
+  return tokens.filter(tok => {
+    const variants = BM_ASSISTANT_SYNONYMS[tok] || [tok];
+    return variants.some(v => wordSet.has(v) || (v.length >= 4 && words.some(w => w.length >= 4 && !BM_ASSISTANT_STOPWORDS.has(w) && (w.startsWith(v) || v.startsWith(w)))));
+  });
+}
+function bmAssistantResultRelevant(result, query) {
+  const meta = new Set(["bibbia", "parla", "parlano", "senno", "relazione", "teologia"]);
+  const tokens = bmAssistantTokens(query).filter(t => !meta.has(t));
+  if (tokens.length <= 2) return true;
+  const matched = bmAssistantMatchedQueryTokens([result && result.title, result && result.label, result && result.text].filter(Boolean).join(" "), tokens);
+  const coverage = matched.length / tokens.length;
+  const score = Number(result && result.score) || 0;
+  const numeric = tokens.filter(t => /^\d{3,4}$/.test(t));
+  if (numeric.length && !numeric.some(t => matched.includes(t))) return false;
+  if (matched.length <= 1) return score >= 95;
+  if (coverage < 0.34) return score >= 110;
+  return true;
+}
+function bmAssistantFilterRelevant(results, query) {
+  const list = Array.isArray(results) ? results : [];
+  const kept = list.filter(r => bmAssistantResultRelevant(r, query));
+  return { kept, suppressed: list.length - kept.length };
+}
 function bmAssistantExcerptAround(text, tokens, max = 520) {
   const clean = stripTagsToPlainText(String(text || "")).replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
@@ -46424,6 +46450,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
   const sources = [];
   const missing = [...new Set(Array.isArray(options.missingModules) ? options.missingModules : [])];
+  let suppressedWeak = 0;
   const refVerse = settled.refVerse;
   if (refVerse) {
     sources.push({
@@ -46433,13 +46460,15 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     bmAssistantState.lastRef = refVerse;
   }
   const bi12 = settled.bi12;
-  if (bi12 && bi12.available && bi12.results.length) {
-    bi12.results.slice(0, refVerse ? 2 : (wantsInsight || wantsSi ? 3 : 5)).forEach(r => sources.push({
+  const bi12Relevant = bi12 && bi12.available ? bmAssistantFilterRelevant(bi12.results, cleanQuery) : { kept: [], suppressed: 0 };
+  suppressedWeak += bi12Relevant.suppressed;
+  if (bi12 && bi12.available && bi12Relevant.kept.length) {
+    bi12Relevant.kept.slice(0, refVerse ? 2 : (wantsInsight || wantsSi ? 3 : 5)).forEach(r => sources.push({
       label: "Citazione · TNM 1987 (bi12) locale", title: r.ref, text: r.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
     }));
-    bmAssistantState.lastCandidates = bi12.results;
-    if (!refVerse) bmAssistantState.lastRef = bi12.results[0];
+    bmAssistantState.lastCandidates = bi12Relevant.kept;
+    if (!refVerse) bmAssistantState.lastRef = bi12Relevant.kept[0];
   } else if (bi12 && !bi12.available && !refVerse) missing.push("TNM 1987 (bi12)");
   const insight = settled.insight;
   const seenInsIdx = new Set();
@@ -46459,22 +46488,28 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       }
     });
   }
-  if (insight && insight.available && insight.results.length) {
-    insight.results.filter(r => !seenInsIdx.has(r.idx)).slice(0, wantsInsight ? 5 : 2).forEach(r => sources.push({
+  const insightRelevant = insight && insight.available ? bmAssistantFilterRelevant(insight.results, cleanQuery) : { kept: [], suppressed: 0 };
+  suppressedWeak += insightRelevant.suppressed;
+  if (insight && insight.available && insightRelevant.kept.length) {
+    insightRelevant.kept.filter(r => !seenInsIdx.has(r.idx)).slice(0, wantsInsight ? 5 : 2).forEach(r => sources.push({
       kind: "insight", label: "Estratto · Perspicacia locale", title: r.title, text: r.text,
       actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })]
     }));
   } else if (insight && !insight.available && !refInsightArr.length) missing.push("Perspicacia");
   const si = settled.si;
-  if (si && si.available && si.results.length) {
-    si.results.slice(0, wantsSi ? 5 : 2).forEach(r => sources.push({
+  const siRelevant = si && si.available ? bmAssistantFilterRelevant(si.results, cleanQuery) : { kept: [], suppressed: 0 };
+  suppressedWeak += siRelevant.suppressed;
+  if (si && si.available && siRelevant.kept.length) {
+    siRelevant.kept.slice(0, wantsSi ? 5 : 2).forEach(r => sources.push({
       kind: "si", label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
       actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", r.kind === "b" ? "open_si" : "open_si_reader", r)]
     }));
   } else if (si && !si.available) missing.push("Tutta la Scrittura");
   const maps = settled.maps;
-  if (maps && maps.available && maps.results.length) {
-    maps.results.slice(0, 4).forEach(r => sources.push({
+  const mapsRelevant = maps && maps.available ? bmAssistantFilterRelevant(maps.results.map(r => ({ ...r, score: 120 })), cleanQuery) : { kept: [], suppressed: 0 };
+  suppressedWeak += mapsRelevant.suppressed;
+  if (maps && maps.available && mapsRelevant.kept.length) {
+    mapsRelevant.kept.slice(0, 4).forEach(r => sources.push({
       kind: "maps", label: "Cartine locali", title: r.title, text: r.text,
       actions: [r.hasMap ? bmAssistantActionButton("Apri cartina", "open_map_place", { pi: r.pi }) : bmAssistantActionButton("Apri Cartine", "open_maps", {})]
     }));
@@ -46483,8 +46518,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     const chrono = bmRetrieveChrono(ref.bookId, ref.chapter);
     sources.push({ kind: "chrono", label: "Cronologia locale", title: chrono.title, text: chrono.text, actions: [bmAssistantActionButton("Apri Quando?", "open_when", ref)] });
   }
-  const personal = bmRetrievePersonal(cleanQuery);
-  personal.slice(0, 2).forEach(r => sources.push({
+  const personalRelevant = bmAssistantFilterRelevant(bmRetrievePersonal(cleanQuery), cleanQuery);
+  suppressedWeak += personalRelevant.suppressed;
+  personalRelevant.kept.slice(0, 2).forEach(r => sources.push({
     label: r.kind === "note" ? "Tuo appunto locale" : "Tuo preferito locale", title: r.title, text: r.text,
     actions: r.bookId ? [bmAssistantActionButton("Apri", "open_ref", r)] : [bmAssistantActionButton("Apri Appunti", "open_notes", {})]
   }));
@@ -46497,7 +46533,8 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       maps: { res: maps, name: "Cartine", openAction: "open_maps", openLabel: "Apri Cartine" }
     };
     const ex = explicitMap[options.source];
-    const hasExplicitHits = options.source === "insight" ? (Boolean(ex && ex.res && ex.res.results.length) || refInsightArr.length > 0) : Boolean(ex && ex.res && ex.res.results.length);
+    const explicitKept = options.source === "insight" ? insightRelevant.kept.length : options.source === "si" ? siRelevant.kept.length : options.source === "maps" ? mapsRelevant.kept.length : 0;
+    const hasExplicitHits = options.source === "insight" ? (explicitKept > 0 || refInsightArr.length > 0) : explicitKept > 0;
     if (ex && ex.res && !ex.res.available && !hasExplicitHits) {
       sources.push(bmAssistantModuleMissing(ex.name, options.source));
     } else if (ex && ex.res && ex.res.available && !hasExplicitHits) {
@@ -46521,7 +46558,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       bmAssistantState.lastStudyRef = ref || null;
       bmAssistantSetMode("modal", `Risposta online gratuita · ${onlineOnly.provider}`);
       const missingNote = missing.length ? ` Moduli assenti dichiarati: ${missing.join(", ")}.` : "";
-      return bmAssistantSay(`Non ho trovato abbastanza materiale locale, quindi ho chiesto aiuto online gratuito. Verifica sempre i passi citati nella lettura.${missingNote}`, [
+      return bmAssistantSay(suppressedWeak ? `Nelle tue fonti locali non ho trovato materiale pertinente su questo argomento: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}, quindi rimetto la risposta a ${onlineOnly.provider} online gratuito. Verifica sempre i passi citati nella lettura.${missingNote}` : `Non ho trovato abbastanza materiale locale, quindi ho chiesto aiuto online gratuito. Verifica sempre i passi citati nella lettura.${missingNote}`, [
         { label: `Risposta online · ${onlineOnly.provider} (${onlineOnly.model})`, title: "Approfondimento generale online, separato dalle fonti locali", text: onlineOnly.text },
         ...missing.map(m => bmAssistantModuleMissing(m))
       ], {
@@ -46543,7 +46580,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
           : (onlineOnly && onlineOnly.error)
             ? { kind: "fallback", text: `📲 Locale · fallback: ${onlineOnly.provider} non riuscito` }
             : (bmOnlineUnavailableReason() || { kind: "local", text: "📲 Locale" });
-    return bmAssistantSay(`Non ho trovato abbastanza materiale locale per rispondere senza inventare.${missingText} Prova con una frase più precisa, un nome o un riferimento; oppure apri la ricerca nativa.`, missing.map(m => bmAssistantModuleMissing(m)), {
+    return bmAssistantSay(suppressedWeak ? `Nelle tue fonti locali non ho trovato materiale pertinente su questo argomento: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}. Senza potenziamento online attivo e pronto non posso rispondere senza inventare.${missingText} Attiva il potenziamento online gratuito in Funzioni Speciali, oppure prova con una frase più precisa, un nome o un riferimento.` : `Non ho trovato abbastanza materiale locale per rispondere senza inventare.${missingText} Prova con una frase più precisa, un nome o un riferimento; oppure apri la ricerca nativa.`, missing.map(m => bmAssistantModuleMissing(m)), {
       origin: noSrcOrigin.text, originKind: noSrcOrigin.kind,
       actions: [bmAssistantActionButton("Apri Ricerca", "open_search", {}), bmAssistantActionButton("Apri Moduli", "open_modules", {})]
     });
@@ -46554,7 +46591,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   bmAssistantState.lastStudyQuery = cleanQuery;
   bmAssistantState.lastStudyRef = ref || null;
   const extractive = bmAssistantExtractiveSynthesis(cleanQuery, uniqueSources);
-  const synthesis = `${extractive ? extractive + "\n\n" : ""}Ho trovato ${uniqueRealCount} ${uniqueRealCount === 1 ? "riscontro locale pertinente" : "riscontri locali pertinenti"}, deduplicati. Qui sotto separo citazioni ed estratti, così puoi verificare ogni fonte nella sua sezione nativa.${missing.length ? " Moduli assenti dichiarati: " + missing.join(", ") + "." : ""}`;
+  const synthesis = `${extractive ? extractive + "\n\n" : ""}Ho trovato ${uniqueRealCount} ${uniqueRealCount === 1 ? "riscontro locale pertinente" : "riscontri locali pertinenti"}, deduplicati.${suppressedWeak ? ` Ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro locale debole o non pertinente" : "riscontri locali deboli o non pertinenti"}.` : ""} Qui sotto separo citazioni ed estratti, così puoi verificare ogni fonte nella sua sezione nativa.${missing.length ? " Moduli assenti dichiarati: " + missing.join(", ") + "." : ""}`;
   if (!options.localOnly && bmOnlineReady()) bmAssistantSetMode("thinking", `BM chiede a ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label}…`);
   const online = options.localOnly ? null : await bmOnlineAsk(aiQuery, uniqueSources);
   if ((online && online.aborted) || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
