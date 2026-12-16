@@ -38229,7 +38229,7 @@ function closeTopmostBmOverlay(skipExitModal = false) {
   for (const o of BM_OVERLAY_STACK) {
     if (skipExitModal && o.id === "bmExitModal") continue;
     if (o.isOpen()) {
-      o.close();
+      if (o.close() === false) return null; // chiusura bloccata (es. appunto non salvato): il dialogo di conferma resta aperto
       return o.id;
     }
   }
@@ -39731,6 +39731,10 @@ function onBmExitChoice(shouldExit, btnEl) {
     if (closedOverlay) {
       if (closedOverlay !== "zen") bmHaptic(10);
       armBmBackGuard(true);
+      return;
+    }
+    if (hasUnsavedNoteModalChanges() || document.getElementById("myReadModal")?.style.display === "flex") {
+      armBmBackGuard(true); // chiusura bloccata dal dialogo modifiche non salvate: niente modale di uscita sopra
       return;
     }
     openBmExitModal();
@@ -46947,6 +46951,15 @@ try { initBmServiceWorker(); } catch (e) { console.debug(e); }
 let bmColdLaunchConsumed = null;
 async function handleLaunchMode(launchMode, isHotLaunch = false) {
   const mode = String(launchMode || "").toLowerCase().trim();
+  if (isHotLaunch && hasUnsavedNoteModalChanges()) {
+    // Scorciatoia Home con appunto non salvato: parte solo se l'utente conferma
+    // nel dialogo nativo; annullando, appunto e vista restano intatti.
+    requestDiscardUnsavedNote("chiuderlo e aprire la scorciatoia", () => {
+      closeNoteModal(true);
+      handleLaunchMode(mode, true).catch(() => {});
+    });
+    return;
+  }
   if (isHotLaunch) {
     for (let i = 0; i < 12 && closeTopmostBmOverlay(false); i++) {}
   }
