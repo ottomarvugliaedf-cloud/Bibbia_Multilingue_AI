@@ -7821,7 +7821,7 @@ body.oled-mode .pub-ref-badge {
     }
     .bm-assistant-source-label { font-size: 11px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase; color: var(--primary-light); margin-bottom: 4px; }
     .bm-assistant-source-title { font-weight: 800; margin-bottom: 3px; }
-    .bm-assistant-source-text { font-size: 13.5px; line-height: 1.45; }
+    .bm-assistant-source-text { font-size: 13.5px; line-height: 1.45; white-space: pre-line; overflow-wrap: anywhere; }
     .bm-assistant-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
     .bm-assistant-action {
       border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-main);
@@ -44275,7 +44275,7 @@ function bmAssistantTokens(text, keepStopwords = false) {
   });
 }
 function bmAssistantPlain(text, max = 900) {
-  const clean = stripTagsToPlainText(String(text || "")).replace(/\s+/g, " ").trim();
+  const clean = stripTagsToPlainText(String(text || "")).replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/\s+/g, " ").trim();
   return clean.length > max ? clean.slice(0, max).trim() + "…" : clean;
 }
 function bmAssistantSetMode(mode, statusText = "") {
@@ -44330,7 +44330,8 @@ function bmAssistantSourceCard(source) {
   if (!source) return "";
   const actions = Array.isArray(source.actions) ? source.actions.map(a => a.replace(/>([^<]+)<\/button>$/, (_m, label) => ` aria-label="${escapeHtml(label + ": " + (source.title || source.label || "fonte locale"))}">${label}</button>`)).join("") : "";
   const kind = source.kind || (/Perspicacia/i.test(source.label||"") ? "insight" : /Tutta la Scrittura/i.test(source.label||"") ? "si" : /Cartine/i.test(source.label||"") ? "maps" : /Cronologia/i.test(source.label||"") ? "chrono" : /online/i.test(source.label||"") ? "online" : "bi12");
-  return `<div class="bm-assistant-source" data-bm-source-kind="${escapeHtml(kind)}"><div class="bm-assistant-source-label">${escapeHtml(source.label || "Fonte locale")}</div>${source.title ? `<div class="bm-assistant-source-title">${escapeHtml(source.title)}</div>` : ""}${source.text ? `<div class="bm-assistant-source-text">${escapeHtml(source.text)}</div>` : ""}${actions ? `<div class="bm-assistant-actions">${actions}</div>` : ""}</div>`;
+  const textHtml = source.text ? (kind === "online" ? escapeHtml(source.text).replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>") : escapeHtml(source.text)) : "";
+  return `<div class="bm-assistant-source" data-bm-source-kind="${escapeHtml(kind)}"><div class="bm-assistant-source-label">${escapeHtml(source.label || "Fonte locale")}</div>${source.title ? `<div class="bm-assistant-source-title">${escapeHtml(source.title)}</div>` : ""}${source.text ? `<div class="bm-assistant-source-text">${textHtml}</div>` : ""}${actions ? `<div class="bm-assistant-actions">${actions}</div>` : ""}</div>`;
 }
 function bmAssistantAppendMessage(role, html, options = {}) {
   const box = document.getElementById("bmAssistantMessages");
@@ -46095,13 +46096,13 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
     if (providerId === "groq") {
       res = await fetch(provider.url, { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-        body: JSON.stringify({ model: provider.model, messages: [{ role: "user", content: prompt }], temperature: 0.3, max_tokens: opts.forceTest ? 32 : 1600, reasoning_effort: "low" }) });
+        body: JSON.stringify({ model: provider.model, messages: [{ role: "user", content: prompt }], temperature: 0.3, max_tokens: opts.forceTest ? 256 : 1600, reasoning_effort: "low" }) });
       data = await res.json().catch(() => ({}));
       text = data && data.choices && data.choices[0] && data.choices[0].message ? String(data.choices[0].message.content || "") : "";
     } else {
       res = await fetch(provider.url, { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: opts.forceTest ? 32 : 1600 } }) });
+        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: opts.forceTest ? 256 : 1600 } }) });
       data = await res.json().catch(() => ({}));
       const parts = data && data.candidates && data.candidates[0] && data.candidates[0].content ? data.candidates[0].content.parts || [] : [];
       text = parts.filter(x => x && !x.thought && typeof x.text === "string").map(x => x.text).join("\n");
