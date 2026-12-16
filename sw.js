@@ -1,5 +1,5 @@
 // Service Worker — Bibbia Multilingue PRO (23.7.78 v48 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
-const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r112-bm40";
+const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r113-bm41";
 const BM_SW_DISPLAY_VERSION = "23.7.78 v48";
 const BM_API_CACHE = "bm-pro-api-v1";
 const BM_API_CACHE_MAX = 150;
@@ -173,7 +173,18 @@ function pruneApiCache(cache) {
         const evictable = keys.filter((k) => !isProtectedCatalogApiUrl(k.url));
         if (evictable.length > BM_API_CACHE_MAX) {
           const excess = evictable.length - BM_API_CACHE_MAX;
-          await Promise.all(evictable.slice(0, excess).map((k) => cache.delete(k)));
+          const stamped = await Promise.all(evictable.map(async (k, order) => {
+            let cachedAt = 0;
+            try {
+              const hit = await cache.match(k);
+              const parsed = Number(hit && hit.headers ? hit.headers.get("x-bm-cached-at") : 0);
+              if (Number.isFinite(parsed) && parsed > 0) cachedAt = parsed;
+              if (hit) cancelResponseBody(hit);
+            } catch (_e) {}
+            return { k, order, cachedAt };
+          }));
+          stamped.sort((a, b) => (a.cachedAt - b.cachedAt) || (a.order - b.order));
+          await Promise.all(stamped.slice(0, excess).map(({ k }) => cache.delete(k)));
         }
       } while (_pruneApiDirty);
     } catch (_e) {}

@@ -45559,6 +45559,7 @@ async function ensureBi12SearchIndex(bible, token) {
   if (pending) {
     const shared = await pending;
     if (shared) return shared;
+    if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
     return ensureBi12SearchIndex(bible, token);
   }
   const task = buildBi12SearchIndex(bible, token).finally(() => {
@@ -45601,6 +45602,7 @@ async function ensureSiSearchIndex(data, token) {
   if (pending) {
     const shared = await pending;
     if (shared) return shared;
+    if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
     return ensureSiSearchIndex(data, token);
   }
   const task = buildSiSearchIndex(data, token).finally(() => {
@@ -46648,7 +46650,7 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
       res = await fetch(provider.url, { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
         body: JSON.stringify({ model: provider.model, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }], temperature: 0.3, max_completion_tokens: opts.forceTest ? 256 : 1600, reasoning_effort: "low" }) });
-      data = await bmReadProviderJson(res).catch(() => ({}));
+      data = await bmReadProviderJson(res).catch((e) => { if (ctrl.signal.aborted) throw e; return {}; });
       const choice = data && data.choices && data.choices[0] ? data.choices[0] : null;
       text = choice && choice.message ? String(choice.message.content || "") : "";
       finishReason = String((choice && choice.finish_reason) || "");
@@ -46656,7 +46658,7 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
       res = await fetch(provider.url, { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "x-goog-api-key": key },
         body: JSON.stringify({ systemInstruction: { parts: [{ text: systemPrompt }] }, contents: [{ role: "user", parts: [{ text: userPrompt }] }], generationConfig: { temperature: 0.3, maxOutputTokens: opts.forceTest ? 256 : 1600 } }) });
-      data = await bmReadProviderJson(res).catch(() => ({}));
+      data = await bmReadProviderJson(res).catch((e) => { if (ctrl.signal.aborted) throw e; return {}; });
       const candidate = data && data.candidates && data.candidates[0] ? data.candidates[0] : null;
       const parts = candidate && candidate.content ? candidate.content.parts || [] : [];
       text = parts.filter(x => x && !x.thought && typeof x.text === "string").map(x => x.text).join("\n");
