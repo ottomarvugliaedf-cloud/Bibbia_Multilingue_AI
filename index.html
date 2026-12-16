@@ -11119,6 +11119,7 @@ async function importStrongExtJson(event) {
   const setStatus = msg => { if (statusEl) statusEl.innerHTML = msg; };
   await runExclusiveImport(inputEl, async () => {
     try {
+      bmAssertImportFileSize(file, 128, "Lessico Strong esteso");
       setStatus(`⌛ Caricamento Lessico Strong esteso <b>${escapeHtml(file.name)}</b>...`);
       const parsed = JSON.parse(await file.text());
       const rawMap = (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? (parsed.entries || parsed) : null;
@@ -11159,6 +11160,7 @@ async function importXrefsExtJson(event) {
   const setStatus = msg => { if (statusEl) statusEl.innerHTML = msg; };
   await runExclusiveImport(inputEl, async () => {
     try {
+      bmAssertImportFileSize(file, 128, "Riferimenti incrociati esterni");
       setStatus(`⌛ Caricamento Riferimenti Incrociati <b>${escapeHtml(file.name)}</b>...`);
       const parsed = JSON.parse(await file.text());
       const rawMap = (parsed && typeof parsed === "object" && !Array.isArray(parsed)) ? (parsed.refs || parsed) : null;
@@ -27155,7 +27157,7 @@ function startQueueSpeech(queueItems, updateMainBtn = true, autoNext = false, me
     if (preserveSleep) clearBmAudioSleepTimer(true);
     return;
   }
-  if (typeof stopBmRecognition === "function") stopBmRecognition();
+  if (typeof stopBmRecognition === "function") { stopBmRecognition(); if (typeof bmAssistantRestoreMicDraft === "function") bmAssistantRestoreMicDraft(); }
   activeTtsQueue = queueItems;
   bmCurrentSpokenIdx = 0;
   bmAudioPaused = false;
@@ -27981,8 +27983,9 @@ function bmValidateZipArchive(zip, label) {
   if (entries.length > 30000) throw new Error(`Archivio ${label} con troppi file (${entries.length}). Importazione annullata, dati precedenti intatti.`);
   let total = 0;
   for (const entry of entries) {
-    const size = entry && entry._data && Number(entry._data.uncompressedSize);
-    if (Number.isFinite(size) && size > 0) {
+    const size = entry && Number(entry.uncompressedSize !== undefined ? entry.uncompressedSize : entry._data && entry._data.uncompressedSize);
+    if (!Number.isFinite(size) || size < 0) throw new Error(`Archivio ${label} con metadati di dimensione non validi. Importazione annullata, dati precedenti intatti.`);
+    if (size > 0) {
       if (size > 512 * 1024 * 1024) throw new Error(`Archivio ${label} con un file interno troppo grande. Importazione annullata, dati precedenti intatti.`);
       total += size;
       if (total > 1024 * 1024 * 1024) throw new Error(`Archivio ${label} troppo grande da decomprimere. Importazione annullata, dati precedenti intatti.`);
@@ -30146,6 +30149,7 @@ async function importSiFile(event) {
   };
   await runExclusiveImport(inputEl, async ({ startedInModal, startViewReqId, canRedirectAfterImport }) => {
   try {
+    bmAssertImportFileSize(file, 256, "Tutta la Scrittura");
     setStatus(`⌛ Analisi di <b>${escapeHtml(file.name)}</b> in corso...`);
     const parsed = JSON.parse(await file.text());
     if (!parsed || !Array.isArray(parsed.books)) {
@@ -30717,6 +30721,7 @@ async function importMapsArchive(event) {
     if (!/\.json$/i.test(file.name || "")) {
       throw new Error("Carica il file vedete_il_buon_paese.json (il .jwpub contiene testi cifrati e non può essere letto direttamente dall'app).");
     }
+    bmAssertImportFileSize(file, 512, "Cartine");
     setStatus(`⌛ Lettura di <b>${escapeHtml(file.name)}</b> in corso...`);
     const parsed = JSON.parse(await file.text());
     if (!parsed || parsed.format !== "vedete-il-buon-paese" || !Array.isArray(parsed.chapters) || !Array.isArray(parsed.places)) {
@@ -44337,7 +44342,7 @@ const bmAssistantState = {
   onlineKeyDrafts: { groq: "", gemini: "" },
   compoundRunId: 0,
   micDraftBefore: null, micFinalBuffer: "", micFinalTimer: null, viewportRaf: 0,
-  onlineCooldownUntil: 0, onlineLastTestAt: 0,
+  onlineCooldownUntil: { groq: 0, gemini: 0 }, onlineLastTestAt: 0,
   dragX: 0, dragY: 0,
   returnPending: false, returnScrollTop: 0, returnDragX: 0, returnDragY: 0,
   voiceRepliesSession: false, // Voce BM: solo sessione, mai persistita; No a avvio/chiusura/background
@@ -44773,7 +44778,7 @@ function ensureBmAssistantDom() {
     input?.addEventListener("focus", () => {
       clearBmAssistantKbTimers();
       modal.classList.add("is-kb-open");
-      if (bmAssistantState.recognitionMode !== "command") stopBmRecognition();
+      if (bmAssistantState.recognitionMode !== "command") { stopBmRecognition(); bmAssistantRestoreMicDraft(); }
       // La tastiera entra con animazione: riallinea scheda sopra il suo bordo
       // a più riprese, senza spostare scroll/conversazione dell'utente.
       syncBmAssistantViewport();
@@ -44873,13 +44878,14 @@ function syncBmAssistantUi() {
     abortBmOnlineRequest();
     resetBmVoiceRepliesSession();
     stopBmRecognition();
+    bmAssistantRestoreMicDraft();
     bmAssistantState.token++;
     removeBmAssistantDom();
     bmAssistantState.mode = "off";
     return;
   }
   ensureBmAssistantDom();
-  if (!bmAssistantState.userActivated && !bmAssistantState.modalOpen && bmAssistantState.mode !== "idle") { stopBmRecognition(); bmAssistantState.mode = "idle"; }
+  if (!bmAssistantState.userActivated && !bmAssistantState.modalOpen && bmAssistantState.mode !== "idle") { stopBmRecognition(); bmAssistantRestoreMicDraft(); bmAssistantState.mode = "idle"; }
   bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : (bmAssistantState.mode === "off" ? "idle" : bmAssistantState.mode),
     bmAssistantReadyStatusText(bmAssistantState.modalOpen ? "scrivi o parla" : "pronto"));
 }
@@ -44893,6 +44899,7 @@ function setBmAssistantEnabled(on) {
   if (!next) {
     resetBmVoiceRepliesSession();
     stopBmRecognition();
+    bmAssistantRestoreMicDraft();
     stopBmAssistantTts(false);
     removeBmAssistantDom();
     bmAssistantState.mode = "off";
@@ -44999,6 +45006,7 @@ function suspendBmAssistantForNative() {
   bmAssistantState.modalOpen = false;
   bmAssistantState.fabVisible = false;
   stopBmRecognition();
+  bmAssistantRestoreMicDraft();
   const keepSpeaking = Boolean(bmAssistantState.ttsActive && !bmAssistantState.ttsPaused);
   bmAssistantSetMode(
     keepSpeaking ? "speaking" : "idle",
@@ -45008,6 +45016,7 @@ function suspendBmAssistantForNative() {
   return true;
 }
 function dismissBmAssistantReturn() {
+  bmAssistantRestoreMicDraft();
   bmAssistantState.returnPending = false;
   bmAssistantState.fabVisible = false;
   resetBmVoiceRepliesSession();
@@ -45051,6 +45060,7 @@ function closeBmAssistantModal() {
   bmAssistantState.token++;
   bmAssistantState.compoundRunId++;
   stopBmRecognition();
+  bmAssistantRestoreMicDraft();
   bmAssistantSetMode("idle", bmAssistantReadyStatusText());
   bmRestoreOverlayFocus("bmAssistantModal");
   if (!document.activeElement || document.activeElement === document.body) document.getElementById("bmAssistantHeaderBtn")?.focus();
@@ -45104,12 +45114,14 @@ async function startBmRecognition(mode, fromGesture = false) {
   const Ctor = bmSpeechRecognitionCtor();
   if (!Ctor) {
     stopBmRecognition();
+    bmAssistantRestoreMicDraft();
     bmAssistantSetMode("error", "Riconoscimento vocale non disponibile: usa la scrittura");
     if (bmAssistantState.modalOpen) bmAssistantSay("Il riconoscimento vocale non è disponibile in questo browser. Puoi scrivermi: resto pienamente usabile da tastiera e dal quadrato BM.", [], { system: true });
     return false;
   }
   if (!fromGesture && !(await bmAssistantMicPermissionGranted())) {
     stopBmRecognition();
+    bmAssistantRestoreMicDraft();
     bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Tocca 🎙️ per parlare o scrivi");
     return false;
   }
@@ -45119,6 +45131,7 @@ async function startBmRecognition(mode, fromGesture = false) {
       else if (typeof stopAllAudio === "function") stopAllAudio();
     } else {
       stopBmRecognition();
+      bmAssistantRestoreMicDraft();
       return false;
     }
   }
@@ -45134,13 +45147,14 @@ async function startBmRecognition(mode, fromGesture = false) {
   if (mode === "command") {
     if (!bmAssistantState.commandDeadline && fromGesture) bmAssistantState.commandDeadline = Date.now() + 25000;
     const remaining = bmAssistantState.commandDeadline - Date.now();
-    if (remaining <= 0) { stopBmRecognition(); bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo"); return false; }
+    if (remaining <= 0) { stopBmRecognition(); bmAssistantRestoreMicDraft(); bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo"); return false; }
     clearTimeout(bmAssistantState.commandTimer);
     bmAssistantState.commandTimer = setTimeout(() => {
       bmAssistantState.commandTimer = null;
       // Scadenza assoluta: ferma anche se il riconoscimento è in riavvio (recognition null)
       // o è già un'istanza successiva della stessa sessione: nessun rinnovo.
       stopBmRecognition();
+      bmAssistantRestoreMicDraft();
       bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo");
     }, remaining);
   }
@@ -45186,6 +45200,7 @@ async function startBmRecognition(mode, fromGesture = false) {
     if (err === "not-allowed" || err === "service-not-allowed") {
       bmAssistantState.permissionKnown = false;
       stopBmRecognition();
+      bmAssistantRestoreMicDraft();
       bmAssistantSetMode("error", "Microfono non autorizzato: usa la scrittura");
       if (bmAssistantState.modalOpen) bmAssistantSay("Microfono non autorizzato. Non insisto: puoi scrivermi oppure riattivare il permesso dalle impostazioni del browser. Il riconoscimento vocale di Chrome può usare servizi del browser secondo dispositivo e impostazioni; BM non salva audio.", [], { system: true });
       return;
@@ -45201,6 +45216,7 @@ async function startBmRecognition(mode, fromGesture = false) {
     if (bmAudioPlaying && !bmAudioPaused) return;
     if (mode === "command" && (!bmAssistantState.commandDeadline || Date.now() >= bmAssistantState.commandDeadline)) {
       stopBmRecognition();
+      bmAssistantRestoreMicDraft();
       bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo");
       return;
     }
@@ -45217,6 +45233,7 @@ async function startBmRecognition(mode, fromGesture = false) {
     return true;
   } catch (err) {
     stopBmRecognition();
+    bmAssistantRestoreMicDraft();
     bmAssistantSetMode("error", "Microfono non avviato: usa la scrittura");
     return false;
   }
@@ -45370,6 +45387,7 @@ function speakBmAssistantText(text, btnKey = "") {
     return;
   }
   stopBmRecognition();
+  bmAssistantRestoreMicDraft();
   if (bmAudioPlaying || bmAudioPaused) {
     stopAllAudio(false);
   }
@@ -46475,6 +46493,7 @@ function saveBmOnlineKeyFromSettings() {
   abortBmOnlineRequest();
   try { localStorage.setItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName, key); } catch (_e) { showBlueInfoModal("⚠️ Salvataggio Chiave", "Non riesco a salvare la chiave nella memoria di questo telefono."); return; }
   if (input) input.value = "";
+  bmAssistantState.onlineCooldownUntil[bmOnlineProvider()] = 0;
   bmAssistantState.onlineKeyDrafts[bmOnlineProvider()] = "";
   renderSettingsDrawerContent();
   syncBmAssistantOriginStatus(true);
@@ -46483,6 +46502,7 @@ function saveBmOnlineKeyFromSettings() {
 function confirmDeleteBmOnlineKey() {
   abortBmOnlineRequest();
   try { localStorage.removeItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName); } catch (_e) {}
+  bmAssistantState.onlineCooldownUntil[bmOnlineProvider()] = 0;
   bmAssistantState.onlineKeyDrafts[bmOnlineProvider()] = "";
   const keyInput = document.getElementById("bmOnlineKeyInput");
   if (keyInput) keyInput.value = "";
@@ -46538,10 +46558,10 @@ let bmOnlineTestBusy = false;
 async function testBmOnlineConnection() {
   if (bmOnlineTestBusy) return;
   if (Date.now() - bmAssistantState.onlineLastTestAt < 10000) { showBlueInfoModal("🤖 Prova Collegamento", "Aspetta qualche secondo tra una prova e l'altra, per non consumare quota gratuita."); return; }
-  bmAssistantState.onlineLastTestAt = Date.now();
   if (!bmAssistantEnabled()) { showBlueInfoModal("🤖 Assistente BM Spento", "Accendi prima «Assistente BM» qui sopra: con BM spento non parte nessuna richiesta online, nemmeno di prova."); return; }
   if (!bmOnlineKey()) { showBlueInfoModal("🤖 Prova Collegamento", "Prima incolla e salva la chiave gratuita del provider scelto."); return; }
   if (navigator.onLine === false) { showBlueInfoModal("📡 Sei Offline", "BM resta locale finché non c'è rete attiva. Riprova quando torni online."); return; }
+  bmAssistantState.onlineLastTestAt = Date.now();
   bmOnlineTestBusy = true;
   try {
     const res = await bmOnlineAsk("Rispondi solo: collegamento BM riuscito.", [], { forceTest: true });
@@ -46591,12 +46611,12 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
   if (!opts.forceTest && !bmOnlineReady()) return null;
   if (opts.forceTest && (!bmAssistantEnabled() || !bmOnlineKey() || navigator.onLine === false)) return null;
   if (opts.localOnly) return null;
-  if (!opts.forceTest && Date.now() < bmAssistantState.onlineCooldownUntil) {
-    return { quota: true, provider: BM_ONLINE_PROVIDERS[bmOnlineProvider()].label, cooldown: true };
-  }
   const providerId = bmOnlineProvider();
   const provider = BM_ONLINE_PROVIDERS[providerId];
   const key = bmOnlineKey();
+  if (!opts.forceTest && Date.now() < (bmAssistantState.onlineCooldownUntil[providerId] || 0)) {
+    return { quota: true, provider: provider.label, cooldown: true };
+  }
   const extractPool = (localSources || []).filter(x => !x.isMissingModule && !x.isEmptyModule && !/appunto|preferito/i.test(x.label || ""));
   const extractKind = x => x.kind || (/Perspicacia/i.test(x.label || "") ? "insight" : /Tutta la Scrittura/i.test(x.label || "") ? "si" : /Cartine/i.test(x.label || "") ? "maps" : /Cronologia/i.test(x.label || "") ? "chrono" : "bi12");
   const selectedExtracts = [];
@@ -46645,7 +46665,7 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
     if (data && data.__tooLarge) return { error: true, provider: provider.label, status: res.status, tooLarge: true };
     if (res.status === 429) {
       const retryAfter = Number(res.headers && res.headers.get ? res.headers.get("retry-after") : 0);
-      bmAssistantState.onlineCooldownUntil = Date.now() + Math.min(300000, Math.max(60000, (retryAfter || 60) * 1000));
+      bmAssistantState.onlineCooldownUntil[providerId] = Date.now() + Math.min(300000, Math.max(60000, (retryAfter || 60) * 1000));
       return { quota: true, provider: provider.label };
     }
     const refusalText = String((data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.refusal) || "");
@@ -46674,6 +46694,7 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
       cleanText = hardCut.slice(0, cut).trim();
     }
     const truncated = providerTruncated || locallyTruncated;
+    bmAssistantState.onlineCooldownUntil[providerId] = 0;
     if (truncated) {
       cleanText += providerTruncated
         ? "\n\n[risposta interrotta dal limite del provider: potrebbe essere incompleta]"
