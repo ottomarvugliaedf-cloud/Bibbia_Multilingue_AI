@@ -7832,6 +7832,8 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-source-text li { margin: 0.2em 0; }
     .bm-assistant-source-text blockquote { margin: 0.5em 0; padding-left: 0.75em; border-left: 3px solid var(--border-color); }
     .bm-assistant-source-text code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.92em; overflow-wrap: anywhere; }
+    .bm-assistant-source-text a { color: var(--primary-light); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+    .bm-assistant-source-text a:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; border-radius: 3px; }
     .bm-assistant-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
     .bm-assistant-action {
       border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-main);
@@ -7984,6 +7986,8 @@ body.oled-mode .pub-ref-badge {
     body.bm-paper-on .bm-assistant-source-label { color: #0d47a1; }
     body.bm-paper-on .bm-assistant-source-title { color: #1e160f; }
     body.bm-paper-on .bm-assistant-source-text { color: #33271c; }
+    body.bm-paper-on .bm-assistant-source-text a { color: #0d47a1; }
+    body.bm-paper-on .bm-assistant-source-text a:focus-visible { outline-color: #0d47a1; }
     body.bm-paper-on .bm-assistant-voicebar,
     body.bm-paper-on .bm-assistant-footer { background: #f2e4c9; border-top-color: #c8b693; }
     body.bm-paper-on #bmAssistantInput { background: #fffdf7; color: #2b2118; border-color: #bfa984; }
@@ -20221,6 +20225,9 @@ function openSettingsDrawer() {
 let bmDrawerQuickTimer = null;
 
 function closeSettingsDrawer() {
+  if (typeof bmAssistantState !== "undefined" && bmAssistantState.onlineKeyDrafts) bmAssistantState.onlineKeyDrafts = { groq: "", gemini: "" };
+  const onlineKeyInput = document.getElementById("bmOnlineKeyInput");
+  if (onlineKeyInput) onlineKeyInput.value = "";
   if (bmDrawerQuickTimer) {
     clearTimeout(bmDrawerQuickTimer);
     bmDrawerQuickTimer = null;
@@ -20277,7 +20284,7 @@ function renderSettingsDrawerContent() {
   const prevScrollTop = body.scrollTop;
   const prevOnlineKeyInput = document.getElementById("bmOnlineKeyInput");
   const prevOnlineKeyProvider = prevOnlineKeyInput && prevOnlineKeyInput.dataset.provider === "gemini" ? "gemini" : "groq";
-  if (prevOnlineKeyInput && typeof bmAssistantState !== "undefined") bmAssistantState.onlineKeyDrafts[prevOnlineKeyProvider] = prevOnlineKeyInput.value;
+  if (prevOnlineKeyInput && bmSettings.bmAssistantEnabled === true && typeof bmAssistantState !== "undefined") bmAssistantState.onlineKeyDrafts[prevOnlineKeyProvider] = prevOnlineKeyInput.value;
   const prevActive = document.activeElement;
   const prevFocusId = prevActive && ["bmOnlineKeyInput", "bmOnlineProviderSel"].includes(prevActive.id) ? prevActive.id : "";
   const prevFocusLabel = prevActive && prevActive.getAttribute && prevActive.getAttribute("aria-label") === "Potenziamento online gratuito BM" ? "Potenziamento online gratuito BM" : "";
@@ -31655,7 +31662,7 @@ function applyStudioBackupObject(parsed, mode = "replace") {
     bmSettings.bmOnlineEnabled = false;
     if (typeof abortBmOnlineRequest === "function") abortBmOnlineRequest();
     if (!saveBmSettings()) failedKeys.push("bm_user_settings_v1");
-    if (typeof syncBmAssistantOriginStatus === "function") syncBmAssistantOriginStatus();
+    if (typeof syncBmAssistantOriginStatus === "function") syncBmAssistantOriginStatus(true);
   }
   if (isMerge && parsed.bmSettings && parsed.bmSettings.hlLabels && typeof parsed.bmSettings.hlLabels === "object") {
     const incomingLabels = sanitizeHighlightLabelsMap(parsed.bmSettings.hlLabels);
@@ -44480,7 +44487,7 @@ function bmAssistantSay(text, sources = [], options = {}) {
   }
   const originText = options.origin || (options.system ? "" : "📲 Locale");
   const origin = originText ? `<div class="bm-assistant-origin${options.originKind === "online" ? " is-online" : options.originKind === "fallback" ? " is-fallback" : ""}">${escapeHtml(originText)}</div>` : "";
-  const synthesis = text ? `<div class="bm-assistant-synthesis">${escapeHtml(text).split("\n").map(line => /^[\s\u00a0]*•/.test(line) ? `<span class="bm-assistant-synthesis-item">${line.replace(/^[\s\u00a0]+/, "")}</span>` : line).join("\n")}</div>` : "";
+  const synthesis = text ? `<div class="bm-assistant-synthesis">${options.synthesisHtml || escapeHtml(text).split("\n").map(line => /^[\s\u00a0]*•/.test(line) ? `<span class="bm-assistant-synthesis-item">${line.replace(/^[\s\u00a0]+/, "")}</span>` : line).join("\n")}</div>` : "";
   const cards = (sources || []).map(bmAssistantSourceCard).join("");
   const actions = Array.isArray(options.actions) && options.actions.length ? `<div class="bm-assistant-actions">${options.actions.join("")}</div>` : "";
   const element = bmAssistantAppendMessage(options.system ? "system" : "bm", origin + synthesis + cards + actions, { scrollToStart: !options.system && !options.focusSource, scrollToSource: options.focusSource || "" });
@@ -44751,6 +44758,7 @@ function setBmAssistantEnabled(on) {
     bmAssistantState.mode = "off";
     bmExpireConfirm();
     bmAssistantState.lastSystemText = "";
+    bmAssistantState.onlineKeyDrafts = { groq: "", gemini: "" };
     bmAssistantState.actions.clear();
   } else {
     resetBmVoiceRepliesSession(); // accendere BM non accende mai la voce
@@ -46131,8 +46139,8 @@ function bmOnlineKeyStatusText() {
   const sw = bmSettings.bmOnlineEnabled === true ? "Interruttore online ACCESO" : "Interruttore online SPENTO (BM locale)";
   return has ? `${sw} · Chiave ${label} presente su questo telefono (mascherata).` : `${sw} · Nessuna chiave ${label} salvata: BM resta locale.`;
 }
-function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; if (!bmSettings.bmOnlineEnabled) abortBmOnlineRequest(); saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(); }
-function setBmOnlineProvider(v) { abortBmOnlineRequest(); bmSettings.bmOnlineProvider = BM_ONLINE_PROVIDERS[v] ? v : "groq"; saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(); }
+function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; if (!bmSettings.bmOnlineEnabled) abortBmOnlineRequest(); saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
+function setBmOnlineProvider(v) { abortBmOnlineRequest(); bmSettings.bmOnlineProvider = BM_ONLINE_PROVIDERS[v] ? v : "groq"; saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
 function saveBmOnlineKeyFromSettings() {
   const input = document.getElementById("bmOnlineKeyInput");
   const key = input ? input.value.trim() : "";
@@ -46142,7 +46150,7 @@ function saveBmOnlineKeyFromSettings() {
   if (input) input.value = "";
   bmAssistantState.onlineKeyDrafts[bmOnlineProvider()] = "";
   renderSettingsDrawerContent();
-  syncBmAssistantOriginStatus();
+  syncBmAssistantOriginStatus(true);
   showBlueInfoModal("🤖 Chiave Salvata", "Chiave salvata solo su questo telefono. Non entra nei backup né nel repository.");
 }
 function confirmDeleteBmOnlineKey() {
@@ -46150,7 +46158,7 @@ function confirmDeleteBmOnlineKey() {
   try { localStorage.removeItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName); } catch (_e) {}
   closeMyReadModal();
   renderSettingsDrawerContent();
-  syncBmAssistantOriginStatus();
+  syncBmAssistantOriginStatus(true);
 }
 function deleteBmOnlineKey() {
   if (!bmOnlineKey()) { showBlueInfoModal("🤖 Nessuna Chiave", "Non c'è alcuna chiave salvata per questo provider su questo telefono."); return; }
@@ -46183,13 +46191,18 @@ function bmAssistantOriginStatusText() {
   const reason = bmOnlineUnavailableReason();
   return reason || { kind: "local", text: "📲 Locale" };
 }
-function syncBmAssistantOriginStatus() {
-  const el = document.getElementById("bmAssistantOriginStatus");
-  if (!el) return;
+function syncBmAssistantOriginStatus(syncHeader = false) {
   const st = bmAssistantOriginStatusText();
-  el.textContent = st.text;
-  el.classList.toggle("is-online", st.kind === "online");
-  el.classList.toggle("is-fallback", st.kind === "fallback");
+  const el = document.getElementById("bmAssistantOriginStatus");
+  if (el) {
+    el.textContent = st.text;
+    el.classList.toggle("is-online", st.kind === "online");
+    el.classList.toggle("is-fallback", st.kind === "fallback");
+  }
+  if (syncHeader && !["thinking", "listening", "speaking"].includes(bmAssistantState.mode)) {
+    const statusEl = document.getElementById("bmAssistantStatus");
+    if (statusEl) statusEl.textContent = bmAssistantReadyStatusText(bmAssistantState.modalOpen ? "scrivi o parla" : "pronto");
+  }
 }
 let bmOnlineTestBusy = false;
 async function testBmOnlineConnection() {
@@ -46329,14 +46342,16 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   bmAssistantSetMode("thinking", "BM cerca nelle tue fonti locali…");
   const ref = options.ref || bmAssistantExtractReference(query);
   if (ref && ref.invalid) return bmAssistantSay(ref.message, [], { system: true });
-  const cleanQuery = bmAssistantStripCommand(query, [
+  const localQuery = options.localQuery || query;
+  const aiQuery = options.aiQuery || query;
+  const cleanQuery = bmAssistantStripCommand(localQuery, [
     /^(che cosa|cosa|che)\s+(dice|dicono)(?:\s+(?:la\s+)?(?:bibbia|perspicacia|tutta la scrittura))?(?:\s+(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)|\s+|$)/i,
     /^(spiegami|spiega|parlami\s+(?:della|dello|delle|degli|dell|del|dei|di)|studiamo|approfondisci|riassumi|apri|mostra|vai\s+(?:a|in|su))(?:['’]\s*|\s+)/i,
     /\s+(?:spiegamelo|spiegami|spiega|riassumilo|riassumi|approfondisci)\s*[?!.]*$/i,
     /\b(perspicacia|tutta la scrittura|cartine|mappe)\b/gi,
     /^(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)/i,
     /[?!]+$/g
-  ]) || query.replace(/[?!]+$/g, "").trim();
+  ]) || localQuery.replace(/[?!]+$/g, "").trim();
   const wantsInsight = options.source === "insight" || /perspicacia/i.test(query);
   const wantsSi = options.source === "si" || /tutta la scrittura/i.test(query);
   const wantsMaps = options.source === "maps" || /cartin|mappa|dove si trov(?:a|ava|ano|avano)|dov['’]?\s*[eè]|dove\s+(?:era|erano|[eè]|sono)\b/i.test(query);
@@ -46348,14 +46363,14 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       jobs.push(findInsightRefsForVerse(ref.bookId, ref.chapter, refFirstV, 3).then(r => ["refInsight", r || []]).catch(() => ["refInsight", []]));
     }
   }
-  jobs.push(bmRetrieveBi12Phrase(cleanQuery, token).then(r => ["bi12", r]).catch(() => ["bi12", { available: false, results: [] }]));
+  if (!options.skipBi12Phrase) jobs.push(bmRetrieveBi12Phrase(cleanQuery, token).then(r => ["bi12", r]).catch(() => ["bi12", { available: false, results: [] }]));
   if (!wantsSi || wantsInsight || options.all) jobs.push(bmRetrieveInsight(cleanQuery, token, wantsInsight ? 6 : 3).then(r => ["insight", r]).catch(() => ["insight", { available: false, results: [] }]));
   if (!wantsInsight || wantsSi || options.all) jobs.push(bmRetrieveSi(cleanQuery, token, wantsSi ? 6 : 3).then(r => ["si", r]).catch(() => ["si", { available: false, results: [] }]));
-  if (wantsMaps || options.all) jobs.push(bmRetrieveMaps(cleanQuery).then(r => ["maps", r]).catch(() => ["maps", { available: false, results: [] }]));
+  if (!options.skipMaps && (wantsMaps || options.all)) jobs.push(bmRetrieveMaps(cleanQuery).then(r => ["maps", r]).catch(() => ["maps", { available: false, results: [] }]));
   const settled = Object.fromEntries(await Promise.all(jobs));
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
   const sources = [];
-  const missing = [];
+  const missing = [...new Set(Array.isArray(options.missingModules) ? options.missingModules : [])];
   const refVerse = settled.refVerse;
   if (refVerse) {
     sources.push({
@@ -46420,6 +46435,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     label: r.kind === "note" ? "Tuo appunto locale" : "Tuo preferito locale", title: r.title, text: r.text,
     actions: r.bookId ? [bmAssistantActionButton("Apri", "open_ref", r)] : [bmAssistantActionButton("Apri Appunti", "open_notes", {})]
   }));
+  for (let i = missing.length - 1; i > 0; i--) if (missing.indexOf(missing[i]) < i) missing.splice(i, 1);
   const realSourcesCount = sources.length;
   if (realSourcesCount > 0 && options.source) {
     const explicitMap = {
@@ -46444,7 +46460,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   }
   if (!realSourcesCount) {
     if (!options.localOnly && bmOnlineReady()) bmAssistantSetMode("thinking", `BM chiede a ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label}…`);
-    const onlineOnly = options.localOnly ? null : await bmOnlineAsk(query, []);
+    const onlineOnly = options.localOnly ? null : await bmOnlineAsk(aiQuery, []);
     if ((onlineOnly && onlineOnly.aborted) || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
     if (onlineOnly && onlineOnly.text) {
       bmAssistantSetMode("modal", `Risposta online gratuita · ${onlineOnly.provider}`);
@@ -46483,7 +46499,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const extractive = bmAssistantExtractiveSynthesis(cleanQuery, uniqueSources);
   const synthesis = `${extractive ? extractive + "\n\n" : ""}Ho trovato ${uniqueRealCount} ${uniqueRealCount === 1 ? "riscontro locale pertinente" : "riscontri locali pertinenti"}, deduplicati. Qui sotto separo citazioni ed estratti, così puoi verificare ogni fonte nella sua sezione nativa.${missing.length ? " Moduli assenti dichiarati: " + missing.join(", ") + "." : ""}`;
   if (!options.localOnly && bmOnlineReady()) bmAssistantSetMode("thinking", `BM chiede a ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label}…`);
-  const online = options.localOnly ? null : await bmOnlineAsk(query, uniqueSources);
+  const online = options.localOnly ? null : await bmOnlineAsk(aiQuery, uniqueSources);
   if ((online && online.aborted) || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
   let onlineNote = "";
   let origin = bmOnlineUnavailableReason() || { kind: "local", text: "📲 Locale · fonti sul dispositivo" };
@@ -46529,8 +46545,8 @@ async function bmAssistantPhraseSearch(query, token, speak = false) {
   bmAssistantSetMode("thinking", "BM cerca la frase nella bi12 locale…");
   const found = await bmRetrieveBi12Phrase(query, token);
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-  if ((!found.available || !found.results.length) && bmSettings.bmOnlineEnabled === true) {
-    return bmAssistantStudyAnswer(`Ritrova la frase che dice: ${query}`, token, { speak, all: true });
+  if ((!found.available || !found.results.length) && bmOnlineReady()) {
+    return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true, missingModules: found.available ? [] : ["TNM 1987 (bi12)"] });
   }
   if (!found.available) {
     return bmAssistantSay("La TNM 1987 (bi12) non risulta importata sul dispositivo, quindi non posso citare quella versione né fingere di averla cercata. Importala dai Moduli oppure chiedimi una ricerca in concordanza sulla versione attiva.", [bmAssistantModuleMissing("TNM 1987 (bi12)")], {
@@ -46601,8 +46617,8 @@ async function submitBmAssistantText(rawText, source = "text") {
       }
       const maps = await bmRetrieveMaps(targetPlace);
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-      if ((!maps.available || !maps.results.length) && bmSettings.bmOnlineEnabled === true) {
-        return bmAssistantStudyAnswer(`Dove si trovava ${targetPlace}?`, token, { speak, all: true });
+      if ((!maps.available || !maps.results.length) && bmOnlineReady()) {
+        return bmAssistantStudyAnswer(targetPlace, token, { speak, all: true, localQuery: targetPlace, aiQuery: `Dove si trovava ${targetPlace}?`, skipMaps: true, missingModules: maps.available ? [] : ["Cartine"] });
       }
       if (!maps.available) {
         return bmAssistantSay("Le Cartine non risultano importate sul dispositivo.", [bmAssistantModuleMissing("Cartine")], {
@@ -46619,7 +46635,7 @@ async function submitBmAssistantText(rawText, source = "text") {
       return bmAssistantSay("Dalle Cartine locali:", maps.results.map(r => ({ label:"Cartine locali", title:r.title, text:r.text, actions:[r.hasMap ? bmAssistantActionButton("Apri cartina", "open_map_place", { pi:r.pi }) : bmAssistantActionButton("Apri Cartine", "open_maps", {})] })), { speak });
     }
     if (/^(leggi tutto|leggimi tutto|continua a leggere)$/.test(norm)) return executeBmAction("speak_last", {});
-    if (/^(ripeti|ridillo|rileggi la risposta)$/.test(norm) && bmAssistantState.lastAnswerText) return bmAssistantSay(bmAssistantState.lastAnswerText, [], { speakForce: /ridillo|rileggi/.test(norm), speak, skipAnswerStore: true, origin: bmAssistantState.lastAnswerOrigin || "📲 Locale", originKind: bmAssistantState.lastAnswerOriginKind || "local", speakText: `${bmAssistantState.lastAnswerOriginKind === "online" ? "Risposta online gratuita. " : bmAssistantState.lastAnswerOriginKind === "fallback" ? "Fallback locale. " : ""}${bmAssistantPlain(bmAssistantState.lastAnswerText, 650)}` });
+    if (/^(ripeti|ridillo|rileggi la risposta)$/.test(norm) && bmAssistantState.lastAnswerText) return bmAssistantSay(bmAssistantState.lastAnswerText, [], { synthesisHtml: bmAssistantOnlineMarkdownHtml(bmAssistantState.lastAnswerText), speakForce: /ridillo|rileggi/.test(norm), speak, skipAnswerStore: true, origin: bmAssistantState.lastAnswerOrigin || "📲 Locale", originKind: bmAssistantState.lastAnswerOriginKind || "local", speakText: `${bmAssistantState.lastAnswerOriginKind === "online" ? "Risposta online gratuita. " : bmAssistantState.lastAnswerOriginKind === "fallback" ? "Fallback locale. " : ""}${bmAssistantPlain(bmAssistantState.lastAnswerText, 1400)}` });
     if (/^(approfondisci|spiega meglio|piu semplice|più semplice|in parole semplici)$/.test(norm) && (bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic)) {
       const q = bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic;
       return bmAssistantStudyAnswer(/semplice/.test(norm) ? q + " (spiegazione semplice)" : q, token, { ref: bmAssistantState.lastRef, speak, all: true });
@@ -46762,8 +46778,8 @@ async function submitBmAssistantText(rawText, source = "text") {
       ]) || text.replace(/[?!]+$/g, "").trim();
       const maps = await bmRetrieveMaps(placeQuery);
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-      if ((!maps.available || !maps.results.length) && bmSettings.bmOnlineEnabled === true) {
-        return bmAssistantStudyAnswer(text, token, { speak, all: true });
+      if ((!maps.available || !maps.results.length) && bmOnlineReady()) {
+        return bmAssistantStudyAnswer(placeQuery, token, { speak, all: true, localQuery: placeQuery, aiQuery: text, skipMaps: true, missingModules: maps.available ? [] : ["Cartine"] });
       }
       if (!maps.available) return bmAssistantSay("Le Cartine non risultano importate sul dispositivo.", [bmAssistantModuleMissing("Cartine")], { actions: [bmAssistantActionButton("Apri Moduli", "open_modules", {})] });
       if (!maps.results.length) return bmAssistantSay("Non ho trovato quel luogo nell'archivio Cartine locale. Puoi aprire Dove? per la scansione del capitolo corrente.", [], { actions: [bmAssistantActionButton("Apri Dove?", "open_where", {}), bmAssistantActionButton("Apri Cartine", "open_maps", {})] });
@@ -46840,7 +46856,7 @@ function initBmAssistant() {
     bmAssistantState.onlineBound = true;
     const onNetChange = () => {
       if (!bmAssistantEnabled()) return;
-      syncBmAssistantOriginStatus();
+      syncBmAssistantOriginStatus(true);
     };
     window.addEventListener("online", onNetChange, { passive: true });
     window.addEventListener("offline", onNetChange, { passive: true });
