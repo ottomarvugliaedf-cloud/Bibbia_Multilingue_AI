@@ -1,5 +1,5 @@
 // Service Worker — Bibbia Multilingue PRO (23.7.78 v48 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
-const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r113-bm41";
+const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r114-bm42";
 const BM_SW_DISPLAY_VERSION = "23.7.78 v48";
 const BM_API_CACHE = "bm-pro-api-v1";
 const BM_API_CACHE_MAX = 150;
@@ -91,9 +91,9 @@ function isValidShellAssetResponse(urlOrPath, res) {
   return true;
 }
 
-function isCacheableResponse(res, expectJson = false, shellAssetUrl = "") {
+function isCacheableResponse(res, expectJson = false, shellAssetUrl = "", allowDefaultType = false) {
   if (!res || res.status !== 200 || res.redirected) return false;
-  if (res.type && res.type !== "basic" && res.type !== "cors") return false;
+  if (res.type && res.type !== "basic" && res.type !== "cors" && !(allowDefaultType && res.type === "default")) return false;
   if (expectJson && isBadJsonContentType(res)) return false;
   if (shellAssetUrl && !isValidShellAssetResponse(shellAssetUrl, res)) return false;
   return true;
@@ -140,8 +140,8 @@ function fetchWithSwTimeout(req, ms = BM_API_NET_TIMEOUT_MS) {
   });
 }
 
-function safeCachePut(cache, key, res, expectJson = false, shellAssetUrl = "") {
-  if (!isCacheableResponse(res, expectJson, shellAssetUrl)) {
+function safeCachePut(cache, key, res, expectJson = false, shellAssetUrl = "", allowDefaultType = false) {
+  if (!isCacheableResponse(res, expectJson, shellAssetUrl, allowDefaultType)) {
     cancelResponseBody(res);
     return Promise.resolve();
   }
@@ -325,7 +325,7 @@ self.addEventListener("fetch", (event) => {
           const stampedHeaders = new Headers(net.headers);
           stampedHeaders.set("x-bm-cached-at", String(Date.now()));
           const stamped = new Response(net.clone().body, { status: net.status, statusText: net.statusText, headers: stampedHeaders });
-          bgWork = safeCachePut(cache, req, stamped, true).then(() => pruneApiCache(cache));
+          bgWork = safeCachePut(cache, req, stamped, true, "", true).then(() => pruneApiCache(cache));
           return net;
         }
         const isBadOrCaptive = !net

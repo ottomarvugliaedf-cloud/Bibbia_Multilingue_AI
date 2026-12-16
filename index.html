@@ -34084,12 +34084,14 @@ document.addEventListener("selectionchange", () => {
 let bmSwReloading = false;
 let bmLastSwCheckAt = 0;
 let bmSwUpdatePendingPrompt = false;
+let bmSwControllerReloadPending = false;
 let bmSwUpdateDismissed = false;
 let bmSwUpdateFlushTimer = null;
 let bmSwManualCheckInFlight = false;
 
 function clearBmSwUpdatePendingQueue() {
   bmSwUpdatePendingPrompt = false;
+  bmSwControllerReloadPending = false;
   clearTimeout(bmSwUpdateFlushTimer);
   bmSwUpdateFlushTimer = null;
 }
@@ -34132,16 +34134,22 @@ function showBmSwUpdatePrompt(forceImmediate = false) {
   renderBmSwUpdateCenteredModal();
 }
 
+function hasBmSwReloadBlockingDraft() {
+  const bmDraft = document.getElementById("bmAssistantInput");
+  return Boolean((typeof hasUnsavedNoteModalChanges === "function" && hasUnsavedNoteModalChanges()) || (bmDraft && bmDraft.value.trim()));
+}
+
 function schedulePendingBmSwUpdateFlush(delayMs = 180) {
   if (!bmSwUpdatePendingPrompt || bmSwUpdateDismissed || bmSwReloading || bmSwManualCheckInFlight) return;
   clearTimeout(bmSwUpdateFlushTimer);
   bmSwUpdateFlushTimer = setTimeout(() => {
     bmSwUpdateFlushTimer = null;
     if (!bmSwUpdatePendingPrompt || bmSwUpdateDismissed || bmSwReloading || bmSwManualCheckInFlight) return;
-    if (!(bmSwReg && bmSwReg.waiting)) {
+    if (!(bmSwReg && bmSwReg.waiting) && !bmSwControllerReloadPending) {
       bmSwUpdatePendingPrompt = false;
       return;
     }
+    if (bmSwControllerReloadPending && hasBmSwReloadBlockingDraft()) return;
     if (!isAnyBmOverlayBlockingUpdate()) {
       renderBmSwUpdateCenteredModal();
     }
@@ -34192,10 +34200,11 @@ function initBmServiceWorker() {
       return;
     }
     if (bmSwReloading) return;
-    const bmDraft = document.getElementById("bmAssistantInput");
-    if ((typeof hasUnsavedNoteModalChanges === "function" && hasUnsavedNoteModalChanges()) || (bmDraft && bmDraft.value.trim())) {
+    if (hasBmSwReloadBlockingDraft()) {
       bmSwUpdatePendingPrompt = true;
-      if (typeof showBlueInfoModal === "function") showBlueInfoModal("↻ Aggiornamento Pronto", "La nuova versione è attiva, ma non ricarico ora per non perdere il lavoro non salvato. Salva o chiudi, poi riapri l'app o usa Controlla aggiornamenti.");
+      bmSwControllerReloadPending = true;
+      bmSwUpdateDismissed = false;
+      if (typeof showBlueInfoModal === "function") showBlueInfoModal("↻ Aggiornamento Pronto", "La nuova versione è attiva, ma non ricarico ora per non perdere il lavoro non salvato. Salva o chiudi il lavoro non salvato: ti riproporrò il pulsante Ricarica Ora.");
       return;
     }
     bmSwReloading = true;
