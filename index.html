@@ -20889,6 +20889,7 @@ function getBacklinksForVerse(bookId, chapter, verseNum, excludeNoteId = null) {
 }
 
 let activeNoteInitialState = null;
+let bmPendingUnsavedNoteAction = null;
 
 function captureNoteModalSnapshot() {
   const noteInp = document.getElementById("noteModalInput");
@@ -20910,17 +20911,47 @@ function hasUnsavedNoteModalChanges() {
     || cur.title !== activeNoteInitialState.title;
 }
 
+function requestDiscardUnsavedNote(actionLabel, onDiscard) {
+  if (!hasUnsavedNoteModalChanges()) { onDiscard(); return true; }
+  const opened = openDialogModal(`
+    <div style="text-align:center; padding:4px 0 14px 0;">
+      <div style="font-size:30px; margin-bottom:8px;" aria-hidden="true">📝</div>
+      <div style="font-size:16px; font-weight:800; color:var(--text-main); margin-bottom:8px;">Modifiche non salvate</div>
+      <div id="bmUnsavedNoteMsg" style="font-size:14px; color:var(--text-main); line-height:1.5;">Hai modifiche non salvate in questo appunto. Vuoi ${escapeHtml(actionLabel)} senza salvare?</div>
+    </div>
+    <div style="display:flex; gap:10px;">
+      <button type="button" id="bmUnsavedNoteCancelBtn" class="myread-action-btn btn-color-anim" style="--btn-bg:#062356; --btn-glow:rgba(41,182,246,0.6); --bm-bg:var(--bg-main); flex:1;" onclick="cancelDiscardUnsavedNote()">Resta nell'appunto</button>
+      <button type="button" class="myread-action-btn btn-color-anim" style="--btn-bg:#c62828; --btn-glow:rgba(239,83,80,0.75); --bm-bg:#b71c1c; flex:1.2;" onclick="confirmDiscardUnsavedNote()">Chiudi senza salvare</button>
+    </div>
+  `);
+  if (!opened) return false; // fail-safe: senza dialogo nativo non scartare mai le modifiche
+  bmPendingUnsavedNoteAction = onDiscard;
+  const dialogEl = document.getElementById("myReadModal");
+  const dialogTitle = document.getElementById("myReadModalTitle");
+  if (dialogTitle) dialogTitle.textContent = "Modifiche non salvate";
+  if (dialogEl) {
+    dialogEl.setAttribute("aria-describedby", "bmUnsavedNoteMsg");
+    bmFocusOverlayElement(dialogEl, document.getElementById("bmUnsavedNoteCancelBtn"));
+  }
+  return true;
+}
+function cancelDiscardUnsavedNote() {
+  closeMyReadModal(); // annulla l'azione pendente e riporta il focus all'appunto
+}
+function confirmDiscardUnsavedNote() {
+  const fn = bmPendingUnsavedNoteAction;
+  bmPendingUnsavedNoteAction = null;
+  closeMyReadModal();
+  if (typeof fn === "function") fn();
+}
 function openBacklinkNoteFromModal(noteId) {
   const n = state.notes.find(item => Number(item.id) === Number(noteId));
-  if (hasUnsavedNoteModalChanges()) {
-    if (!confirm("Hai modifiche non salvate in questo appunto. Vuoi chiuderlo e aprire la nota collegata senza salvare?")) {
-      return;
-    }
-  }
-  closeProModal();
-  closeNoteModal();
-  if (!n) return;
-  openNoteModalForVerse(n.ref, n.id);
+  requestDiscardUnsavedNote("chiuderlo e aprire la nota collegata", () => {
+    closeProModal();
+    closeNoteModal(true);
+    if (!n) return;
+    openNoteModalForVerse(n.ref, n.id);
+  });
 }
 
 function openVerseBacklinksModal(bookId, chapter, verseNum) {
@@ -21234,12 +21265,17 @@ function openNewFreeNoteModal() {
     bmFocusOverlayElement(noteModalEl, document.getElementById("freeNoteTitleInput"));
   }
 }
-function closeNoteModal() {
+function closeNoteModal(force = false) {
+  if (!force && hasUnsavedNoteModalChanges()) {
+    requestDiscardUnsavedNote("chiuderlo", () => closeNoteModal(true));
+    return false;
+  }
   const noteModalEl = document.getElementById("noteModal");
   if (noteModalEl) noteModalEl.style.display = "none";
   activeNoteInitialState = null;
   bmRestoreOverlayFocus("noteModal");
   schedulePendingBmSwUpdateFlush();
+  return true;
 }
 function saveNoteFromModal() {
   bmChimeHaptic();
@@ -21313,7 +21349,7 @@ function saveNoteFromModal() {
       activeNoteTarget.verse > 0) {
     state.selectedVerse = activeNoteTarget.verse;
   }
-  closeNoteModal();
+  closeNoteModal(true);
   showNotesView(wasInNotesView);
   if (wasInNotesView && wasEditingExisting && mainEl && prevScroll > 0) {
     mainEl.scrollTop = prevScroll;
@@ -22830,6 +22866,7 @@ function openDialogModal(bodyHtml, keepPendingBackup = false, ownerOpts = null) 
     restoreDialogModalBottomTab();
   }
   cancelBmDualPendingLaunch(true, nextOwner);
+  bmPendingUnsavedNoteAction = null;
   const modal = document.getElementById("myReadModal");
   const body = document.getElementById("myReadModalBody");
   if (!modal || !body) return false;
@@ -22853,9 +22890,13 @@ let bmPendingDeleteFn = null;
 function closeMyReadModal() {
   peekReqId++;
   bmPendingDeleteFn = null;
+  const hadPendingUnsavedNote = Boolean(bmPendingUnsavedNoteAction);
+  bmPendingUnsavedNoteAction = null;
   pendingBackupRawText = null;
   const modal = document.getElementById("myReadModal");
-  if (modal) modal.style.display = "none";
+  if (modal) { modal.style.display = "none"; modal.removeAttribute("aria-describedby"); }
+  const dialogTitle = document.getElementById("myReadModalTitle");
+  if (dialogTitle) dialogTitle.textContent = "Bibbia Multilingue PRO";
   if (bmDialogModalDualBackBtn) {
     const prevOwner = bmDialogModalDualBackBtn;
     bmDialogModalDualBackBtn = null;
@@ -22863,6 +22904,10 @@ function closeMyReadModal() {
   }
   restoreDialogModalBottomTab();
   bmRestoreOverlayFocus("myReadModal");
+  if (hadPendingUnsavedNote && hasUnsavedNoteModalChanges()) {
+    const noteInp = document.getElementById("noteModalInput");
+    if (noteInp) requestAnimationFrame(() => { try { noteInp.focus({ preventScroll: true }); } catch (_e) {} });
+  }
   schedulePendingBmSwUpdateFlush();
 }
 function confirmBlueDeleteAction() {
@@ -39662,8 +39707,12 @@ function onBmExitChoice(shouldExit, btnEl) {
       ]);
       const openChild = BM_OVERLAY_STACK.find(o => bmChildOverlayIds.has(o.id) && o.isOpen());
       if (openChild) {
-        if (openChild.id === "noteModal" && typeof hasUnsavedNoteModalChanges === "function" && hasUnsavedNoteModalChanges()
-            && !confirm("Hai modifiche non salvate in questo appunto. Vuoi chiuderlo con Indietro senza salvare?")) {
+        if (openChild.id === "noteModal" && typeof hasUnsavedNoteModalChanges === "function" && hasUnsavedNoteModalChanges()) {
+          requestDiscardUnsavedNote("chiuderlo con Indietro", () => {
+            closeNoteModal(true);
+            bmHaptic(10);
+            armBmBackGuard(true);
+          });
           armBmBackGuard(true);
           return;
         }
@@ -44245,7 +44294,7 @@ const bmAssistantState = {
   lastQuery: "",
   lastSystemText: "",
   pendingConfirm: null, confirmSeq: 0,
-  lastTopic: "", lastPlace: "", lastAnswerText: "", lastAnswerOrigin: "", lastAnswerOriginKind: "", lastStudyQuery: "",
+  lastTopic: "", lastPlace: "", lastAnswerText: "", lastAnswerOrigin: "", lastAnswerOriginKind: "", lastStudyQuery: "", lastStudyRef: null,
   activeSpeakBtnKey: "",
   ttsPaused: false, ttsActive: false,
   actionSeq: 0,
@@ -44873,19 +44922,19 @@ function dismissBmAssistantReturn() {
   syncBmAssistantReturnBar();
   bmAssistantSetMode("idle", bmAssistantReadyStatusText());
 }
-function restoreBmAssistantFromNative() {
+function restoreBmAssistantFromNative(force = false) {
   document.getElementById("bmAssistantModal")?.classList.remove("is-kb-open");
   if (!bmAssistantReturnPending()) return false;
-  if (typeof hasUnsavedNoteModalChanges === "function" && hasUnsavedNoteModalChanges()) {
-    if (!confirm("Hai modifiche non salvate in questo appunto. Vuoi tornare a BM chiudendo l'appunto senza salvare?")) {
-      return true; // gestito: resta nella nota, nessun apertura BM sopra
-    }
+  if (!force && typeof hasUnsavedNoteModalChanges === "function" && hasUnsavedNoteModalChanges()) {
+    requestDiscardUnsavedNote("tornare a BM chiudendo l'appunto", () => restoreBmAssistantFromNative(true));
+    return true; // gestito: resta nella nota finché l'utente non conferma nel dialogo nativo
   }
   // Chiudi overlay della pubblicazione aperti sopra la vista (Cartine, Dove/Quando,
   // riferimenti, impostazioni, note): la scheda BM torna in primo piano intatta.
   try {
     for (const o of BM_OVERLAY_STACK) {
       if (["bmExitModal", "bmAssistantModal"].includes(o.id)) continue;
+      if (o.id === "noteModal") { if (o.isOpen()) closeNoteModal(true); continue; }
       if (o.isOpen()) o.close();
     }
   } catch (_e) {}
@@ -46463,6 +46512,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     const onlineOnly = options.localOnly ? null : await bmOnlineAsk(aiQuery, []);
     if ((onlineOnly && onlineOnly.aborted) || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
     if (onlineOnly && onlineOnly.text) {
+      bmAssistantRemember(cleanQuery);
+      bmAssistantState.lastStudyQuery = cleanQuery;
+      bmAssistantState.lastStudyRef = ref || null;
       bmAssistantSetMode("modal", `Risposta online gratuita · ${onlineOnly.provider}`);
       const missingNote = missing.length ? ` Moduli assenti dichiarati: ${missing.join(", ")}.` : "";
       return bmAssistantSay(`Non ho trovato abbastanza materiale locale, quindi ho chiesto aiuto online gratuito. Verifica sempre i passi citati nella lettura.${missingNote}`, [
@@ -46496,6 +46548,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const uniqueRealCount = uniqueSources.filter(s => !s.isMissingModule && !s.isEmptyModule).length;
   bmAssistantRemember(cleanQuery);
   bmAssistantState.lastStudyQuery = cleanQuery;
+  bmAssistantState.lastStudyRef = ref || null;
   const extractive = bmAssistantExtractiveSynthesis(cleanQuery, uniqueSources);
   const synthesis = `${extractive ? extractive + "\n\n" : ""}Ho trovato ${uniqueRealCount} ${uniqueRealCount === 1 ? "riscontro locale pertinente" : "riscontri locali pertinenti"}, deduplicati. Qui sotto separo citazioni ed estratti, così puoi verificare ogni fonte nella sua sezione nativa.${missing.length ? " Moduli assenti dichiarati: " + missing.join(", ") + "." : ""}`;
   if (!options.localOnly && bmOnlineReady()) bmAssistantSetMode("thinking", `BM chiede a ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label}…`);
@@ -46638,7 +46691,10 @@ async function submitBmAssistantText(rawText, source = "text") {
     if (/^(ripeti|ridillo|rileggi la risposta)$/.test(norm) && bmAssistantState.lastAnswerText) return bmAssistantSay(bmAssistantState.lastAnswerText, [], { synthesisHtml: bmAssistantOnlineMarkdownHtml(bmAssistantState.lastAnswerText), speakForce: /ridillo|rileggi/.test(norm), speak, skipAnswerStore: true, origin: bmAssistantState.lastAnswerOrigin || "📲 Locale", originKind: bmAssistantState.lastAnswerOriginKind || "local", speakText: `${bmAssistantState.lastAnswerOriginKind === "online" ? "Risposta online gratuita. " : bmAssistantState.lastAnswerOriginKind === "fallback" ? "Fallback locale. " : ""}${bmAssistantPlain(bmAssistantState.lastAnswerText, 1400)}` });
     if (/^(approfondisci|spiega meglio|piu semplice|più semplice|in parole semplici)$/.test(norm) && (bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic)) {
       const q = bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic;
-      return bmAssistantStudyAnswer(/semplice/.test(norm) ? q + " (spiegazione semplice)" : q, token, { ref: bmAssistantState.lastRef, speak, all: true });
+      const aiQuery = /semplice/.test(norm)
+        ? `${q}\n\nSpiega l'argomento in parole semplici e chiare, senza dare per scontati termini tecnici.`
+        : `${q}\n\nApprofondisci l'argomento con maggiore dettaglio, restando pertinente alla domanda.`;
+      return bmAssistantStudyAnswer(q, token, { ref: bmAssistantState.lastStudyRef || null, speak, all: true, localQuery: q, aiQuery });
     }
     if (/^(?:(apri|leggi|mostra) )?(il )?(primo|secondo|terzo|quarto|quinto) (risultato|passo)$/.test(norm) && bmAssistantState.lastCandidates.length) {
       const ord = { primo:0, secondo:1, terzo:2, quarto:3, quinto:4 };
