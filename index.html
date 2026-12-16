@@ -46257,7 +46257,7 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
     if (providerId === "groq") {
       res = await fetch(provider.url, { method: "POST", signal: ctrl.signal,
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-        body: JSON.stringify({ model: provider.model, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }], temperature: 0.3, max_tokens: opts.forceTest ? 256 : 1600, reasoning_effort: "low" }) });
+        body: JSON.stringify({ model: provider.model, messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }], temperature: 0.3, max_completion_tokens: opts.forceTest ? 256 : 1600, reasoning_effort: "low" }) });
       data = await res.json().catch(() => ({}));
       const choice = data && data.choices && data.choices[0] ? data.choices[0] : null;
       text = choice && choice.message ? String(choice.message.content || "") : "";
