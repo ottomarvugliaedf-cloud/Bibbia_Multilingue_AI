@@ -7741,10 +7741,12 @@ body.oled-mode .pub-ref-badge {
     body:has(#bmProphecyWidget.visible:not(.flipped-left)) #bmAssistantFab { right: auto; left: max(14px, env(safe-area-inset-left, 14px)); }
     body.bm-zen-on:has(#bmProphecyWidget.visible:not(.flipped-left)):not(.bm-miniplayer-open):not(.bm-actionbar-open) #bmAssistantFab { bottom: calc(70px + env(safe-area-inset-bottom, 0px)); }
     #bmAssistantModal {
+      display:none;
       z-index: 1280; top:0; left:0; width:100%; height:100%;
       background: transparent; backdrop-filter:none; -webkit-backdrop-filter:none;
       pointer-events:none; padding:0;
     }
+    #bmAssistantModal.is-open { display:flex; }
     .bm-assistant-card {
       pointer-events:auto; position:fixed; left:50%;
       /* Margine sicuro sopra barra/tastiera: inset visualViewport + 22px a riposo;
@@ -8628,9 +8630,6 @@ body.oled-mode .pub-ref-badge {
       body:not(.bm-printing-dossier) #bmAssistantModal,
       body:not(.bm-printing-dossier) #bmAssistantReturnBar {
         display: none;
-      }
-      body:not(.bm-printing-dossier) :is(#bmAssistantFab, #bmAssistantHeaderBtn, #bmAssistantModal, #bmAssistantReturnBar) {
-        display: none !important;
       }
       body:not(.bm-printing-dossier) main {
         overflow: visible;
@@ -38133,7 +38132,7 @@ const BM_OVERLAY_STACK = [
   { id: "bmExitModal",      isOpen: () => document.getElementById("bmExitModal")?.style.display === "flex",       close: () => closeBmExitModal(true) },
   { id: "bmSelectModal",    isOpen: () => document.getElementById("bmSelectModal")?.style.display === "flex",     close: () => closeBmSelectModal() },
   { id: "myReadModal",      isOpen: () => document.getElementById("myReadModal")?.style.display === "flex",       close: () => closeMyReadModal() },
-  { id: "bmAssistantModal",  isOpen: () => document.getElementById("bmAssistantModal")?.style.display === "flex",  close: () => closeBmAssistantModal() },
+  { id: "bmAssistantModal",  isOpen: () => document.getElementById("bmAssistantModal")?.classList.contains("is-open"),  close: () => closeBmAssistantModal() },
   { id: "bmSettingsDrawer", isOpen: () => Boolean(document.getElementById("bmSettingsDrawer")?.classList.contains("open")), close: () => closeSettingsDrawer() },
   { id: "bmPodiumOverlay",  isOpen: () => document.getElementById("bmPodiumOverlay")?.style.display === "flex",   close: () => closePodiumModal() },
   { id: "bmManualViewer",   isOpen: () => document.getElementById("bmManualViewer")?.style.display === "flex",    close: () => closeManualViewer() },
@@ -44471,7 +44470,6 @@ function ensureBmAssistantDom() {
     const modal = document.createElement("div");
     modal.id = "bmAssistantModal";
     modal.className = "modal-overlay";
-    modal.style.display = "none";
     modal.setAttribute("role", "dialog");
     modal.setAttribute("aria-modal", "false");
     modal.setAttribute("aria-labelledby", "bmAssistantTitle");
@@ -44687,7 +44685,7 @@ function openBmAssistantModal(options = {}) {
   if (!wasOpen && !preserve) bmSaveOverlayFocus("bmAssistantModal");
   bmAssistantState.modalOpen = true;
   bmAssistantState.fabVisible = false;
-  modal.style.display = "flex";
+  modal.classList.add("is-open");
   modal.setAttribute("aria-modal", "false");
   if (!preserve && !wasOpen) { bmAssistantState.dragX = 0; bmAssistantState.dragY = 0; }
   const card0 = modal.querySelector(".bm-assistant-card");
@@ -44750,7 +44748,7 @@ function suspendBmAssistantForNative() {
   bmAssistantState.returnDragY = bmAssistantState.dragY || 0;
   bmAssistantState.returnPending = true;
   const modal = document.getElementById("bmAssistantModal");
-  if (modal) { modal.classList.remove("is-kb-open"); modal.style.display = "none"; modal.setAttribute("aria-modal", "false"); }
+  if (modal) { modal.classList.remove("is-kb-open", "is-open"); modal.setAttribute("aria-modal", "false"); }
   bmAssistantState.modalOpen = false;
   bmAssistantState.fabVisible = false;
   stopBmRecognition();
@@ -44797,7 +44795,7 @@ function closeBmAssistantModal() {
   bmAssistantState.returnPending = false;
   syncBmAssistantReturnBar();
   const modal = document.getElementById("bmAssistantModal");
-  if (modal) { modal.classList.remove("is-kb-open"); modal.style.display = "none"; modal.setAttribute("aria-modal", "false"); }
+  if (modal) { modal.classList.remove("is-kb-open", "is-open"); modal.setAttribute("aria-modal", "false"); }
   resetBmVoiceRepliesSession(); // chiusura scheda: torna Voce: No e ferma la lettura
   bmAssistantState.modalOpen = false;
   bmAssistantState.fabVisible = false;
@@ -45558,6 +45556,7 @@ function getBmAssistantFullBookNamesPattern() {
 }
 function bmAssistantCanonicalizeBookAliases(s) {
   return String(s || "")
+    .replace(/\b([123])\s*Gv\b/gi, "$1 Giovanni")
     .replace(/\bAtti\s+degli\s+Apostoli\b/gi, "Atti")
     .replace(/\bApocalisse\b/gi, "Rivelazione")
     .replace(/\bQo[eh]let\b/gi, "Ecclesiaste")
@@ -45580,6 +45579,46 @@ function bmAssistantFindBookOnlyInText(text) {
   if (!m || !m[2]) return null;
   const parsed = parseRefStringToTarget(`${m[2]} 1`, false, "it");
   return (parsed && parsed.bookId) ? { bookId: parsed.bookId, chapter: 1, verse: 1 } : null;
+}
+function bmAssistantVerseSpecNumbers(vSpec) {
+  const clean = String(vSpec || "").replace(/–/g, "-").replace(/\s+/g, "");
+  if (!clean) return [];
+  if (!/^\d{1,3}[a-z]?(?:-\d{1,3}[a-z]?)?(?:,\d{1,3}[a-z]?(?:-\d{1,3}[a-z]?)?)*$/i.test(clean)) return null;
+  const verses = new Set();
+  for (const part of clean.split(",")) {
+    const seg = part.split("-").map(v => parseInt(v, 10));
+    const start = seg[0];
+    const end = seg.length === 2 ? seg[1] : start;
+    if (!(start >= 1 && end <= 176 && end >= start)) return null;
+    for (let v = start; v <= end; v++) verses.add(v);
+  }
+  return [...verses].sort((a, b) => a - b);
+}
+function bmAssistantValidateParsedReference(parsed, reqCh, cleanSpec) {
+  if (!parsed) return null;
+  const book = getBook(parsed.bookId);
+  const verses = cleanSpec ? bmAssistantVerseSpecNumbers(cleanSpec) : [];
+  if (verses && verses.length) {
+    const normalized = [];
+    verses.forEach(v => {
+      const last = normalized[normalized.length - 1];
+      if (last && v === last[1] + 1) last[1] = v;
+      else normalized.push([v, v]);
+    });
+    parsed.vSpec = normalized.map(([a, b]) => a === b ? String(a) : `${a}-${b}`).join(",");
+  }
+  if (book.ch === 1 && cleanSpec && reqCh !== 1) {
+    return { invalid: true, bookId: parsed.bookId, message: `«${book.name} ${reqCh}:${cleanSpec}» non esiste: ${book.name} ha un solo capitolo. Intendevi ${book.name} ${cleanSpec}?` };
+  }
+  if (book.ch > 1 && (reqCh < 1 || reqCh > book.ch)) {
+    return { invalid: true, bookId: parsed.bookId, message: `«${book.name} ${reqCh}» non esiste: ${book.name} ha ${book.ch} capitoli. Controlla il capitolo e riprova, per esempio «${book.name} ${book.ch}».` };
+  }
+  const singleChapterMax = BM_SINGLE_CH_MAX_VERSE[parsed.bookId] || 176;
+  const singleChapterVerse = verses && verses.length ? Math.max(...verses) : reqCh;
+  if (!verses || (book.ch === 1 && (singleChapterVerse < 1 || singleChapterVerse > singleChapterMax))) {
+    return { invalid: true, bookId: parsed.bookId, message: `Il versetto indicato per ${book.name} ${book.ch === 1 ? "" : reqCh + ":"}${cleanSpec || reqCh} è fuori intervallo o invertito. Controlla i numeri e riprova.` };
+  }
+  return parsed;
 }
 function bmAssistantExtractReference(text) {
   const rawTrim = String(text || "").trim();
@@ -45628,44 +45667,37 @@ function bmAssistantExtractReference(text) {
     const parsed = parseRefStringToTarget(`${bmAssistantCanonicalizeBookAliases(m[2])} ${m[3]}${cleanSpec ? ":" + cleanSpec : ""}`, false, "it");
     if (parsed) {
       // Fuori range: chiarimento esplicito, mai clamp silenzioso al capitolo/versetto vicino.
-      const reqCh = Number(m[3]);
-      const book = getBook(parsed.bookId);
-      // Liste miste valide anche non ordinate (Matteo 5:10, 1-3): valida ogni
-      // segmento separatamente, poi ordina e deduplica; un singolo intervallo
-      // rovesciato (Giovanni 3:16-12) resta esplicitamente non valido.
-      const verseSegments = cleanSpec ? cleanSpec.split(",").map(part => part.split("-").map(Number)) : [];
-      const badRange = verseSegments.some(seg =>
-        seg.length > 2 || seg.some(v => !(v >= 1 && v <= 176)) || (seg.length === 2 && seg[1] < seg[0])
-      );
-      if (!badRange && verseSegments.length) {
-        const verses = [...new Set(verseSegments.flatMap(([a, b = a]) =>
-          Array.from({ length: b - a + 1 }, (_v, i) => a + i)
-        ))].sort((a, b) => a - b);
-        const normalized = [];
-        verses.forEach(v => {
-          const last = normalized[normalized.length - 1];
-          if (last && v === last[1] + 1) last[1] = v;
-          else normalized.push([v, v]);
-        });
-        parsed.vSpec = normalized.map(([a, b]) => a === b ? String(a) : `${a}-${b}`).join(",");
-      }
-      if (book.ch === 1 && cleanSpec && reqCh !== 1) {
-        return { invalid: true, bookId: parsed.bookId, message: `«${book.name} ${reqCh}:${cleanSpec}» non esiste: ${book.name} ha un solo capitolo. Intendevi ${book.name} ${cleanSpec}?` };
-      }
-      if (book.ch > 1 && (reqCh < 1 || reqCh > book.ch)) {
-        return { invalid: true, bookId: parsed.bookId, message: `«${book.name} ${reqCh}» non esiste: ${book.name} ha ${book.ch} capitoli. Controlla il capitolo e riprova, per esempio «${book.name} ${book.ch}».` };
-      }
-      const singleChapterMax = { 31: 21, 57: 25, 63: 13, 64: 14, 65: 25 }[parsed.bookId] || 176;
-      const singleChapterVerse = cleanSpec ? Math.max(...verseSegments.flat()) : reqCh;
-      if (badRange || (book.ch === 1 && (singleChapterVerse < 1 || singleChapterVerse > singleChapterMax))) {
-        return { invalid: true, bookId: parsed.bookId, message: `Il versetto indicato per ${book.name} ${book.ch === 1 ? "" : reqCh + ":"}${cleanSpec || reqCh} è fuori intervallo o invertito. Controlla i numeri e riprova.` };
-      }
-      return parsed;
+      // Liste miste valide anche non ordinate (Matteo 5:10, 1-3): il validatore
+      // condiviso controlla ogni segmento, poi ordina e deduplica; un singolo
+      // intervallo rovesciato (Giovanni 3:16-12) resta esplicitamente non valido.
+      return bmAssistantValidateParsedReference(parsed, Number(m[3]), cleanSpec);
     }
   }
   const pureRef = s.replace(/^[«"'(\[]+|[»"').!?,;\]]+$/g, "").trim();
-  if (/^(?:[1-3]\s*)?[\p{L}.'\s]+\s+\d{1,3}(?:\s*[:.]\s*\d{1,3}(?:\s*[-–,]\s*\d{1,3})*)?$/u.test(pureRef)) {
-    return parseRefStringToTarget(pureRef, false, "it");
+  if (/^(?:[1-3]\s*)?[\p{L}.'\s]+\s+\d{1,3}(?:\s*[:.,]\s*\d{1,3}(?:\s*[-–,]\s*\d{1,3})*)?$/u.test(pureRef)) {
+    const pureMatch = pureRef.match(/^(.+?)\s+(\d{1,3})(?:\s*([:.,])\s*(.+))?$/u);
+    const parsed = parseRefStringToTarget(pureRef, false, "it");
+    if (!pureMatch || !parsed) return null;
+    const book = getBook(parsed.bookId);
+    const num = Number(pureMatch[2]);
+    const sep = pureMatch[3] || "";
+    const rest = String(pureMatch[4] || "").replace(/–/g, "-").replace(/\s+/g, "");
+    let reqCh = num;
+    let cleanSpec = "";
+    if (book.ch === 1) {
+      if (sep === ":" || sep === ".") {
+        cleanSpec = rest;
+      } else if (sep === ",") {
+        reqCh = 1;
+        cleanSpec = `${num},${rest}`;
+      } else {
+        reqCh = 1;
+        cleanSpec = String(num);
+      }
+    } else if (sep) {
+      cleanSpec = rest;
+    }
+    return bmAssistantValidateParsedReference(parsed, reqCh, cleanSpec);
   }
   return null;
 }
@@ -45721,26 +45753,30 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
     }
     case "open_ref": {
       const hasExplicitVerse = payload.vSpec !== undefined ? Boolean(String(payload.vSpec || "").trim()) : Boolean(payload.verse);
-      const ref = { bookId: Number(payload.bookId), chapter: Number(payload.chapter), verse: Number(payload.verse) || 1 };
-      bmAssistantState.lastRef = ref;
+      const vSpecStr = hasExplicitVerse ? String(payload.vSpec || payload.verse).trim() : "";
+      const vNums = hasExplicitVerse ? bmAssistantVerseSpecNumbers(vSpecStr) : [];
+      const ref = { bookId: Number(payload.bookId), chapter: Number(payload.chapter), verse: (vNums && vNums[0]) || Number(payload.verse) || 1 };
+      if (hasExplicitVerse && (!vNums || !vNums.length)) return bmAssistantSay(`«${getBook(ref.bookId).name} ${ref.chapter}:${vSpecStr}» è fuori intervallo o invertito: non ho selezionato né salvato nulla.`, [], { system: true });
       closeForNative();
-      const ok = await executeDirectRefJump(ref.bookId, ref.chapter, hasExplicitVerse ? String(payload.vSpec || ref.verse) : "");
+      const ok = await executeDirectRefJump(ref.bookId, ref.chapter, vSpecStr);
       if (!ok || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-      if (hasExplicitVerse && !bmVerseRowExists(ref.verse)) return bmRejectMissingVerse(ref, String(payload.vSpec || ref.verse));
+      if (hasExplicitVerse && vNums.some(v => !bmVerseRowExists(v))) return bmRejectMissingVerse(ref, vSpecStr);
+      bmAssistantState.lastRef = ref;
       if (hasExplicitVerse) selectVerseDataFromDOM(ref.verse);
       return { message: hasExplicitVerse ? bmAssistantRefLabel(ref) : `${getBook(ref.bookId).name} ${ref.chapter}` };
     }
     case "read_ref": {
       const readWholeChapter = payload.readChapter === true;
       const vSpecStr = readWholeChapter ? "" : String(payload.vSpec || payload.verse || 1).trim();
-      const vNums = readWholeChapter ? [] : parseVerseSpecToArray(vSpecStr);
-      const firstV = readWholeChapter ? 1 : (vNums[0] || Number(payload.verse) || 1);
+      const vNums = readWholeChapter ? [] : bmAssistantVerseSpecNumbers(vSpecStr);
+      const firstV = readWholeChapter ? 1 : ((vNums && vNums[0]) || Number(payload.verse) || 1);
       const ref = { bookId: Number(payload.bookId), chapter: Number(payload.chapter), verse: firstV };
-      bmAssistantState.lastRef = ref;
+      if (!readWholeChapter && (!vNums || !vNums.length)) return bmAssistantSay(`«${getBook(ref.bookId).name} ${ref.chapter}:${vSpecStr}» è fuori intervallo o invertito: non ho letto né salvato nulla.`, [], { system: true });
       closeForNative();
       const ok = await openRef(ref.bookId, ref.chapter, readWholeChapter ? 0 : (vSpecStr || String(firstV)));
       if (!ok || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
       if (!readWholeChapter && vNums.some(v => !bmVerseRowExists(v))) return bmRejectMissingVerse(ref, vSpecStr);
+      bmAssistantState.lastRef = ref;
       if (readWholeChapter) {
         startChapterKaraokeSpeech(1);
       } else if (vNums.length > 1) {
@@ -45815,10 +45851,15 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
       const ref = (payload && payload.bookId && payload.chapter)
         ? { bookId: Number(payload.bookId), chapter: Number(payload.chapter), verse: Number(payload.verse) || 1 }
         : bmAssistantCurrentRef();
-      bmAssistantState.lastRef = ref;
+      const vSpecStr = String((payload && payload.vSpec) || ref.verse).trim();
+      const vNums = bmAssistantVerseSpecNumbers(vSpecStr);
+      if (!vNums || !vNums.length) return bmAssistantSay(`«${getBook(ref.bookId).name} ${ref.chapter}:${vSpecStr}» è fuori intervallo o invertito: non ho aperto né salvato nulla.`, [], { system: true });
+      ref.verse = vNums[0];
       closeForNative();
       const ok = await openRef(ref.bookId, ref.chapter, String(ref.verse));
       if (!ok || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
+      if (vNums.some(v => !bmVerseRowExists(v))) return bmRejectMissingVerse(ref, vSpecStr);
+      bmAssistantState.lastRef = ref;
       selectVerseDataFromDOM(ref.verse);
       openCrossRefsModalForVerse();
       return null;
