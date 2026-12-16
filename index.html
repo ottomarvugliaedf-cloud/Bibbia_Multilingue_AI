@@ -46007,7 +46007,7 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
   const key = bmOnlineKey();
   const extracts = (localSources || []).filter(x => !x.isMissingModule && !x.isEmptyModule && !/appunto|preferito/i.test(x.label || "")).slice(0, 4)
     .map(x => `[${x.label}] ${x.title || ""}: ${String(x.text || "").slice(0, 700)}`).join("\n\n").slice(0, 3200);
-  const prompt = `Sei BM, assistente di studio biblico in italiano. Rispondi in modo chiaro e prudente, distinguendo ciò che dicono gli estratti locali da eventuali spiegazioni generali. Non inventare citazioni, date o dati: usa solo riferimenti presenti negli estratti; se gli estratti non bastano, dillo esplicitamente. Cita le fonti locali con la loro etichetta tra parentesi quadre. Non chiedere dati personali. Domanda: ${String(query).slice(0, 800)}\n\nEstratti locali pertinenti (possono essere vuoti):\n${extracts || "(nessuno)"}`;
+  const prompt = `Sei BM, assistente di studio biblico in italiano. Rispondi in modo chiaro e prudente. Se la domanda chiede una risposta brevissima o di prova, rispettala senza sezioni. Altrimenti usa esattamente queste due sezioni, in quest'ordine:\n\n**Dalle tue fonti locali**\nRiassumi solo ciò che gli estratti sostengono davvero, citando le affermazioni con la loro etichetta locale tra parentesi quadre. Se gli estratti sono vuoti o non coprono una parte della domanda, dichiaralo in una frase e prosegui comunque nella sezione successiva.\n\n**Approfondimento generale del modello — non dalle tue fonti locali**\nRispondi a tutte le parti non coperte dagli estratti usando la tua conoscenza generale consolidata: non fermarti alla loro assenza. Non attribuire questa parte agli estratti e non fingere una ricerca web o fonti consultate ora.\n\nRegole: non inventare citazioni testuali, pagine, bibliografia, etichette locali o riferimenti precisi; riferimenti biblici precisi solo se presenti negli estratti o davvero noti, altrimenti usa descrizioni generali. Date solo come intervalli ampi e consolidati, segnalando incertezza o controversie. Distingui fatti, tradizioni e interpretazioni. Se la conoscenza generale diverge dagli estratti, dichiara la divergenza senza armonizzarla in silenzio. Non chiedere dati personali.\n\nDomanda: ${String(query).slice(0, 800)}\n\nEstratti locali pertinenti (possono essere vuoti):\n${extracts || "(nessuno)"}`;
   abortBmOnlineRequest();
   const ctrl = new AbortController();
   bmAssistantState.onlineAbortCtrl = ctrl;
@@ -46202,7 +46202,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     if ((onlineOnly && onlineOnly.aborted) || token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
     if (onlineOnly && onlineOnly.text) {
       bmAssistantSetMode("modal", `Risposta online gratuita · ${onlineOnly.provider}`);
-      return bmAssistantSay("Non ho trovato abbastanza materiale locale, quindi ho chiesto aiuto online gratuito. Verifica sempre i passi citati nella lettura.", [{ label: `Risposta online · ${onlineOnly.provider} (${onlineOnly.model})`, title: "Potenziamento online gratuito", text: onlineOnly.text }], {
+      return bmAssistantSay("Non ho trovato abbastanza materiale locale, quindi ho chiesto aiuto online gratuito. Verifica sempre i passi citati nella lettura.", [{ label: `Risposta online · ${onlineOnly.provider} (${onlineOnly.model})`, title: "Approfondimento generale online, separato dalle fonti locali", text: onlineOnly.text }], {
         speak: options.speak,
         speakText: bmAssistantPlain(onlineOnly.text, 650),
         answerText: onlineOnly.text,
@@ -46238,7 +46238,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   let onlineNote = "";
   let origin = bmOnlineUnavailableReason() || { kind: "local", text: "📲 Locale · fonti sul dispositivo" };
   if (online && online.text) {
-    uniqueSources.push({ label: `Risposta online · ${online.provider} (${online.model})`, title: "Potenziamento online gratuito, separato dalle fonti locali", text: online.text });
+    uniqueSources.push({ label: `Risposta online · ${online.provider} (${online.model})`, title: "Approfondimento generale online, separato dalle fonti locali", text: online.text });
     onlineNote = `\n\n🤖 Risposta online gratuita · ${online.provider}: la trovi in fondo, etichettata e separata dalle fonti locali qui sotto.`;
     origin = { kind: "online", text: `🤖 Online gratuito · ${online.provider} + fonti locali` };
   } else if (online && online.authError) {
