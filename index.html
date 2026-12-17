@@ -44452,7 +44452,7 @@ function bmAssistantEnabled() {
 const BM_ASSISTANT_NONLATIN_RE = /[\u0590-\u05FF\u0370-\u03FF\u1F00-\u1FFF\u3400-\u9FFF]/;
 function bmAssistantNorm(text) {
   let out = normalizeForSearch(String(text || ""))
-    .replace(/\b(\d{1,3})\.(\d{3})\b/g, "$1$2")
+    .replace(/\b\d{1,3}(?:\.\d{3}){2,}\b/g, m => m.replace(/\./g, ""))
     .replace(/\b(\d{1,3})\.(\d{3})\b/g, "$1$2")
     .replace(/\b(a\s*\.?\s*e\s*\.?\s*v\.?|e\s*\.?\s*v\.?|a\s*\.?\s*e\s*\.?\s*c\.?)\b/gi, " ")
     .replace(/(?:^|[\s"'«“(])(?:l|d|un|dell|all|nell|sull|dall)['’]\s*(?=\p{L})/giu, " ")
@@ -44676,7 +44676,7 @@ function bmAssistantTightGate(nativeResults, thematicResults) {
   // Gate anti-spazzatura: se esistono riscontri esatti/nativi o ravvicinati,
   // i match sparsi su voci lunghe non entrano a inquinare la risposta.
   // Se non esiste nulla di stretto, i tematici già filtrati per pertinenza
-  // restano: azzerarli ricreerebbe il falso vuoto corretto in r131.
+  // restano: azzerarli ricreerebbe un falso vuoto sulle voci lunghe.
   if (!thematicResults.length) return thematicResults;
   const tight = thematicResults.filter(r => r.tightWindow);
   if (nativeResults.length || tight.length) return tight;
@@ -46635,13 +46635,19 @@ function bmAssistantNativeSearchRows(editionId) {
     return adapted;
   } catch (_e) { return null; }
 }
-function bmAssistantSourcesDiagText(bi12, insight, si) {
+function bmAssistantSourcesDiagText(bi12, insight, si, explicitEd = null) {
   const parts = [];
-  const ed = bi12 && bi12.diag && Array.isArray(bi12.diag.editions) ? bi12.diag.editions[0] : null;
-  if (bi12 && bi12.available && ed) {
-    const complete = ed.rows >= 25000 && ed.books >= 60;
-    parts.push(`Bibbia esclusivamente TNM 1987 (bi12) italiana letta davvero (${ed.rows} versetti/${ed.books} libri${complete ? ", completa" : ", PARZIALE: non uso altre Bibbie come ripiego"})`);
-  } else if (bi12) parts.push("Bibbia esclusivamente TNM 1987 (bi12) italiana: non trovata sul dispositivo, nessuna altra Bibbia consultata");
+  const editions = bi12 && bi12.diag && Array.isArray(bi12.diag.editions) ? bi12.diag.editions : [];
+  if (bi12 && bi12.available && editions.length) {
+    const desc = editions.map(ed => {
+      const complete = ed.rows >= 25000 && ed.books >= 60;
+      const label = ed.id === "gb:bi12" ? "TNM 1987 (bi12) italiana" : (ed.label || ed.id);
+      return `${label} letta davvero (${ed.rows} versetti/${ed.books} libri${complete ? ", completa" : ", PARZIALE"})`;
+    }).join("; ");
+    parts.push(editions.length > 1 ? `Bibbie in confronto esplicito: ${desc}` : editions[0].id === "gb:bi12" ? `Bibbia esclusivamente ${desc}: nessun ripiego su altre Bibbie` : `Bibbia, edizione nominata espressamente: ${desc}`);
+  } else if (bi12 && explicitEd && explicitEd.mode === "compare") parts.push("Bibbie in confronto esplicito: nessuna edizione trovata sul dispositivo");
+  else if (bi12 && explicitEd && explicitEd.mode === "specific") parts.push(`Bibbia, edizione nominata espressamente (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")}): non trovata sul dispositivo, nessuna altra Bibbia consultata`);
+  else if (bi12) parts.push("Bibbia esclusivamente TNM 1987 (bi12) italiana: non trovata sul dispositivo, nessuna altra Bibbia consultata");
   if (insight && insight.available && insight.diag) parts.push(`Perspicacia italiana letta davvero (${insight.diag.entries} voci)`);
   else if (insight) parts.push("Perspicacia italiana: modulo non trovato sul dispositivo");
   else parts.push("Perspicacia: non consultata in questa richiesta esplicita");
@@ -48930,8 +48936,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       if (!hit) { orientationDiscrepancies.push(`voce suggerita non verificata: ${term}`); return; }
       if (kind === "insight") {
         if (!sources.some(x => x.kind === "insight" && x.title === hit.title)) sources.push({ kind: "insight", nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Perspicacia locale`, title: hit.title, text: hit.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: hit.idx })] });
-      } else if (!sources.some(x => x.kind === "si" && String(x.title || "").startsWith(hit.label))) {
-        sources.push({ kind: "si", nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: `${hit.label}${hit.title && hit.title !== hit.label ? " — " + hit.title : ""}${hit.page ? " · p. " + hit.page : ""}`, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
+      } else {
+        const siTitle = `${hit.label}${hit.title && hit.title !== hit.label ? " — " + hit.title : ""}${hit.page ? " · p. " + hit.page : ""}`;
+        if (!sources.some(x => x.kind === "si" && x.title === siTitle)) sources.push({ kind: "si", nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: siTitle, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
       }
     };
     const verifiedTermRefs = [];
@@ -48947,11 +48954,17 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       });
     }
     if (verifiedTermRefs.length) insertAfterLocalBi12(verifiedTermRefs);
-    for (const term of orientation.vociPerspicacia) await verifyVoice(term, "insight");
-    for (const term of orientation.vociTutta) await verifyVoice(term, "si");
+    for (const term of orientation.vociPerspicacia) {
+      if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
+      await verifyVoice(term, "insight");
+    }
+    for (const term of orientation.vociTutta) {
+      if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
+      await verifyVoice(term, "si");
+    }
   }
   for (let i = missing.length - 1; i > 0; i--) if (missing.indexOf(missing[i]) < i) missing.splice(i, 1);
-  const sourcesDiag = bmAssistantSourcesDiagText(bi12, insight, si);
+  const sourcesDiag = bmAssistantSourcesDiagText(bi12, insight, si, explicitEd);
   const realSourcesCount = sources.length;
   if (options.source) {
     const explicitMap = {
@@ -48989,7 +49002,6 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   if (!realSourcesCount) {
     const onlineOnly = options.localOnly ? null : orientationRes;
     if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-    if (onlineOnly && onlineOnly.aborted) onlineOnly.error = true;
     if (onlineOnly && onlineOnly.text) {
       bmAssistantRemember(cleanQuery);
       bmAssistantState.lastStudyQuery = cleanQuery;
@@ -49010,7 +49022,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       });
     }
     const missingText = missing.length ? ` Non trovo sul dispositivo: ${missing.join(", ")}.` : "";
-    const noSrcOrigin = (onlineOnly && onlineOnly.authError)
+    const noSrcOrigin = (onlineOnly && onlineOnly.aborted)
+      ? { kind: "local", text: `📲 Locale · richiesta online ${onlineOnly.provider} annullata` }
+      : (onlineOnly && onlineOnly.authError)
       ? { kind: "fallback", text: `📲 Locale · fallback: chiave ${onlineOnly.provider} non valida` }
       : (onlineOnly && onlineOnly.modelUnavailable)
         ? { kind: "fallback", text: `📲 Locale · fallback: modello ${onlineOnly.provider} non disponibile` }
@@ -49019,8 +49033,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
           : (onlineOnly && onlineOnly.error)
             ? { kind: "fallback", text: `📲 Locale · fallback: ${onlineOnly.provider} non riuscito` }
             : (bmOnlineUnavailableReason() || { kind: "local", text: "📲 Locale" });
-    const onlineFailure = onlineOnly && (onlineOnly.authError || onlineOnly.modelUnavailable || onlineOnly.quota || onlineOnly.error)
-      ? onlineOnly.authError ? `la chiave ${onlineOnly.provider} è stata respinta: controllala in Funzioni Speciali`
+    const onlineFailure = onlineOnly && (onlineOnly.aborted || onlineOnly.authError || onlineOnly.modelUnavailable || onlineOnly.quota || onlineOnly.error)
+      ? onlineOnly.aborted ? `la richiesta a ${onlineOnly.provider} è stata annullata`
+        : onlineOnly.authError ? `la chiave ${onlineOnly.provider} è stata respinta: controllala in Funzioni Speciali`
         : onlineOnly.modelUnavailable ? `il modello ${onlineOnly.provider} non è disponibile`
           : onlineOnly.quota ? `la quota gratuita ${onlineOnly.provider} è esaurita per ora, senza alcun costo`
             : `la richiesta a ${onlineOnly.provider} non è riuscita, per rete o provider`
@@ -49036,7 +49051,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     const noSourceMessage = options.localOnly
       ? `Nella ricerca esclusivamente locale non ho trovato materiale pertinente su questo argomento${suppressedWeak ? `: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}` : ""}. Questa era una verifica solo locale, quindi non ho interpellato il potenziamento online.${missingText} Prova con una frase più precisa, un nome o un riferimento, oppure apri direttamente l'opera per una ricerca manuale. ${sourcesDiag}`
       : onlineFailure
-        ? `${suppressedWeak ? `Nelle tue fonti locali non ho trovato materiale pertinente su questo argomento: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}. ` : "Non ho trovato abbastanza materiale locale per rispondere senza inventare. "}Il potenziamento online era attivo e pronto, ma ${onlineFailure}; quindi non posso rispondere senza inventare.${missingText} Riprova più tardi, oppure prova con una frase più precisa, un nome o un riferimento. ${sourcesDiag}`
+        ? `${suppressedWeak ? `Nelle tue fonti locali non ho trovato materiale pertinente su questo argomento: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}. ` : "Non ho trovato abbastanza materiale locale per rispondere senza inventare. "}${onlineOnly && onlineOnly.aborted ? "La richiesta online non è andata a termine perché" : "Il potenziamento online era attivo e pronto, ma"} ${onlineFailure}; quindi non posso rispondere senza inventare.${missingText} Riprova più tardi, oppure prova con una frase più precisa, un nome o un riferimento. ${sourcesDiag}`
         : suppressedWeak ? `Nelle tue fonti locali non ho trovato materiale pertinente su questo argomento: ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro debole su singole parole" : "riscontri deboli su singole parole"}. Senza una risposta online non posso rispondere senza inventare.${missingText} ${onlineUnavailableText} ${sourcesDiag}` : `Non ho trovato abbastanza materiale locale per rispondere senza inventare.${missingText} ${onlineUnavailableText} ${sourcesDiag}`;
     return bmAssistantSay(noSourceMessage, missing.map(m => bmAssistantModuleMissing(m)), {
       origin: noSrcOrigin.text, originKind: noSrcOrigin.kind,
@@ -49054,7 +49069,6 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const localHeader = `Ho trovato ${uniqueRealCount} ${uniqueRealCount === 1 ? "riscontro locale pertinente" : "riscontri locali pertinenti"}, deduplicati${bi12ScopeNote}.${suppressedWeak ? ` Ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro locale debole o non pertinente" : "riscontri locali deboli o non pertinenti"}.` : ""} ${orientation ? "Orientamento online verificato nelle fonti locali: cito solo ciò che ho trovato davvero. " : ""}${orientationDiscrepancies.length ? `Discrepanze dichiarate: ${orientationDiscrepancies.join("; ")}. ` : ""}Qui sotto separo citazioni ed estratti, così puoi verificare ogni fonte nella sua sezione nativa. ${sourcesDiag}${missing.length ? " Moduli assenti dichiarati: " + missing.join(", ") + "." : ""}`;
   const online = options.localOnly ? null : orientationRes;
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-  if (online && online.aborted) online.error = true;
   let onlineNote = "";
   let origin = options.localOnly ? { kind: "local", text: "📲 Locale · verifica solo locale" } : orientation && orientationRes ? { kind: "online", text: `🤖 ${orientationRes.provider} orienta · BM verifica locale` } : (bmOnlineUnavailableReason() || { kind: "local", text: "📲 Locale · fonti sul dispositivo" });
   let topSummary = `${extractive ? extractive + "\n\n" : ""}${localHeader}`;
@@ -49064,7 +49078,10 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     origin = { kind: "online", text: `🤖 Online gratuito · ${online.provider} + fonti locali` };
     bmAssistantPushConversationTurn(query, online.text);
   } else {
-    if (online && online.authError) {
+    if (online && online.aborted) {
+      onlineNote = `\n\n📲 Richiesta online ${online.provider} annullata: restano le fonti locali verificate qui sotto.`;
+      origin = { kind: "local", text: `📲 Locale · richiesta online ${online.provider} annullata` };
+    } else if (online && online.authError) {
       onlineNote = `\n\n📲 Fallback locale: chiave ${online.provider} non valida (controlla in Funzioni Speciali).`;
       origin = { kind: "fallback", text: `📲 Locale · fallback: chiave ${online.provider} non valida` };
     } else if (online && online.modelUnavailable) {
