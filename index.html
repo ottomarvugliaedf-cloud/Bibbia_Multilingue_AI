@@ -51,6 +51,7 @@
       --bm-sar: env(safe-area-inset-right, 0px);
       --bm-sab: env(safe-area-inset-bottom, 0px);
       --bm-sal: env(safe-area-inset-left, 0px);
+      --splash-locked-top: 50vh;
       /* Sistema Ottico Nativo Liquid Glass 3D (Zaffiro) */
       --bm-lg-specular: radial-gradient(ellipse 72% 30% at 50% 16%, rgba(255, 255, 255, 0.80) 0%, rgba(232, 248, 255, 0.28) 48%, rgba(255, 255, 255, 0) 100%);
       --bm-lg-sheen: linear-gradient(135deg, rgba(235, 248, 255, 0.16) 0%, rgba(235, 248, 255, 0.04) 38%, rgba(235, 248, 255, 0) 56%, rgba(164, 226, 255, 0.09) 84%, rgba(255, 255, 255, 0) 100%);
@@ -44520,7 +44521,16 @@ function bmAssistantCleanClause(clause) {
   // mentre «Due testimoni di Rivelazione. Che interpretazione ne danno i
   // testimoni di Geova?» cerca «Due testimoni» (+ libro Rivelazione).
   const metaCleaned = stripMetaLead(s);
-  if (/^(?:chi\s+(?:sono|era|erano)|cosa\s+ne\s+pensano|che\s+cosa\s+ne\s+pensano|come\s+si\s+chiamano)\b/i.test(s) && /testimoni\s+di\s+geova/i.test(s) && !/\b(?:di|dei|del|della|sulla|sul|su)\s+(?:due|grande|nome|sangue)\b/i.test(s)) return "testimoni di Geova";
+  // «testimoni di Geova» è il soggetto solo se, tolta la cornice
+  // interrogativa, non resta alcun complemento d'argomento: in
+  // «Cosa ne pensano i testimoni di Geova della risurrezione?» il soggetto
+  // locale è la risurrezione, non l'attribuzione.
+  if (/^(?:chi\s+(?:sono|era|erano)|cosa\s+ne\s+pensano|che\s+cosa\s+ne\s+pensano|come\s+si\s+chiamano)\b/i.test(s)) {
+    const withoutFrame = s.replace(/^(?:chi\s+(?:sono|era|erano)|cosa\s+ne\s+pensano|che\s+cosa\s+ne\s+pensano|come\s+si\s+chiamano)\b/i, " ");
+    const residual = contentTokens(withoutFrame.replace(/\btestimoni\s+di\s+geova\b/gi, " "))
+      .filter(t => !BM_ASSISTANT_FRAME_TOKENS.has(t));
+    if (/testimoni\s+di\s+geova/i.test(s) && !residual.length) return "testimoni di Geova";
+  }
   let attributionBase = metaCleaned;
   // Attribuzione in coda dopo il soggetto («Ai due testimoni di Rivelazione
   // che interpretazione danno i testimoni di Geova?»), ma non co-soggetto
@@ -46194,7 +46204,7 @@ function bmAssistantResultRelevant(result, query, dfStats = null) {
   // deve mai trasformare una parola comune in nome proprio-ancora!
   const properTokens = titleCaseQuery ? [] : [...new Set(
     queryWords.map((w, i) => ({ raw: w, norm: bmAssistantNorm(w), i }))
-      .filter(x => tokens.includes(x.norm) && /^\p{Lu}\p{Ll}/u.test(x.raw) && (x.i > 0 || !["due","tre","amore","fede","anima","spirito","regno","libro","croce","tempio","pace","vita","morte","luce","parola","che","cosa","chi","come","quando","dove"].includes(x.norm)))
+      .filter(x => x.i > 0 && tokens.includes(x.norm) && /^\p{Lu}\p{Ll}/u.test(x.raw))
       .map(x => x.norm)
   )];
   if (properTokens.length) {
@@ -46318,7 +46328,6 @@ function bmAssistantBiblePlainText(value, max = 6000) {
     .replace(/>\s*</g, "> <");
   return bmAssistantPlain(raw, max);
 }
-function bmAssistantBibleCollection(value) { return bibleCollection(value); }
 function bmAssistantBibleNumber(item, keys) {
   if (!item || typeof item !== "object") return 0;
   for (const key of keys) {
@@ -46362,7 +46371,7 @@ async function buildBibleSearchIndex(bible, token) {
   const rows = [];
   const normTexts = [];
   let scanned = 0;
-  const bookList = bmAssistantBibleCollection(bible && bible.books);
+  const bookList = bibleCollection(bible && bible.books);
   for (let bi = 0; bi < bookList.length; bi++) {
     const book = bookList[bi];
     let bookId = bmAssistantBibleNumber(book, ["nr", "bookId", "bookNumber", "number", "id"]);
@@ -46374,11 +46383,11 @@ async function buildBibleSearchIndex(bible, token) {
     if (!bookId && bookList.length > 40) bookId = bi + 1;
     if (!bookId) continue;
     const bookName = bookId <= 66 ? getBook(bookId).name : (book.name || book.title || `Libro ${bookId}`);
-    const chapterList = bmAssistantBibleCollection(book && book.chapters);
+    const chapterList = bibleCollection(book && book.chapters);
     for (let ci = 0; ci < chapterList.length; ci++) {
       const chapter = chapterList[ci];
       const chNum = bmAssistantBibleNumber(chapter, ["chapter", "ch", "number", "id"]) || (ci + 1);
-      const verseList = bmAssistantBibleCollection(chapter && chapter.verses);
+      const verseList = bibleCollection(chapter && chapter.verses);
       for (let vi = 0; vi < verseList.length; vi++) {
         const verse = verseList[vi];
         scanned++;
@@ -46743,7 +46752,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     if (explicitEd.mode !== "compare" && explicitEd.mode !== "specific" && editionId !== "gb:bi12") continue;
     const bible = await getOfflineBibleStrict(editionId).catch(() => null);
     let indexObj = null;
-    if (bible && bmAssistantBibleCollection(bible.books).length) {
+    if (bible && bibleCollection(bible.books).length) {
       indexObj = await ensureBibleSearchIndex(bible, token, editionId);
       if (!indexObj) return { available: true, results: [], cancelled: true, bi12Isolated: false, bi12Bridges };
     }
@@ -46772,8 +46781,10 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     const completeEdition = indexObj.rows.length >= 25000 && indexObj.bookCount >= 60;
     // Un'edizione completa batte una parziale a parità di frase esatta.
     if (completeEdition) [...found.nativeResults, ...found.thematicResults].forEach(r => { r.score += 45; r.completeEdition = true; });
-    const relevantNativeHere = bmAssistantFilterRelevant(found.nativeResults, query, indexObj.dfStats).kept;
-    const relevantThematicHere = bmAssistantFilterRelevant(found.thematicResults, query, indexObj.dfStats).kept;
+    // bmAssistantSearchBibleRows ha già applicato la pertinenza a ogni
+    // candidato con gli stessi argomenti: nessun secondo filtraggio.
+    const relevantNativeHere = found.nativeResults;
+    const relevantThematicHere = found.thematicResults;
     const hasRelevantHere = relevantNativeHere.length > 0 || relevantThematicHere.length > 0;
     // Isolamento bi12 sempre, anche se parziale: si dichiara il limite e ci
     // si astiene/Groq, senza andare a zonzo in altre Bibbie.
@@ -46813,8 +46824,8 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     if (candidateIds.some(id => bmCachedOfflineBibleKeys.has(id))) return bmRetrieveBi12Phrase(query, token, { retriedKeys: true, explicitEdition: explicitEd, bookBoostId: (options && options.bookBoostId) || 0 });
   }
   if (!available) return { available: false, results: [], bi12Isolated: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Complete: false, bi12Partial: false, bi12Missing: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", requestedEditionMissing: explicitEd.mode === "specific" || explicitEd.mode === "only_bi12", bi12Bridges, diag: { editions: diagEditions } };
-  const relevantNative = bmAssistantFilterRelevant(nativeAll, query, primaryDfStats).kept;
-  const relevantThematic = bmAssistantFilterRelevant(thematicAll, query, primaryDfStats).kept;
+  const relevantNative = nativeAll;
+  const relevantThematic = thematicAll;
   const merged = bmAssistantMergeNativeThematic(relevantNative, relevantThematic, 40, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => explicitEd.mode === "compare" ? `${r.editionId}:${r.ref}` : r.ref);
   return { available: true, results: bmAssistantDiverseTop(merged, 12, r => r.bookId, 4), bi12Isolated, bi12Bridges, editionUsed, diag: { editions: diagEditions }, dfStats: primaryDfStats, requestedEditionMissing: (explicitEd.mode === "specific" || explicitEd.mode === "only_bi12") && !preferredAvailable };
 }
@@ -46922,7 +46933,7 @@ async function bmRetrieveInsight(query, token, limit = 5, bookBoostId = 0) {
   const excerptPhrases = [...new Set([...phraseVariants, contentPhrase, ...bridgePhrases].filter(p => p && p.length >= 3))];
   const gatedThematic = bmAssistantTightGate(nativeResults, results);
   const mergedInsight = bmAssistantMergeNativeThematic(nativeResults, gatedThematic, 150, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.idx, true);
-  const finalInsight = bmAssistantDiverseTop(bmAssistantFilterRelevant(mergedInsight, query, dfStats).kept, limit, r => bmAssistantNorm(r.title).split(" ")[0], 3);
+  const finalInsight = bmAssistantDiverseTop(mergedInsight, limit, r => bmAssistantNorm(r.title).split(" ")[0], 3);
   return { available: true, results: finalInsight.map(r => ({
     idx: r.idx, title: r.title, text: bmAssistantExcerptAround(r.body, excerptTokens, 640, r.bi12BridgeHit && bridgePhrases.length ? [...bridgePhrases, ...excerptPhrases] : excerptPhrases),
     score: r.score, nativeTier: r.nativeTier || 0, bi12BridgeHit: r.bi12BridgeHit,
@@ -46996,7 +47007,7 @@ async function bmRetrieveSi(query, token, limit = 5, bookBoostId = 0) {
   const excerptPhrases = [...new Set([...phraseVariants, contentPhrase, ...bridgePhrases].filter(p => p && p.length >= 3))];
   const gatedThematic = bmAssistantTightGate(nativeResults, results);
   const mergedSi = bmAssistantMergeNativeThematic(nativeResults, gatedThematic, 80, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => `${r.row.kind}:${r.row.bi}:${r.row.ci}`, true);
-  const finalSi = bmAssistantDiverseTop(bmAssistantFilterRelevant(mergedSi, query, dfStats).kept, limit, r => `${r.row.kind}:${r.row.bookNumber || r.row.bi}`, 3);
+  const finalSi = bmAssistantDiverseTop(mergedSi, limit, r => `${r.row.kind}:${r.row.bookNumber || r.row.bi}`, 3);
   return { available: true, results: finalSi.map(({ row, score, nativeTier, bi12BridgeHit, matchedTokens }) => {
     const text = bmAssistantExcerptAround(String(row.content || "").replace(/\[[a-z]{1,2}\]/gi, " "), excerptTokens, 620, bi12BridgeHit && bridgePhrases.length ? [...bridgePhrases, ...excerptPhrases] : excerptPhrases);
     return row.kind === "b"
@@ -47131,9 +47142,10 @@ function bmRetrieveStrongEntries(query, refObj = null, options = {}) {
     }
     if (score >= 180) {
       const matchedInfo = bmAssistantMatchedWithBridges(kNorm + " " + origNorm + " " + defNorm, tokens, bi12Bridges);
-      if (bi12Bridges.some(b => (b.bi12Phrases || []).some(ph => bmAssistantTokens(ph).includes(kNorm)))) {
-        bi12Bridges.forEach(b => (b.coveredTokens || []).forEach(t => { if (tokens.includes(t) && !matchedInfo.matched.includes(t)) matchedInfo.matched.push(t); }));
-        matchedInfo.bridgeHit = matchedInfo.bridgeHit || { bridge: bi12Bridges[0], phrase: kNorm, coveredTokens: bi12Bridges[0].coveredTokens || [] };
+      const hitBridges = bi12Bridges.filter(b => (b.bi12Phrases || []).some(ph => bmAssistantTokens(ph).includes(kNorm)));
+      if (hitBridges.length) {
+        hitBridges.forEach(b => (b.coveredTokens || []).forEach(t => { if (tokens.includes(t) && !matchedInfo.matched.includes(t)) matchedInfo.matched.push(t); }));
+        matchedInfo.bridgeHit = matchedInfo.bridgeHit || { bridge: hitBridges[0], phrase: kNorm, coveredTokens: hitBridges[0].coveredTokens || [] };
       }
       const candidate = {
         key: k, code: d.code || "", primaryCode: (codeStr.match(/[HG]\d{1,5}/) || [""])[0], orig: d.orig || "",
@@ -47187,7 +47199,7 @@ function bmRetrieveMessianicProphecies(query, refObj = null, options = {}) {
         title: `${otRef} (${p.cat || "Profezia Messianica"})`,
         text: `${p.desc}${ntList.length ? " — Adempimento NT: " + ntList.join(", ") + "." : ""}`,
         score, nativeTier,
-        matchedTokens: tokens.length ? bmAssistantMatchedQueryTokens([otRef, p.cat, p.desc, ntList.join(" ")].join(" "), tokens) : []
+        matchedTokens: tokens.length ? bmAssistantMatchedQueryTokens(combinedNorm, tokens, true) : []
       });
     }
   }
@@ -47435,32 +47447,37 @@ function bmRetrieveChrono(bookId = state.bookId, chapter = state.chapter) {
   };
 }
 let bmChronoDfStats = null;
+let bmChronoEntriesCache = null;
 function bmRetrieveChronoEvents(query) {
   const tokens = bmAssistantTokens(query);
   if (!tokens.length) return [];
-  const entries = [];
-  Object.entries(BM_CHRONO_BOOKS).forEach(([id, c]) => {
-    const book = getBook(Number(id));
-    entries.push({ bookId: Number(id), chapter: 1, title: `${book.name} · Cronologia`, text: [book.name, c.written, c.period, c.empire, c.events, c.judah, c.israel].filter(Boolean).join(" · ") });
-  });
-  BM_CHRONO_CHAPTER_OVERRIDES.forEach(o => {
-    const book = getBook(o.b);
-    entries.push({ bookId: o.b, chapter: o.c1, title: `${book.name} ${o.c1}${o.c2 !== o.c1 ? "-" + o.c2 : ""} · Cronologia`, text: [book.name, `Capitoli ${o.c1}-${o.c2}`, o.period, o.empire, o.events, o.judah, o.israel].filter(Boolean).join(" · ") });
-  });
-  if (!bmChronoDfStats) bmChronoDfStats = bmAssistantBuildDfStats(entries.map(e => bmAssistantNorm(e.text)));
-  const rows = entries.map(e => ({
+  if (!bmChronoEntriesCache) {
+    const entries = [];
+    Object.entries(BM_CHRONO_BOOKS).forEach(([id, c]) => {
+      const book = getBook(Number(id));
+      entries.push({ bookId: Number(id), chapter: 1, title: `${book.name} · Cronologia`, text: [book.name, c.written, c.period, c.empire, c.events, c.judah, c.israel].filter(Boolean).join(" · ") });
+    });
+    BM_CHRONO_CHAPTER_OVERRIDES.forEach(o => {
+      const book = getBook(o.b);
+      entries.push({ bookId: o.b, chapter: o.c1, title: `${book.name} ${o.c1}${o.c2 !== o.c1 ? "-" + o.c2 : ""} · Cronologia`, text: [book.name, `Capitoli ${o.c1}-${o.c2}`, o.period, o.empire, o.events, o.judah, o.israel].filter(Boolean).join(" · ") });
+    });
+    bmChronoEntriesCache = entries.map(e => ({ ...e, norm: bmAssistantNorm(e.text) }));
+    bmChronoDfStats = bmAssistantBuildDfStats(bmChronoEntriesCache.map(e => e.norm));
+  }
+  const phraseNorm = bmAssistantNorm(query);
+  const rows = bmChronoEntriesCache.map(e => ({
     ...e,
-    score: bmAssistantScoreNorm(bmAssistantNorm(e.text), tokens, bmAssistantNorm(query), bmChronoDfStats),
-    matchedTokens: bmAssistantMatchedQueryTokens(e.text, tokens)
+    score: bmAssistantScoreNorm(e.norm, tokens, phraseNorm, bmChronoDfStats),
+    matchedTokens: bmAssistantMatchedQueryTokens(e.norm, tokens, true)
   })).filter(r => r.score > 24);
   return bmAssistantFilterRelevant(rows.sort((a, b) => b.score - a.score), query, bmChronoDfStats).kept.slice(0, 3);
 }
 async function bmRetrieveCrossRefs(bookId, chapter, verse, token) {
   let rawText = "";
   const extractVerseFromBible = (bibleObj) => {
-    if (!bibleObj || !bmAssistantBibleCollection(bibleObj.books).length) return "";
+    if (!bibleObj || !bibleCollection(bibleObj.books).length) return "";
     const ch = getOfflineChapterObjFast(bibleObj, bookId, chapter);
-    const verses = ch ? bmAssistantBibleCollection(ch.verses) : [];
+    const verses = ch ? bibleCollection(ch.verses) : [];
     const v = verses.find(x => Number(x.verse || x.v || x.number || x.id || x.__bmKey) === Number(verse));
     return v ? bmAssistantBiblePlainText(v, 900) : "";
   };
@@ -48534,9 +48551,9 @@ async function bmRetrieveRefVerseText(refObj, options = {}) {
   let sawChapter = false;
   for (const tid of tryOrder) {
     const bible = await getOfflineBibleStrict(tid).catch(() => null);
-    if (!bible || !bmAssistantBibleCollection(bible.books).length) continue;
+    if (!bible || !bibleCollection(bible.books).length) continue;
     const ch = getOfflineChapterObjFast(bible, bId, chNum);
-    const verses = ch ? bmAssistantBibleCollection(ch.verses) : [];
+    const verses = ch ? bibleCollection(ch.verses) : [];
     if (!verses.length) continue;
     sawChapter = true;
     const verseNumOf = v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]);
