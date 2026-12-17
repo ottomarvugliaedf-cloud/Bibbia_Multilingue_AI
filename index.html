@@ -44543,12 +44543,15 @@ function bmAssistantMatchWindow(normText, tokens, maxWindow = 10) {
   }
   return { tier: best <= Math.max(maxWindow, tokens.length + 3) ? 2 : 0, span: best };
 }
-function bmAssistantTightGate(nativeResults, thematicResults) {
+function bmAssistantTightGate(nativeResults, thematicResults, multiToken = false) {
   // Gate anti-spazzatura: se esistono riscontri esatti/nativi o ravvicinati,
   // i match sparsi su voci lunghe non entrano a inquinare la risposta.
+  // Su query a >=2 parole, esclude comunque le voci dove le parole compaiono
+  // solo a pagine di distanza senza titolo né finestra ravvicinata.
   if (!thematicResults.length) return thematicResults;
   const tight = thematicResults.filter(r => r.tightWindow);
-  return (nativeResults.length || tight.length) ? tight : thematicResults;
+  if (nativeResults.length || tight.length) return tight;
+  return multiToken ? [] : thematicResults;
 }
 function bmAssistantTokens(text, keepStopwords = false) {
   const toks = [...new Set(bmAssistantNorm(text).split(/\s+/).filter(Boolean))];
@@ -45678,7 +45681,25 @@ const BM_ASSISTANT_LEMMAS = {
   giudizio: "giudiz", giudicare: "giudiz", giudice: "giudiz", giudici: "giudiz",
   creazione: "creaz", creare: "creaz", creo: "creaz", creatore: "creaz",
   congregazione: "congregaz", congregazioni: "congregaz",
-  abraamo: "abraam", abramo: "abraam"
+  abraamo: "abraam", abramo: "abraam",
+  palo: "pal", pali: "pal", tortura: "tortur",
+  disse: "dir", dissero: "dir", detto: "dir", detta: "dir", detti: "dir", dire: "dir",
+  fece: "far", fecero: "far", fatto: "far", fatta: "far", fatti: "far", fare: "far",
+  venne: "venir", vennero: "venir", venuto: "venir", venuta: "venir", venire: "venir", verra: "venir", verranno: "venir",
+  diede: "dar", diedero: "dar", dato: "dar", dare: "dar", dara: "dar",
+  vide: "ved", videro: "ved", visto: "ved", veduto: "ved", vedere: "ved", vedra: "ved",
+  scrisse: "scriv", scrissero: "scriv", scritto: "scriv", scritta: "scriv", scrivere: "scriv",
+  prese: "prend", presero: "prend", preso: "prend", prendere: "prend",
+  mise: "mett", misero: "mett", messo: "mett", mettere: "mett",
+  uccise: "uccid", uccisero: "uccid", ucciso: "uccid", uccidere: "uccid",
+  udi: "udir", udirono: "udir", udito: "udir", udire: "udir",
+  pane: "pan", pani: "pan", seme: "sem", semi: "sem", voce: "voc", voci: "voc",
+  luce: "luc", luci: "luc", mare: "mar", mari: "mar", nave: "nav", navi: "nav",
+  rete: "ret", reti: "ret", ramo: "ram", rami: "ram", lupo: "lup", lupi: "lup",
+  lago: "lag", laghi: "lag", muro: "mur", mura: "mur", muri: "mur", nube: "nub", nubi: "nub",
+  lode: "lod", lodi: "lod", puro: "pur", puri: "pur", pura: "pur", pure: "pur",
+  gioia: "gioi", gioire: "gioi", timore: "timor", temere: "temer", temete: "temer",
+  tesoro: "tesor", tesori: "tesor", spada: "spad", spade: "spad", trono: "tron", troni: "tron"
 };
 
 // Ponte terminologico nativo dedicato alla TNM 1987 italiana (bi12):
@@ -45790,8 +45811,10 @@ function bmAssistantStem(word) {
   const w = String(word || "");
   if (BM_ASSISTANT_LEMMAS[w]) return BM_ASSISTANT_LEMMAS[w];
   if (w.length < 5) return w;
-  const stem = w.replace(/(?:amente|azione|azioni|ando|endo|are|ere|ire|ato|ata|ati|ate|uto|uta|uti|ute|iamo|iate|ano|ono|ava|avo|erei|erebbe|eranno|erete|eremo)$/, "").replace(/[aeiou]$/, "");
-  return BM_ASSISTANT_LEMMAS[stem] || stem;
+  const stem = w
+    .replace(/(?:amente|azione|azioni|imento|imenti|amento|amenti|essero|assero|issero|eranno|iranno|erebbero|irebbero|eremo|iremo|erete|irete|erebbe|irebbe|avano|evano|ivano|arono|erono|irono|ando|endo|iamo|iate|itore|itori|itrice|itrici|tore|tori|trice|trici|ezza|ezze|abile|abili|ibile|ibili|ista|isti|ismo|are|ere|ire|ato|ata|ati|ate|uto|uta|uti|ute|ito|ita|iti|ite|ano|ono|ava|avo|eva|evo|iva|ivo|era|ira|ero|iro|oso|osa|osi|ose)$/, "")
+    .replace(/[aeiou]$/, "");
+  return BM_ASSISTANT_LEMMAS[stem] || (stem.length >= 3 ? stem : w);
 }
 function bmAssistantWordMatches(word, variant) {
   if (!word || !variant) return false;
@@ -45963,7 +45986,8 @@ function bmAssistantResultRelevant(result, query, dfStats = null) {
   // (nomi propri, numerici, copertura) non devono mai scartarlo.
   if (result && (result.nativeTier || 0) >= 4) return true;
   const meta = BM_ASSISTANT_META_TOKENS;
-  const tokens = bmAssistantTokens(query).filter(t => !meta.has(t));
+  const clean = bmAssistantCleanExpression(query) || String(query || "");
+  const tokens = bmAssistantTokens(clean).filter(t => !meta.has(t));
   if (!tokens.length) return true;
   const matched = result && Array.isArray(result.matchedTokens)
     ? tokens.filter(t => result.matchedTokens.includes(t))
@@ -45973,12 +45997,17 @@ function bmAssistantResultRelevant(result, query, dfStats = null) {
   const coverage = matchedGroups / groups.length;
   const numeric = tokens.filter(t => /^\d{2,6}$/.test(t));
   if (numeric.length && !numeric.every(t => matched.includes(t))) return false;
-  const queryWords = String(query || "").split(/\s+/).filter(Boolean);
+  const queryWords = String(clean || "").split(/\s+/).filter(Boolean);
   const capWords = queryWords.filter(w => /^\p{Lu}/u.test(w)).length;
   const titleCaseQuery = queryWords.length > 2 && capWords / queryWords.length > 0.7;
-  const properTokens = titleCaseQuery ? [] : [...new Set(queryWords.map((w, i) => ({ raw: w, norm: bmAssistantNorm(w), i })).filter(x => tokens.includes(x.norm) && /^\p{Lu}/u.test(x.raw) && !(x.i === 0 && ["che","cosa","chi","come","quando","dove","perche","quale","quali","quanto","dimmi","parlami","spiegami","analizza","confronta","ritrova"].includes(x.norm))).map(x => x.norm))];
-  // I nomi propri sono ancore, non un veto su ogni variante: basta la maggioranza
-  // (un solo nome proprio deve però risultare, anche via sinonimo/ponte).
+  // Solo veri nomi propri interni alla frase (i > 0): la maiuscola automatica
+  // della tastiera sulla prima parola (es. «Due testimoni», «Amore...») NON
+  // deve mai trasformare una parola comune in nome proprio-ancora!
+  const properTokens = titleCaseQuery ? [] : [...new Set(
+    queryWords.map((w, i) => ({ raw: w, norm: bmAssistantNorm(w), i }))
+      .filter(x => x.i > 0 && tokens.includes(x.norm) && /^\p{Lu}\p{Ll}/u.test(x.raw))
+      .map(x => x.norm)
+  )];
   if (properTokens.length) {
     const properMatched = properTokens.filter(t => matched.includes(t)).length;
     if (properMatched < Math.ceil(properTokens.length / 2)) return false;
@@ -45986,9 +46015,9 @@ function bmAssistantResultRelevant(result, query, dfStats = null) {
   if (groups.length === 1) return matchedGroups === 1;
   if (groups.length === 2) {
     if (matchedGroups === 2) return true;
-    // Un solo nome proprio-ancora presente (es. «Enoc» in «libro apocrifo di
-    // Enoc» / «Enoc morte») rende pertinente la voce anche se il descrittore
-    // manca; con due nomi propri («Giuseppe di Arimatea») restano obbligatori.
+    // Un solo vero nome proprio interno (i > 0, es. «Enoc» in «libro apocrifo di Enoc»)
+    // rende pertinente la voce anche se il descrittore manca; con parole comuni
+    // («Due testimoni») entrambi i termini restano obbligatori.
     return matchedGroups === 1 && properTokens.length === 1 && matched.includes(properTokens[0]);
   }
   return coverage > 0.5;
@@ -45998,32 +46027,50 @@ function bmAssistantFilterRelevant(results, query, dfStats = null) {
   const kept = list.filter(r => bmAssistantResultRelevant(r, query, dfStats));
   return { kept, suppressed: list.length - kept.length };
 }
-function bmAssistantExcerptAround(text, tokens, max = 560) {
+function bmAssistantExcerptAround(text, tokens, max = 560, phraseVariants = null) {
   const clean = stripTagsToPlainText(String(text || "")).replace(/\s+/g, " ").trim();
   if (clean.length <= max) return clean;
-  const expanded = [...new Set((tokens || []).flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]))].filter(Boolean);
   let hitIdx = -1;
-  if (expanded.length) {
-    const hits = [];
-    const wordRe = /\S+/g;
-    let wm;
-    while ((wm = wordRe.exec(clean)) !== null) {
-      const wNorm = bmAssistantNorm(wm[0]);
-      const tok = expanded.find(t => bmAssistantWordMatches(wNorm, t));
-      if (tok) hits.push({ idx: wm.index, tok });
-    }
-    let bestScore = -1, right = 0;
-    const windowCounts = new Map();
-    for (let left = 0; left < hits.length; left++) {
-      while (right < hits.length && hits[right].idx < hits[left].idx + max) {
-        windowCounts.set(hits[right].tok, (windowCounts.get(hits[right].tok) || 0) + 1);
-        right++;
+  const phrases = Array.isArray(phraseVariants) ? phraseVariants : (phraseVariants ? [String(phraseVariants)] : []);
+  if (phrases.length) {
+    const normClean = normalizeForSearch(clean);
+    for (let i = 0; i < phrases.length; i++) {
+      const p = String(phrases[i] || "").trim();
+      if (p.length < 3) continue;
+      const pPat = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "[^\\p{L}\\p{N}]+");
+      const pRe = new RegExp(`(?:^|[^\\p{L}\\p{N}])${pPat}(?=$|[^\\p{L}\\p{N}])`, "u");
+      const m = pRe.exec(normClean);
+      if (m) {
+        hitIdx = mapNormalizedOffsetToRaw(clean, m.index);
+        break;
       }
-      const score = windowCounts.size * 100 + (right - left);
-      if (score > bestScore) { bestScore = score; hitIdx = hits[left].idx; }
-      const leaving = hits[left].tok;
-      const nextCount = (windowCounts.get(leaving) || 1) - 1;
-      if (nextCount > 0) windowCounts.set(leaving, nextCount); else windowCounts.delete(leaving);
+    }
+  }
+  if (hitIdx < 0) {
+    const expanded = [...new Set((tokens || []).flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]))].filter(Boolean);
+    if (expanded.length) {
+      const hits = [];
+      const wordRe = /\S+/g;
+      let wm;
+      while ((wm = wordRe.exec(clean)) !== null) {
+        const wNorm = bmAssistantNorm(wm[0]);
+        const tok = expanded.find(t => bmAssistantWordMatches(wNorm, t));
+        if (tok) hits.push({ idx: wm.index, tok });
+      }
+      let bestScore = -1, right = 0;
+      const windowCounts = new Map();
+      for (let left = 0; left < hits.length; left++) {
+        while (right < hits.length && hits[right].idx < hits[left].idx + max) {
+          windowCounts.set(hits[right].tok, (windowCounts.get(hits[right].tok) || 0) + 1);
+          right++;
+        }
+        const span = right > left ? (hits[right - 1].idx - hits[left].idx) : max;
+        const score = windowCounts.size * 160 + (right - left) * 4 - (span / Math.max(1, max)) * 45;
+        if (score > bestScore) { bestScore = score; hitIdx = hits[left].idx; }
+        const leaving = hits[left].tok;
+        const nextCount = (windowCounts.get(leaving) || 1) - 1;
+        if (nextCount > 0) windowCounts.set(leaving, nextCount); else windowCounts.delete(leaving);
+      }
     }
   }
   if (hitIdx < 0) {
@@ -46200,7 +46247,7 @@ async function buildSiSearchIndex(data, token) {
       const title = ch.title || label;
       const content = ch.content || "";
       const headNorm = bmAssistantNorm(label + " " + title);
-      const contentNorm = bmAssistantNorm(content);
+      const contentNorm = bmAssistantNorm(String(content).replace(/\[[a-z]{1,2}\]/gi, " "));
       rows.push({
         kind: "b", bi, ci, bookNumber: Number(book.bookNumber), label, title,
         page: ch.printPage || ch.page || "", content,
@@ -46224,7 +46271,7 @@ async function buildSiSearchIndex(data, token) {
       const title = (chapters.length === 1 && item.parentTitle) ? item.parentTitle : chapterTitle;
       const content = ch.content || "";
       const headNorm = bmAssistantNorm((item.parentTitle || "") + " " + (item.title || "") + " " + chapterTitle);
-      const contentNorm = bmAssistantNorm(content);
+      const contentNorm = bmAssistantNorm(String(content).replace(/\[[a-z]{1,2}\]/gi, " "));
       rows.push({
         kind: "x", bi: i, ci, label: "Tutta la Scrittura", title,
         page: ch.printPage || ch.page || "", content,
@@ -46303,13 +46350,30 @@ function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expande
   let suppressed = 0;
   const contentPhrase = tokens.join(" ");
   const phraseVariants = bmAssistantPhraseVariants(query);
+  const corePhrase = contentPhrase || phraseVariants[phraseVariants.length - 1] || phraseNorm;
   const editionLabel = bmAssistantBibleEditionLabel(editionId);
   const isBi12 = editionId === "gb:bi12";
   const bridges = isBi12 ? (bi12Bridges || []) : [];
   const bridgeTokens = bridges.flatMap(b => (b.bi12Phrases || []).flatMap(ph => bmAssistantTokens(ph)));
-  const prefilterTerms = [...new Set([...expandedTokens, ...bridgeTokens])];
-  for (const row of rows) {
-    if (!prefilterTerms.some(t => row.norm.includes(t) || (bmAssistantStem(t).length >= 4 && row.norm.includes(bmAssistantStem(t).slice(0, 4))))) continue;
+  const prefilterNeedles = [...new Set([...expandedTokens, ...bridgeTokens].flatMap(t => {
+    const st = bmAssistantStem(t);
+    return [t, st, t.slice(0, 4), st.slice(0, 4)];
+  }))].filter(n => n && n.length >= 3);
+  const corruptedPat = tokens.length > 1
+    ? tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[a-z]?").join("(?: [a-z])? ")
+    : "";
+  const corruptedExactTestRe = corruptedPat ? new RegExp(`(?:^| )${corruptedPat}(?: |$)`) : null;
+  const corruptedExactReplRe = corruptedPat ? new RegExp(`(^| )${corruptedPat}(?= |$)`) : null;
+  const possPhrases = [...new Set([corePhrase, phraseNorm, ...phraseVariants].filter(p => p && p.length >= 3))];
+  const possessiveRes = possPhrases.map(p => new RegExp(`(?:^| )(?:miei|suoi|loro|nostri|vostri) ${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`));
+  const corruptedPossRe = corruptedPat ? new RegExp(`(?:^| )(?:miei|suoi|loro|nostri|vostri) ${corruptedPat}(?: |$)`) : null;
+  for (let ri = 0; ri < rows.length; ri++) {
+    const row = rows[ri];
+    let mayMatch = false;
+    for (let pi = 0; pi < prefilterNeedles.length; pi++) {
+      if (row.norm.includes(prefilterNeedles[pi])) { mayMatch = true; break; }
+    }
+    if (!mayMatch) continue;
     let nativeHit = Math.max(
       bmAssistantNativePhraseHit(row.norm, phraseNorm, tokens),
       contentPhrase && contentPhrase !== phraseNorm ? bmAssistantNativePhraseHit(row.norm, contentPhrase, tokens) : 0,
@@ -46320,27 +46384,26 @@ function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expande
     const matchedInfo = bmAssistantMatchedWithBridges(row.norm, tokens, bridges);
     const matchedTokens = matchedInfo.matched;
     const fullCoverage = tokens.length > 0 && tokens.every(t => matchedTokens.includes(t));
-    // Frase quasi esatta con marcatore di nota: una sola lettera incollata a un
-    // token («duea testimoni») o separata tra i token («due a testimoni») non
-    // deve far sparire il passo che la ricerca nativa trova. Resta vietato il
-    // suffisso libero che trasformerebbe «anima spirito» in «animali spiritosi»
-    // o «due testimoni» in «due testimonianza»: al massimo UNA lettera.
-    const corruptedExact = nativeHit < 2 && tokens.length > 1 && new RegExp(`(?:^| )${tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[a-z]?").join("(?: [a-z])? ")}(?: |$)`).test(row.norm);
+    const corruptedExact = nativeHit < 2 && Boolean(corruptedExactTestRe && corruptedExactTestRe.test(row.norm));
     if (corruptedExact) nativeHit = 2;
-    let nativeTier = nativeHit * 2;
+    const tightWin = (nativeHit < 2 && tokens.length >= 2 && fullCoverage)
+      ? bmAssistantMatchWindow(row.norm, tokens, 6)
+      : { tier: 0, span: Infinity };
+    let nativeTier = nativeHit === 2 ? 4 : (tightWin.tier > 0 ? 3 : nativeHit === 1 ? 2 : 0);
     if (bi12BridgeHit && fullCoverage && nativeTier < 3) nativeTier = 3;
-    // Punteggio a pari dignità: il marcatore di nota nel testo memorizzato non
-    // deve depotenziarne il passo rispetto alla stessa frase pulita.
-    const scoringNorm = corruptedExact
-      ? row.norm.replace(new RegExp(`(^| )${tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[a-z]?").join("(?: [a-z])? ")}(?= |$)`), `$1${phraseNorm}`)
+    const scoringNorm = (corruptedExact && corruptedExactReplRe)
+      ? row.norm.replace(corruptedExactReplRe, `$1${corePhrase}`)
       : row.norm;
-    let score = bmAssistantScoreNorm(scoringNorm, tokens, nativeHit === 2 && contentPhrase ? contentPhrase : phraseNorm, dfStats) + (row.bookId === state.bookId ? 2 : 0) - editionOrder * 8;
-    if (bookBoostId && Number(row.bookId) === Number(bookBoostId)) score += 420; // libro di contesto nominato dall'utente
+    let score = bmAssistantScoreNorm(scoringNorm, tokens, nativeHit === 2 ? corePhrase : phraseNorm, dfStats) + (row.bookId === state.bookId ? 2 : 0) - editionOrder * 8;
+    if (bookBoostId && Number(row.bookId) === Number(bookBoostId)) score += 420;
     if (nativeHit === 2) {
-      score += 520; // frase esatta anche con marcatore di nota: pari dignità
-      if (new RegExp(`(?:^| )(?:miei|suoi|loro) ${phraseNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`).test(row.norm)
-        || (corruptedExact && new RegExp(`(?:^| )(?:miei|suoi|loro) ${tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[a-z]?").join("(?: [a-z])? ")}(?: |$)`).test(row.norm))) score += 90;
-    } else if (nativeHit === 1) score += 260;
+      score += 520;
+      if (possessiveRes.some(re => re.test(row.norm)) || (corruptedExact && corruptedPossRe && corruptedPossRe.test(row.norm))) score += 110;
+    } else if (tightWin.tier > 0) {
+      score += 360 + Math.max(0, 70 - tightWin.span * 10);
+    } else if (nativeHit === 1) {
+      score += 240;
+    }
     if (bi12BridgeHit) {
       const bridgePhraseTokens = bmAssistantTokens(bridgeInfo.phrase);
       score += (fullCoverage ? 300 : 110) + bmAssistantScoreNorm(row.norm, bridgePhraseTokens, bmAssistantNorm(bridgeInfo.phrase), dfStats) * 0.5;
@@ -46348,12 +46411,12 @@ function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expande
     if (score <= 22 && !nativeHit && !fullCoverage) continue;
     const result = {
       bookId: row.bookId, chapter: row.chapter, verse: row.verse, ref: row.ref, text: row.text,
-      score, nativeHit, nativeTier, bi12BridgeHit, editionId, editionLabel,
+      score, nativeHit, nativeTier, bi12BridgeHit, tightWindow: nativeHit >= 2 || tightWin.tier > 0,
+      editionId, editionLabel,
       matchedTokens: corruptedExact ? [...tokens] : matchedTokens
     };
-    // Pertinenza prima dei tagli: i riempitivi non occupano i posti dei pertinenti.
     if (!bmAssistantResultRelevant(result, query, dfStats)) { suppressed++; continue; }
-    const bucket = (nativeHit || (bi12BridgeHit && fullCoverage)) ? nativeResults : thematicResults;
+    const bucket = (nativeHit || tightWin.tier > 0 || (bi12BridgeHit && fullCoverage)) ? nativeResults : thematicResults;
     bucket.push(result);
     if (bucket.length > 600) {
       bucket.sort((a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score);
@@ -46480,11 +46543,12 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     if (!primaryDfStats) primaryDfStats = indexObj.dfStats;
     const found = bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expandedTokens, editionId, order, bi12Bridges, (options && options.bookBoostId) || 0);
     const nativeRows = indexObj.nativeOnly ? indexObj.rows : bmAssistantNativeSearchRows(editionId);
-    if (!indexObj.nativeOnly && nativeRows && nativeRows.length) {
+    if (!indexObj.nativeOnly && nativeRows && nativeRows.length && !found.nativeResults.length) {
       const nativeFound = bmAssistantSearchBibleRows({ rows: nativeRows, dfStats: indexObj.dfStats }, query, phraseNorm, tokens, expandedTokens, editionId, order, bi12Bridges, (options && options.bookBoostId) || 0);
-      found.nativeResults.push(...nativeFound.nativeResults);
-      found.thematicResults.push(...nativeFound.thematicResults);
-      found.suppressed = (found.suppressed || 0) + (nativeFound.suppressed || 0);
+      const seenNativeRef = new Set(found.nativeResults.map(r => r.ref));
+      nativeFound.nativeResults.forEach(r => { if (!seenNativeRef.has(r.ref)) { seenNativeRef.add(r.ref); found.nativeResults.push(r); } });
+      const seenThemRef = new Set(found.thematicResults.map(r => r.ref));
+      nativeFound.thematicResults.forEach(r => { if (!seenThemRef.has(r.ref)) { seenThemRef.add(r.ref); found.thematicResults.push(r); } });
     }
     diagEditions.push({ id: editionId, label: bmAssistantBibleEditionLabel(editionId), rows: indexObj.rows.length, books: indexObj.bookCount, nativeRows: nativeRows ? nativeRows.length : 0, nativeHits: found.nativeResults.length, suppressed: found.suppressed || 0 });
     const completeEdition = indexObj.rows.length >= 25000 && indexObj.bookCount >= 60;
@@ -46497,7 +46561,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     // si astiene/Groq, senza andare a zonzo in altre Bibbie.
     if (editionId === "gb:bi12" && explicitEd.mode !== "compare") {
       bi12Isolated = true;
-      const mergedBi12 = bmAssistantMergeNativeThematic(relevantNativeHere, relevantThematicHere, 40, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.ref);
+      const mergedBi12 = bmAssistantMergeNativeThematic(relevantNativeHere, relevantNativeHere.length ? [] : relevantThematicHere, 40, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.ref);
       return {
         available: true,
         results: bmAssistantDiverseTop(mergedBi12, 12, r => r.bookId, 4), diag: { editions: diagEditions },
@@ -46528,7 +46592,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
   }
   if (!available && !retriedKeys && typeof refreshOfflineBibleKeysCache === "function") {
     await refreshOfflineBibleKeysCache().catch(() => null);
-    if (candidateIds.some(id => bmCachedOfflineBibleKeys.has(id))) return bmRetrieveBi12Phrase(query, token, { retriedKeys: true, explicitEdition: explicitEd });
+    if (candidateIds.some(id => bmCachedOfflineBibleKeys.has(id))) return bmRetrieveBi12Phrase(query, token, { retriedKeys: true, explicitEdition: explicitEd, bookBoostId: (options && options.bookBoostId) || 0 });
   }
   if (!available) return { available: false, results: [], bi12Isolated: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Complete: false, bi12Partial: false, bi12Missing: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Bridges, diag: { editions: diagEditions } };
   const relevantNative = bmAssistantFilterRelevant(nativeAll, query, primaryDfStats).kept;
@@ -46537,7 +46601,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
   return { available: true, results: bmAssistantDiverseTop(merged, 12, r => r.bookId, 4), bi12Isolated, bi12Bridges, editionUsed, diag: { editions: diagEditions }, dfStats: primaryDfStats, requestedEditionMissing: (explicitEd.mode === "specific" || explicitEd.mode === "only_bi12") && !preferredAvailable };
 }
 let bmInsightBmNormCache = { gen: -1, titles: [], bodies: [], dfStats: null };
-async function bmRetrieveInsight(query, token, limit = 5) {
+async function bmRetrieveInsight(query, token, limit = 5, bookBoostId = 0) {
   let data = await getInsightData().catch(() => null);
   let genAtStart = bmInsightCacheGen;
   if (!data || !Array.isArray(data.entries) || !data.entries.length) return { available: false, results: [], diag: { entries: 0 } };
@@ -46545,14 +46609,18 @@ async function bmRetrieveInsight(query, token, limit = 5) {
   if (!tokens.length) tokens = bmAssistantTokens(query, true).filter(t => t.length >= 2);
   if (!tokens.length) return { available: true, results: [] };
   const phraseNorm = bmAssistantNorm(query);
+  const phraseVariants = bmAssistantPhraseVariants(query);
   let titles = ensureInsightNormTitles(data);
   const bi12Bridges = bmAssistantDetectBi12Bridges(query);
-  const bridgeTokens = bi12Bridges.flatMap(b => b.bi12Phrases.flatMap(p => bmAssistantTokens(p)));
+  const bridgePhrases = [...new Set(bi12Bridges.flatMap(b => b.bi12Phrases || []))];
+  const bridgeTokens = bridgePhrases.flatMap(p => bmAssistantTokens(p));
   const expandedTokens = [...new Set([...tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]), ...bridgeTokens])];
+  const prefilterNeedles = [...new Set(expandedTokens.flatMap(t => {
+    const st = bmAssistantStem(t);
+    return [t, st, t.slice(0, 4), st.slice(0, 4)];
+  }))].filter(n => n && n.length >= 3);
   let bodies = await ensureInsightNormBodies(data, genAtStart).catch(() => null);
   if (genAtStart !== bmInsightCacheGen || !bodies) {
-    // Modulo ricaricato/importato durante la lettura: rileggi una volta con la
-    // generazione corrente invece di dichiarare Perspicacia assente.
     data = await getInsightData().catch(() => null);
     genAtStart = bmInsightCacheGen;
     if (!data || !Array.isArray(data.entries) || !data.entries.length) return { available: false, results: [], diag: { entries: 0 } };
@@ -46575,6 +46643,11 @@ async function bmRetrieveInsight(query, token, limit = 5) {
   const nativeResults = [];
   let suppressed = 0;
   const contentPhrase = tokens.join(" ");
+  const corePhrase = phraseVariants[phraseVariants.length - 1] || phraseNorm;
+  const exponentRes = [...new Set([phraseNorm, corePhrase, contentPhrase].filter(Boolean))]
+    .map(p => new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:[ivx]+|\\d+))?$`, "i"));
+  const activeBookNorm = bookBoostId ? bmAssistantNorm(getBook(Number(bookBoostId)).name) : "";
+  const activeBookAbbr = bookBoostId ? bmAssistantNorm(getBook(Number(bookBoostId)).abbr || "") : "";
   for (let i = 0; i < data.entries.length; i++) {
     if (i > 0 && i % 900 === 0) {
       await new Promise(r => setTimeout(r, 0));
@@ -46584,33 +46657,39 @@ async function bmRetrieveInsight(query, token, limit = 5) {
     const rawBody = bodies && bodies[i] ? bodies[i] : "";
     const titleNorm = bmInsightBmNormCache.titles[i] || bmAssistantNorm(rawTitle);
     const bodyNorm = bmInsightBmNormCache.bodies[i] || (rawBody ? bmAssistantNorm(rawBody) : "");
-    if (!expandedTokens.some(t => titleNorm.includes(t) || bodyNorm.includes(t) || (bmAssistantStem(t).length >= 4 && (titleNorm.includes(bmAssistantStem(t).slice(0, 4)) || bodyNorm.includes(bmAssistantStem(t).slice(0, 4)))))) continue;
-    const exponentExact = titleNorm === phraseNorm || new RegExp(`^${phraseNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} (?:[ivx]+|\d+)$`).test(titleNorm);
+    let mayMatch = false;
+    for (let pi = 0; pi < prefilterNeedles.length; pi++) {
+      const needle = prefilterNeedles[pi];
+      if (titleNorm.includes(needle) || bodyNorm.includes(needle)) { mayMatch = true; break; }
+    }
+    if (!mayMatch) continue;
+    const exponentExact = exponentRes.some(re => re.test(titleNorm));
     const bridgeTitleHit = bi12Bridges.length ? bmAssistantBridgeHitIn(titleNorm, bi12Bridges) : null;
     const bridgeBodyHit = (!bridgeTitleHit && bi12Bridges.length && bodyNorm) ? bmAssistantBridgeHitIn(bodyNorm, bi12Bridges) : null;
     const bridgeHit = bridgeTitleHit || bridgeBodyHit;
     const matchedInfo = bmAssistantMatchedWithBridges(titleNorm + " " + bodyNorm, tokens, bi12Bridges);
     const fullCoverage = tokens.length > 0 && tokens.every(t => matchedInfo.matched.includes(t));
     const bridgeTitleExact = Boolean(bridgeTitleHit && fullCoverage);
+    const titleStarts = phraseVariants.some(pv => pv && titleNorm.startsWith(pv + " "));
+    const titleContains = phraseVariants.some(pv => pv && ` ${titleNorm} `.includes(` ${pv} `));
+    const bodyContains = phraseVariants.some(pv => pv && pv.length >= 3 && ` ${bodyNorm} `.includes(` ${pv} `));
     let nativeTier = (exponentExact || bridgeTitleExact) ? 5
-      : titleNorm.startsWith(phraseNorm + " ") ? 3
-      : ` ${titleNorm} `.includes(` ${phraseNorm} `) ? 2
-      : ` ${bodyNorm} `.includes(` ${phraseNorm} `) ? 1 : 0;
-    // Rescue nativo: la ricerca comune trova la frase come sottostringa anche
-    // dentro una parola («corruzione» in INCORRUZIONE, frammenti).
+      : titleStarts ? 3
+      : titleContains ? 2
+      : bodyContains ? 1 : 0;
     if (!nativeTier && (contentPhrase.includes(" ") || contentPhrase.length >= 7) && (titleNorm.includes(contentPhrase) || bodyNorm.includes(contentPhrase))) {
       nativeTier = titleNorm.includes(contentPhrase) ? 2 : 1;
       matchedInfo.matched = [...new Set([...matchedInfo.matched, ...tokens])];
     }
-    let score = bmAssistantScoreNorm(titleNorm, tokens, phraseNorm, dfStats) * 2.6 + nativeTier * 220;
+    const bookMentionBoost = (activeBookNorm && (` ${bodyNorm} `.includes(` ${activeBookNorm} `) || (activeBookAbbr && ` ${bodyNorm} `.includes(` ${activeBookAbbr} `)))) ? 180 : 0;
+    let score = bmAssistantScoreNorm(titleNorm, tokens, corePhrase, dfStats) * 2.6 + nativeTier * 220 + bookMentionBoost;
     if (exponentExact || bridgeTitleExact) score += 280 - Math.min(80, titleNorm.length);
-    else if (titleNorm === phraseNorm) score += 220;
-    else if (phraseNorm && titleNorm.startsWith(phraseNorm)) score += 90;
-    if (bodyNorm) score += bmAssistantScoreNorm(bodyNorm, tokens, phraseNorm, dfStats) * 0.65;
+    else if (titleStarts) score += 110;
+    if (bodyNorm) score += bmAssistantScoreNorm(bodyNorm, tokens, corePhrase, dfStats) * 0.65;
     if (bridgeHit) score += bridgeTitleHit ? 150 : 70;
     if (score <= 26 && !nativeTier && !fullCoverage) continue;
     const entry = data.entries[i];
-    const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(titleNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(bodyNorm, tokens, 10).tier > 0));
+    const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(titleNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(bodyNorm, tokens, 14).tier > 0));
     const candidate = { idx: i, title: entry.title || "Voce Perspicacia", body: entry.body || "", titleNorm, bodyNorm, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched };
     if (!bmAssistantResultRelevant(candidate, query, dfStats)) { suppressed++; continue; }
     if (nativeTier) {
@@ -46622,27 +46701,36 @@ async function bmRetrieveInsight(query, token, limit = 5) {
     }
   }
   const excerptTokens = [...new Set([...tokens, ...bridgeTokens])];
-  const mergedInsight = bmAssistantMergeNativeThematic(nativeResults, bmAssistantTightGate(nativeResults, results), 150, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.idx, true);
+  const excerptPhrases = [...new Set([...phraseVariants, contentPhrase, ...bridgePhrases].filter(p => p && p.length >= 3))];
+  const gatedThematic = bmAssistantTightGate(nativeResults, results, tokens.length >= 2);
+  const mergedInsight = bmAssistantMergeNativeThematic(nativeResults, gatedThematic, 150, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.idx, false);
   const finalInsight = bmAssistantDiverseTop(bmAssistantFilterRelevant(mergedInsight, query, dfStats).kept, limit, r => bmAssistantNorm(r.title).split(" ")[0], 3);
   return { available: true, results: finalInsight.map(r => ({
-    idx: r.idx, title: r.title, text: bmAssistantExcerptAround(r.body, excerptTokens, 640),
+    idx: r.idx, title: r.title, text: bmAssistantExcerptAround(r.body, excerptTokens, 640, r.bi12BridgeHit && bridgePhrases.length ? [...bridgePhrases, ...excerptPhrases] : excerptPhrases),
     score: r.score, nativeTier: r.nativeTier || 0, bi12BridgeHit: r.bi12BridgeHit,
     matchedTokens: r.matchedTokens || []
   })), dfStats, diag: { entries: data.entries.length, nativeHits: nativeResults.length, suppressed } };
 }
-async function bmRetrieveSi(query, token, limit = 5) {
+async function bmRetrieveSi(query, token, limit = 5, bookBoostId = 0) {
   const data = await getSiData().catch(() => null);
   if (!data || !Array.isArray(data.books) || !data.books.length) return { available: false, results: [], diag: { books: 0, sections: 0 } };
   let tokens = bmAssistantTokens(query).filter(t => !BM_ASSISTANT_META_TOKENS.has(t));
   if (!tokens.length) tokens = bmAssistantTokens(query, true).filter(t => t.length >= 2);
   if (!tokens.length) return { available: true, results: [] };
   const phraseNorm = bmAssistantNorm(query);
+  const phraseVariants = bmAssistantPhraseVariants(query);
+  const corePhrase = phraseVariants[phraseVariants.length - 1] || phraseNorm;
   const indexObj = await ensureSiSearchIndex(data, token);
   if (!indexObj) return { available: true, results: [], cancelled: true };
   const { rows, dfStats } = indexObj;
   const bi12Bridges = bmAssistantDetectBi12Bridges(query);
-  const bridgeTokens = bi12Bridges.flatMap(b => b.bi12Phrases.flatMap(p => bmAssistantTokens(p)));
+  const bridgePhrases = [...new Set(bi12Bridges.flatMap(b => b.bi12Phrases || []))];
+  const bridgeTokens = bridgePhrases.flatMap(p => bmAssistantTokens(p));
   const expandedTokens = [...new Set([...tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]), ...bridgeTokens])];
+  const prefilterNeedles = [...new Set(expandedTokens.flatMap(t => {
+    const st = bmAssistantStem(t);
+    return [t, st, t.slice(0, 4), st.slice(0, 4)];
+  }))].filter(n => n && n.length >= 3);
   const results = [];
   const nativeResults = [];
   let suppressed = 0;
@@ -46653,21 +46741,29 @@ async function bmRetrieveSi(query, token, limit = 5) {
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true };
     }
     const row = rows[i];
-    if (!expandedTokens.some(t => row.headNorm.includes(t) || row.contentNorm.includes(t) || (bmAssistantStem(t).length >= 4 && (row.headNorm.includes(bmAssistantStem(t).slice(0, 4)) || row.contentNorm.includes(bmAssistantStem(t).slice(0, 4)))))) continue;
+    let mayMatch = false;
+    for (let pi = 0; pi < prefilterNeedles.length; pi++) {
+      const needle = prefilterNeedles[pi];
+      if (row.headNorm.includes(needle) || row.contentNorm.includes(needle)) { mayMatch = true; break; }
+    }
+    if (!mayMatch) continue;
     const bridgeHit = bi12Bridges.length ? bmAssistantBridgeHitIn(row.headNorm + " " + row.contentNorm, bi12Bridges) : null;
     const matchedInfo = bmAssistantMatchedWithBridges(row.headNorm + " " + row.contentNorm, tokens, bi12Bridges);
     const fullCoverage = tokens.length > 0 && tokens.every(t => matchedInfo.matched.includes(t));
-    let nativeTier = ` ${row.headNorm} `.includes(` ${phraseNorm} `) ? 2 : ` ${row.contentNorm} `.includes(` ${phraseNorm} `) ? 1 : (bridgeHit && fullCoverage ? 1 : 0);
+    const headHit = phraseVariants.some(pv => pv && ` ${row.headNorm} `.includes(` ${pv} `));
+    const bodyHit = phraseVariants.some(pv => pv && pv.length >= 3 && ` ${row.contentNorm} `.includes(` ${pv} `));
+    let nativeTier = headHit ? 2 : bodyHit ? 1 : (bridgeHit && fullCoverage ? 1 : 0);
     if (!nativeTier && (contentPhrase.includes(" ") || contentPhrase.length >= 7) && (row.headNorm.includes(contentPhrase) || row.contentNorm.includes(contentPhrase))) {
       nativeTier = row.headNorm.includes(contentPhrase) ? 2 : 1;
       matchedInfo.matched = [...new Set([...matchedInfo.matched, ...tokens])];
     }
-    let score = bmAssistantScoreNorm(row.headNorm, tokens, phraseNorm, dfStats) * 2.2;
-    score += bmAssistantScoreNorm(row.contentNorm, tokens, phraseNorm, dfStats) * 0.65 + nativeTier * 220;
+    const bookBoost = (bookBoostId && row.kind === "b" && Number(row.bookNumber) === Number(bookBoostId)) ? 260 : 0;
+    let score = bmAssistantScoreNorm(row.headNorm, tokens, corePhrase, dfStats) * 2.2 + bookBoost;
+    score += bmAssistantScoreNorm(row.contentNorm, tokens, corePhrase, dfStats) * 0.65 + nativeTier * 220;
     if (bridgeHit) score += 90;
-    if (row.labelNorm && row.labelNorm === phraseNorm) score += 180;
+    if (row.labelNorm && (row.labelNorm === phraseNorm || row.labelNorm === corePhrase)) score += 180;
     if (score <= 26 && !nativeTier && !fullCoverage) continue;
-    const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(row.headNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(row.contentNorm, tokens, 10).tier > 0));
+    const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(row.headNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(row.contentNorm, tokens, 14).tier > 0));
     const cand = { row, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched };
     if (!bmAssistantResultRelevant(cand, query, dfStats)) { suppressed++; continue; }
     if (nativeTier) {
@@ -46679,10 +46775,12 @@ async function bmRetrieveSi(query, token, limit = 5) {
     }
   }
   const excerptTokens = [...new Set([...tokens, ...bridgeTokens])];
-  const mergedSi = bmAssistantMergeNativeThematic(nativeResults, bmAssistantTightGate(nativeResults, results), 80, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => `${r.row.kind}:${r.row.bi}:${r.row.ci}`, true);
+  const excerptPhrases = [...new Set([...phraseVariants, contentPhrase, ...bridgePhrases].filter(p => p && p.length >= 3))];
+  const gatedThematic = bmAssistantTightGate(nativeResults, results, tokens.length >= 2);
+  const mergedSi = bmAssistantMergeNativeThematic(nativeResults, gatedThematic, 80, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => `${r.row.kind}:${r.row.bi}:${r.row.ci}`, false);
   const finalSi = bmAssistantDiverseTop(bmAssistantFilterRelevant(mergedSi, query, dfStats).kept, limit, r => `${r.row.kind}:${r.row.bookNumber || r.row.bi}`, 3);
   return { available: true, results: finalSi.map(({ row, score, nativeTier, bi12BridgeHit, matchedTokens }) => {
-    const text = bmAssistantExcerptAround(String(row.content || "").replace(/\[[a-z]{1,2}\]/gi, " "), excerptTokens, 620);
+    const text = bmAssistantExcerptAround(String(row.content || "").replace(/\[[a-z]{1,2}\]/gi, " "), excerptTokens, 620, bi12BridgeHit && bridgePhrases.length ? [...bridgePhrases, ...excerptPhrases] : excerptPhrases);
     return row.kind === "b"
       ? { kind: "b", bi: row.bi, ci: row.ci, bookNumber: row.bookNumber, label: row.label, title: row.title, page: row.page, text, score, nativeTier: nativeTier || 0, bi12BridgeHit, matchedTokens }
       : { kind: "x", bi: row.bi, ci: row.ci, label: row.label, title: row.title, page: row.page, text, score, nativeTier: nativeTier || 0, bi12BridgeHit, matchedTokens };
@@ -46990,10 +47088,40 @@ function bmAssistantClassifyIntent(query, ref) {
   return "doctrinal_thematic";
 }
 
+const BM_MAP_GENERIC_WORDS = new Set([
+  "dove", "trova", "trovava", "casa", "citta", "luogo", "luoghi", "cartine", "cartina", "mappe", "mappa",
+  "bibbia", "monte", "monti", "mare", "fiume", "valle", "deserto", "terra", "paese", "regno", "isola",
+  "porta", "via", "strada", "campo", "torre", "pozzo", "fonte", "tempio", "chiesa", "popolo", "figli", "figlio",
+  "due", "tre", "quattro", "sette", "dodici", "testimoni", "testimone", "re", "pace", "vita", "morte", "amore", "fede"
+]);
+const BM_MAP_GEO_PREPS = new Set([
+  "a", "ad", "da", "di", "in", "presso", "verso", "fino", "citta", "monte", "paese", "terra", "valle",
+  "regione", "deserto", "mare", "fiume", "nel", "nella", "nello", "dal", "dalla", "del", "della", "al", "alla", "sul", "sulla", "tra", "fra"
+]);
 const bmMapsDfCache = new WeakMap();
-async function bmRetrieveMaps(query) {
-  const tokens = bmAssistantTokens(query);
-  const phraseNorm = bmAssistantNorm(query);
+const bmMapsNormCache = new WeakMap();
+function bmGetMapsNormIndex(meta) {
+  let cached = bmMapsNormCache.get(meta);
+  if (cached) return cached;
+  const exactMap = new Map();
+  const places = Array.isArray(meta.places) ? meta.places : [];
+  for (let i = 0; i < places.length; i++) {
+    const p = places[i] || {};
+    const keys = [p.n, ...(Array.isArray(p.k) ? p.k : [])];
+    for (let j = 0; j < keys.length; j++) {
+      const nk = bmAssistantNorm(keys[j]);
+      if (!nk || nk.length < 2) continue;
+      if (!exactMap.has(nk)) exactMap.set(nk, []);
+      const arr = exactMap.get(nk);
+      if (!arr.includes(i)) arr.push(i);
+    }
+  }
+  cached = { exactMap };
+  bmMapsNormCache.set(meta, cached);
+  return cached;
+}
+async function bmRetrieveMaps(query, strictAuto = false) {
+  const cleanQ = bmAssistantCleanExpression(query) || String(query || "").trim();
   const meta = await bpGetMeta().catch(() => null);
   if (!meta || !Array.isArray(meta.places)) return { available: false, results: [] };
   let mapsDfStats = bmMapsDfCache.get(meta);
@@ -47001,23 +47129,46 @@ async function bmRetrieveMaps(query) {
     mapsDfStats = bmAssistantBuildDfStats(meta.places.map(pl => bmAssistantNorm([(pl && pl.n) || "", ((pl && pl.k) || []).join(" "), (pl && pl.w) || ""].join(" "))));
     bmMapsDfCache.set(meta, mapsDfStats);
   }
-  const mapWords = bmAssistantNorm(query).split(/\s+/).filter(w => w.length >= 2 && !BM_ASSISTANT_STOPWORDS.has(w) && !["dove","trova","trovava","casa","citta","luogo","cartine","mappe","bibbia"].includes(w));
-  const candidates = [query];
-  for (let n = Math.min(3, mapWords.length); n >= 1; n--) {
-    for (let i = 0; i + n <= mapWords.length; i++) candidates.push(mapWords.slice(i, i + n).join(" "));
+  const allNormWords = bmAssistantNorm(cleanQ).split(/\s+/).filter(Boolean);
+  if (!allNormWords.length) return { available: true, results: [], dfStats: mapsDfStats };
+  const { exactMap } = bmGetMapsNormIndex(meta);
+  const idxMap = new Map();
+  const recordHit = (pi, cand, exactKey, wordLen, prevWord) => {
+    const p = meta.places[pi] || {};
+    if (strictAuto) {
+      if (!exactKey) return;
+      if (wordLen === 1 && BM_MAP_GENERIC_WORDS.has(cand)) return;
+      if (p.w && prevWord && !BM_MAP_GEO_PREPS.has(prevWord)) return;
+    }
+    const prev = idxMap.get(pi);
+    const rank = (exactKey ? 12 : 3) + wordLen * 4;
+    if (!prev || rank > prev.rank) idxMap.set(pi, { pi, cand, exactKey, rank });
+  };
+  for (let n = Math.min(4, allNormWords.length); n >= 1; n--) {
+    for (let i = 0; i + n <= allNormWords.length; i++) {
+      const segWords = allNormWords.slice(i, i + n);
+      if (n === 1 && (segWords[0].length < 2 || BM_ASSISTANT_STOPWORDS.has(segWords[0]) || BM_MAP_GENERIC_WORDS.has(segWords[0]))) continue;
+      const cand = segWords.join(" ");
+      const prevWord = i > 0 ? allNormWords[i - 1] : "";
+      const exactHits = exactMap.get(cand);
+      if (exactHits) {
+        exactHits.forEach(pi => recordHit(pi, cand, true, n, prevWord));
+      } else if (!strictAuto && cand.length >= 3) {
+        bpSearchPlaces(cand).forEach(pi => recordHit(pi, cand, false, n, prevWord));
+      }
+    }
   }
-  const idxSeen = new Set();
-  const idxs = [];
-  [...new Set(candidates)].forEach(c => bpSearchPlaces(c).forEach(pi => {
-    if (!idxSeen.has(pi)) { idxSeen.add(pi); idxs.push(pi); }
-  }));
-  return { available: true, results: idxs.slice(0, 120).map(pi => {
+  if (!strictAuto && !idxMap.size) {
+    bpSearchPlaces(cleanQ).forEach(pi => recordHit(pi, cleanQ, false, 1, ""));
+  }
+  const results = [...idxMap.values()].map(({ pi, cand, exactKey, rank }) => {
     const p = meta.places[pi] || {};
     let openPi = pi;
     let groups = bpGroupRefs(p);
     let hasMap = groups.length > 0;
     if (!hasMap && p.see) {
-      const seeTargets = bpSearchPlaces(String(p.see).replace(/^vedi\s+/i, "").split(/[;,]/)[0].trim());
+      const seeTargetName = String(p.see).replace(/^vedi\s+/i, "").split(/[;,]/)[0].trim();
+      const seeTargets = exactMap.get(bmAssistantNorm(seeTargetName)) || bpSearchPlaces(seeTargetName);
       const resolved = seeTargets.find(ti => bpGroupRefs(meta.places[ti] || {}).length > 0);
       if (resolved !== undefined) {
         openPi = resolved;
@@ -47036,16 +47187,14 @@ async function bmRetrieveMaps(query) {
       ? p.w.trim()
       : (mapSummary || seeDesc || "Luogo presente nell'archivio Cartine locale.");
     const title = p.n || "Luogo";
-    const text = bmAssistantPlain(noteText, 420);
-    const titleNorm = bmAssistantNorm(title);
-    const aliasNorm = bmAssistantNorm((p.k || []).join(" "));
-    const shortOnly = tokens.length && tokens.every(t => t.length <= 2);
-    const shortHit = tokens.some(t => ` ${titleNorm} ${aliasNorm} `.includes(` ${t} `));
-    const score = shortOnly && !shortHit ? 0
-      : bmAssistantScoreNorm(titleNorm, tokens, phraseNorm, mapsDfStats) * 3 + bmAssistantScoreNorm(aliasNorm, tokens, phraseNorm, mapsDfStats) * 2.5 + bmAssistantScoreNorm(bmAssistantNorm(text), tokens, phraseNorm, mapsDfStats);
-    const nativeTier = titleNorm === phraseNorm ? 5 : ` ${titleNorm} ${aliasNorm} `.includes(` ${phraseNorm} `) ? 3 : 0;
-    return { pi: openPi, hasMap, title, text, score: score + nativeTier * 120, nativeTier, matchedTokens: bmAssistantMatchedQueryTokens(titleNorm + " " + aliasNorm + " " + bmAssistantNorm(text), tokens, true) };
-  }).filter(r => r.score > 0).sort((a, b) => b.score - a.score).filter((r, i, arr) => arr.findIndex(x => x.pi === r.pi) === i).slice(0, 5), dfStats: mapsDfStats };
+    const nativeTier = exactKey ? 5 : 3;
+    return {
+      pi: openPi, hasMap, title, text: bmAssistantPlain(noteText, 420),
+      score: rank * 50 + (hasMap ? 40 : 0), nativeTier,
+      matchedTokens: bmAssistantTokens(cand)
+    };
+  }).sort((a, b) => b.score - a.score).filter((r, i, arr) => arr.findIndex(x => x.pi === r.pi) === i).slice(0, 4);
+  return { available: true, results, dfStats: mapsDfStats };
 }
 function bmRetrieveChrono(bookId = state.bookId, chapter = state.chapter) {
   const c = resolveChapterChronology(bookId, chapter);
@@ -47780,7 +47929,7 @@ function bmAssistantExtractiveSynthesis(query, sources, options = {}) {
     person_event_chrono: { insight: 0, chrono: 1, si: 2, study_doc: 3, bi12: 4, maps: 5, study_note: 6, prophecy: 7, strong: 8, hermeneutic: 9, chiasm: 10, personal: 11 },
     geography:           { maps: 0, insight: 1, study_doc: 2, bi12: 3, chrono: 4, si: 5, study_note: 6, strong: 7, prophecy: 8, hermeneutic: 9, chiasm: 10, personal: 11 },
     edition_compare:     { bi12: 0, strong: 1, study_note: 2, insight: 3, si: 4, study_doc: 5, prophecy: 6, hermeneutic: 7, chiasm: 8, chrono: 9, maps: 10, personal: 11 },
-    doctrinal_thematic:  { insight: 0, study_doc: 1, study_note: 2, bi12: 3, si: 4, strong: 5, prophecy: 6, hermeneutic: 7, chiasm: 8, chrono: 9, maps: 10, personal: 11 }
+    doctrinal_thematic:  { bi12: 0, insight: 1, si: 2, maps: 3, study_note: 4, study_doc: 5, strong: 6, prophecy: 7, hermeneutic: 8, chiasm: 9, chrono: 10, personal: 11 }
   };
   const rankMap = intentRankMap[intent] || intentRankMap.doctrinal_thematic;
   const isExactBi12 = x => bmAssistantSourceKindOf(x) === "bi12" && ((x.nativeTier || 0) >= 4 || /Frase esatta|Passo richiesto/i.test(String(x.label || "")));
@@ -48225,17 +48374,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const explicitEd = bmAssistantExtractExplicitEdition(query);
   const localQuery = options.localQuery || (/(mille|duemila|novecento|ottocento|settecento|seicento|cinquecento|quattrocento|trecento|duecento|cento)/i.test(query) ? bmAssistantSpokenNumbers(bmAssistantSpokenYear(query)) : query);
   const aiQuery = options.aiQuery || query;
-  const cleanQuery = bmAssistantStripCommand(localQuery, [
-    /^(che cosa|cosa|che)\s+(dice|dicono)(?:\s+(?:la\s+|nella\s+)?(?:bibbia|bi12|tnm(?:\s+(?:1987|studio|2017|2026))?|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc|perspicacia|tutta la scrittura))?(?:\s+(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)|\s+|$)/i,
-    /^(?:dimmi|parlami|spiegami|spiega|analizza|studiamo|approfondisci|riassumi|apri|mostra|vai\s+(?:a|in|su))(?:\s+(?:dei|degli|delle|della|dello|del|di|ai|agli|alle|alla|allo|al|a))?(?:['’]\s*|\s+)/i,
-    /^(?:riguardo|quanto)\s+(?:a|ai|agli|alle|alla|allo|al)\s+/i,
-    /^(?:chi|che cosa|cosa)\s+(?:era|erano|fu|furono|e|è|sono|significa|vuol dire)\s+/i,
-    /\s+(?:spiegamelo|spiegami|spiega|riassumilo|riassumi|approfondisci)\s*[?!.]*$/i,
-    /\b(?:nella|dalla|in|su|la)\s+(?:bi12|tnm\s*1987|tnm\s*studio|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc)\b/gi,
-    /\b(perspicacia|tutta la scrittura|cartine|mappe|bi12|nwtsty)\b/gi,
-    /^(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)/i,
-    /[?!]+$/g
-  ]) || localQuery.replace(/[?!]+$/g, "").trim();
+  const cleanQuery = bmAssistantCleanExpression(localQuery) || localQuery.replace(/[?!]+$/g, "").trim();
   let thematicQuery = (() => {
     if (!ref || !ref.bookId) return cleanQuery;
     const bookWords = new Set(bmAssistantNorm(getBook(ref.bookId).name).split(/\s+/).filter(Boolean));
@@ -48289,18 +48428,16 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     jobs.push(bmRetrieveBi12Phrase(thematicQuery, token, { explicitEdition: explicitEd, bookBoostId: bookContext.bookId || 0 }).then(r => ["bi12", r]).catch(() => ["bi12", { available: false, results: [], bi12Isolated: false, bi12Bridges: [] }]));
   }
   if (explicitSourceQuery) { // Perspicacia sempre letta davvero
-    jobs.push(bmRetrieveInsight(explicitSourceQuery, token, 12).then(r => ["insight", r]).catch(() => ["insight", { available: false, results: [] }]));
+    jobs.push(bmRetrieveInsight(explicitSourceQuery, token, 12, bookContext.bookId || 0).then(r => ["insight", r]).catch(() => ["insight", { available: false, results: [] }]));
   }
   if (explicitSourceQuery) { // Tutta la Scrittura sempre letta davvero
-    jobs.push(bmRetrieveSi(explicitSourceQuery, token, 12).then(r => ["si", r]).catch(() => ["si", { available: false, results: [] }]));
+    jobs.push(bmRetrieveSi(explicitSourceQuery, token, 12, bookContext.bookId || 0).then(r => ["si", r]).catch(() => ["si", { available: false, results: [] }]));
   }
   if (explicitSourceQuery && !options.source) {
     jobs.push(bmRetrieveStudyDocs(explicitSourceQuery, token, 2).then(r => ["studyDocs", r]).catch(() => ["studyDocs", { available: false, results: [] }]));
   }
-  const properPlaceCandidate = thematicQuery && bmAssistantTokens(thematicQuery).length <= 2
-    && String(query || "").split(/\s+/).some(w => /^\p{Lu}/u.test(w) && bmAssistantTokens(thematicQuery).includes(bmAssistantNorm(w)));
-  if (thematicQuery && !options.skipMaps && (wantsMaps || options.all || properPlaceCandidate)) {
-    jobs.push(bmRetrieveMaps(thematicQuery).then(r => ["maps", r]).catch(() => ["maps", { available: false, results: [] }]));
+  if (thematicQuery && !options.skipMaps) {
+    jobs.push(bmRetrieveMaps(thematicQuery, !(wantsMaps || options.preferMaps)).then(r => ["maps", r]).catch(() => ["maps", { available: false, results: [] }]));
   }
   const settled = Object.fromEntries(await Promise.all(jobs));
   if (orientationPromise) {
@@ -48502,16 +48639,16 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     }
   }
 
-  // 10. Cartine HD
+  // 10. Cartine HD (se pertinente — mai scartate per parole extra né nascoste da bareExactPhrase)
   const maps = settled.maps;
-  const mapsRelevant = maps && maps.available ? bmAssistantFilterRelevant(maps.results, thematicQuery, maps.dfStats || null) : { kept: [], suppressed: 0 };
-  suppressedWeak += mapsRelevant.suppressed;
-  if (!bareExactPhrase && maps && maps.available && mapsRelevant.kept.length) {
+  const mapsRelevant = { kept: (maps && maps.available && Array.isArray(maps.results)) ? maps.results : [], suppressed: 0 };
+  if (maps && maps.available && mapsRelevant.kept.length) {
     mapsRelevant.kept.slice(0, 4).forEach(r => sources.push({
       kind: "maps", nativeTier: r.nativeTier || 0, label: "Cartine locali", title: r.title, text: r.text, pi: r.pi,
       actions: [r.hasMap ? bmAssistantActionButton("Apri cartina", "open_map_place", { pi: r.pi }) : bmAssistantActionButton("Apri Cartine", "open_maps", {})]
     }));
-  } else if (maps && !maps.available) missing.push("Cartine");
+    bmAssistantState.lastPlace = mapsRelevant.kept[0].title;
+  } else if (maps && !maps.available && (wantsMaps || options.preferMaps)) missing.push("Cartine");
 
   // 11. Cronologia
   if (ref && /\b(cronologia|datazione|quando|autore|periodo|anno|nascita|ministero)\b|scritt[oa]\b/i.test(query)) {
@@ -48546,12 +48683,25 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       verifiedRefs.push({ kind: "bi12", nativeTier: 3, label: `Candidato Groq · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", fetched), bmAssistantActionButton("Leggi", "read_ref", fetched)] });
     }
-    if (verifiedRefs.length) sources.unshift(...verifiedRefs);
+    const insertAfterLocalBi12 = (items) => {
+      if (!items || !items.length) return;
+      let pos = 0;
+      while (pos < sources.length && ["bi12", "study_note"].includes(bmAssistantSourceKindOf(sources[pos]))) pos++;
+      sources.splice(pos, 0, ...items);
+    };
+    if (verifiedRefs.length) insertAfterLocalBi12(verifiedRefs);
     const verifyVoice = async (term, kind) => {
-      const found = kind === "insight" ? await bmRetrieveInsight(term, token, 4).catch(() => null) : await bmRetrieveSi(term, token, 4).catch(() => null);
+      const found = kind === "insight" ? await bmRetrieveInsight(term, token, 6, bookContext.bookId || 0).catch(() => null) : await bmRetrieveSi(term, token, 6, bookContext.bookId || 0).catch(() => null);
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return;
       const kept = found && found.available ? bmAssistantFilterRelevant(found.results, term, found.dfStats || null).kept : [];
-      const hit = kept.find(r => bmAssistantNorm(r.title || r.label || "") === bmAssistantNorm(term));
+      const termNorm = bmAssistantNorm(term);
+      const expRe = termNorm ? new RegExp(`^${termNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:[ivx]+|\\d+))?$`, "i") : null;
+      const hit = kept.find(r => {
+        const tNorm = bmAssistantNorm(r.title || "");
+        const lNorm = bmAssistantNorm(r.label || "");
+        return (expRe && (expRe.test(tNorm) || expRe.test(lNorm)))
+          || (termNorm && (` ${tNorm} `.includes(` ${termNorm} `) || ` ${lNorm} `.includes(` ${termNorm} `)));
+      });
       if (!hit) { orientationDiscrepancies.push(`voce suggerita non verificata: ${term}`); return; }
       if (kind === "insight") {
         if (!sources.some(x => x.kind === "insight" && x.title === hit.title)) sources.push({ kind: "insight", nativeTier: 3, label: "Candidato Groq · voce verificata in Perspicacia locale", title: hit.title, text: hit.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: hit.idx })] });
@@ -48559,15 +48709,19 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
         sources.push({ kind: "si", nativeTier: 3, label: "Candidato Groq · voce verificata in Tutta la Scrittura locale", title: `${hit.label}${hit.title && hit.title !== hit.label ? " — " + hit.title : ""}${hit.page ? " · p. " + hit.page : ""}`, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
       }
     };
+    const verifiedTermRefs = [];
     for (const term of orientation.termini) {
-      const found = await bmRetrieveBi12Phrase(term, token, { explicitEdition: explicitEd }).catch(() => null);
+      const found = await bmRetrieveBi12Phrase(term, token, { explicitEdition: explicitEd, bookBoostId: bookContext.bookId || 0 }).catch(() => null);
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
       const kept = found && found.available ? bmAssistantFilterRelevant(found.results, term, found.dfStats || null).kept : [];
       if (!kept.length) { orientationDiscrepancies.push(`termine bi12 suggerito non verificato: ${term}`); continue; }
       kept.slice(0, 2).forEach(r => {
-        if (!sources.some(x => x.kind === "bi12" && x.title === r.ref)) sources.unshift({ kind: "bi12", nativeTier: 3, label: `Candidato Groq · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
+        if (!sources.some(x => x.kind === "bi12" && x.title === r.ref) && !verifiedTermRefs.some(x => x.title === r.ref)) {
+          verifiedTermRefs.push({ kind: "bi12", nativeTier: 3, label: `Candidato Groq · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
+        }
       });
     }
+    if (verifiedTermRefs.length) insertAfterLocalBi12(verifiedTermRefs);
     for (const term of orientation.vociPerspicacia) await verifyVoice(term, "insight");
     for (const term of orientation.vociTutta) await verifyVoice(term, "si");
   }
@@ -48727,48 +48881,13 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
 }
 async function bmAssistantPhraseSearch(query, token, speak = false) {
   if (!bmAssistantState.modalOpen) openBmAssistantModal({ focusInput: false });
-  bmAssistantSetMode("thinking", "BM cerca la frase esclusivamente nella bi12 italiana…");
-  const found = await bmRetrieveBi12Phrase(query, token);
-  if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-  if ((!found.available || !found.results.length) && bmOnlineReady()) {
-    return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true, missingModules: found.available ? [] : ["TNM 1987 (bi12) italiana"] });
-  }
-  if (!found.available) {
-    return bmAssistantSay("La TNM 1987 (bi12) italiana non risulta importata sul dispositivo, quindi mi astengo dal citare un testo biblico locale e non vado a zonzo in altre Bibbie o lingue. Importa la bi12 dai Moduli, oppure attiva Groq per l'approfondimento online separato.", [bmAssistantModuleMissing("TNM 1987 (bi12) italiana")], {
-      actions: [bmAssistantActionButton("Apri Moduli", "open_modules", {}), bmAssistantActionButton("Apri Ricerca", "open_search", {})]
-    });
-  }
-  const relevantPhrase = bmAssistantFilterRelevant(found.results, query, found.dfStats || null);
-  if (!relevantPhrase.kept.length) {
-    const [ins, si] = await Promise.all([
-      bmRetrieveInsight(query, token, 8).catch(() => ({ available: false, results: [] })),
-      bmRetrieveSi(query, token, 8).catch(() => ({ available: false, results: [] }))
-    ]);
-    if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-    const localSources = [
-      ...(ins.available ? ins.results : []).map(r => ({ kind: "insight", label: "Frase in Perspicacia locale", title: r.title, text: r.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })] })),
-      ...(si.available ? si.results : []).map(r => ({ kind: "si", label: "Frase in Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}`, text: r.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", r.kind === "b" ? "open_si" : "open_si_reader", r)] }))
-    ];
-    if (localSources.length) {
-      bmAssistantRemember(query); bmAssistantState.lastStudyQuery = query; bmAssistantState.lastStudyRef = null;
-      return bmAssistantSay(localSources.some(x => /Frase in/.test(x.label)) && (ins.results.concat(si.results).some(r => (r.nativeTier || 0) > 0)) ? "Nella bi12 italiana non ho trovato candidati convincenti per questa frase, ma l'ho ritrovata nelle altre fonti locali italiane:" : "Nella bi12 italiana non ho trovato candidati convincenti per questa frase; nelle altre fonti locali italiane ho trovato questi candidati tematici pertinenti:", localSources, { speak });
-    }
-    if (bmOnlineReady()) return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true });
-    return bmAssistantSay("Non ho trovato candidati convincenti nelle fonti locali per questa frase: i riscontri deboli su singole parole li ho scartati. Prova con le parole più distintive che ricordi, oppure apri la concordanza nativa.", [], { actions: [bmAssistantActionButton("Apri Ricerca", "open_search", {})] });
-  }
-  found.results = relevantPhrase.kept;
-  bmAssistantState.lastCandidates = found.results;
-  bmAssistantState.lastRef = found.results[0];
-  bmAssistantState.lastStudyRef = found.results[0];
-  bmAssistantState.lastStudyQuery = query;
-  bmAssistantRemember(query);
-  const sources = found.results.map(r => ({
-    kind: "bi12", nativeTier: r.nativeTier || (r.nativeHit || 0) * 2, label: `Candidato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text,
-    actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
-  }));
-  const bridgeHeader = (found.bi12Bridges && found.bi12Bridges.length && found.results.some(r => r.bi12BridgeHit)) ? found.bi12Bridges.map(b => "• " + b.note).join("\n") + "\n\n" : "";
-  const scopeLbl = "nella TNM 1987 (bi12) italiana";
-  return bmAssistantSay(bridgeHeader + (found.results.length === 1 ? `Ho trovato un candidato ${scopeLbl}.` : `Ho trovato ${found.results.length} candidati ${scopeLbl}, dal più pertinente.`) + " " + bmAssistantSourcesDiagText(found, null, null).replace("Perspicacia: non consultata in questa richiesta esplicita · Tutta la Scrittura: non consultata in questa richiesta esplicita", "Perspicacia/Tutta la Scrittura: consultate nelle domande di studio"), sources, { speak, speakText: `Ho trovato ${found.results.length} candidati. Il primo è ${found.results[0].ref}.` });
+  const cleanQ = bmAssistantCleanExpression(query) || String(query || "").trim();
+  return bmAssistantStudyAnswer(cleanQ, token, {
+    speak,
+    all: true,
+    localQuery: cleanQ,
+    aiQuery: `Ritrova la frase o espressione biblica: ${cleanQ}`
+  });
 }
 
 async function submitBmAssistantText(rawText, source = "text") {
@@ -48843,7 +48962,7 @@ async function submitBmAssistantText(rawText, source = "text") {
           actions: [bmAssistantActionButton("Apri Dove?", "open_where", {}), bmAssistantActionButton("Apri Cartine", "open_maps", {})]
         });
       }
-      return bmAssistantStudyAnswer(targetPlace, token, { speak, all: true, localQuery: targetPlace, aiQuery: `Dove si trovava ${targetPlace}?` });
+      return bmAssistantStudyAnswer(targetPlace, token, { speak, all: true, localQuery: targetPlace, aiQuery: `Dove si trovava ${targetPlace}?`, preferMaps: true });
     }
     if (/^(leggi tutto|leggimi tutto|continua a leggere)$/.test(norm)) return executeBmAction("speak_last", {});
     if (/^(ripeti|ridillo|rileggi la risposta)$/.test(norm) && bmAssistantState.lastAnswerText) return bmAssistantSay(bmAssistantState.lastAnswerText, [], { synthesisHtml: bmAssistantOnlineMarkdownHtml(bmAssistantState.lastAnswerText), speakForce: /ridillo|rileggi/.test(norm), speak, skipAnswerStore: true, origin: bmAssistantState.lastAnswerOrigin || "📲 Locale", originKind: bmAssistantState.lastAnswerOriginKind || "local", speakText: `${bmAssistantState.lastAnswerOriginKind === "online" ? "Risposta online gratuita. " : bmAssistantState.lastAnswerOriginKind === "fallback" ? "Fallback locale. " : ""}${bmAssistantPlain(bmAssistantState.lastAnswerText, 1400)}` });
@@ -48854,14 +48973,14 @@ async function submitBmAssistantText(rawText, source = "text") {
     if (/^(?:si|ok|va bene|dimmi di piu|altro|continua)$/.test(norm) && !bmAssistantState.pendingConfirm && !(norm === "continua" && (bmAssistantState.ttsActive || bmAssistantState.ttsPaused))) {
       return bmAssistantSay("Dimmi pure: un riferimento, una frase da ritrovare o una domanda di studio.", [], { speak, skipAnswerStore: true });
     }
-    if (/^(?:e\s+)?(?:puoi\s+)?(?:approfondisci|approfondire|spiega meglio|spiegamelo(?:\s+piu semplice)?|piu semplice|in parole semplici)(?:\s+(?:questo|questo argomento|l argomento))?$/.test(norm) && (bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic)) {
+    if (/^(?:e\s+)?(?:puoi\s+)?(?:approfondisci|approfondire|spiega meglio|spiegamelo(?:\s+piu semplice)?|piu semplice|in parole semplici)(?:\s+(?:questo|questo argomento|l argomento|argomento))?$/.test(norm) && (bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic)) {
       const q = bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic;
       const aiQuery = /semplice/.test(norm)
         ? `${q}\n\nSpiega l'argomento in parole semplici e chiare, senza dare per scontati termini tecnici.`
         : `${q}\n\nApprofondisci l'argomento con maggiore dettaglio, restando pertinente alla domanda.`;
       return bmAssistantStudyAnswer(q, token, { ref: bmAssistantState.lastStudyRef || null, speak, all: true, localQuery: q, aiQuery });
     }
-    if (/^(?:e\s+)?(?:puoi\s+)?(?:approfondisci|approfondire|spiega meglio|spiegamelo(?:\s+piu semplice)?|piu semplice|in parole semplici)(?:\s+(?:questo|questo argomento|l argomento))?$|^(ripeti|ridillo|rileggi la risposta)$/.test(norm)) {
+    if (/^(?:e\s+)?(?:puoi\s+)?(?:approfondisci|approfondire|spiega meglio|spiegamelo(?:\s+piu semplice)?|piu semplice|in parole semplici)(?:\s+(?:questo|questo argomento|l argomento|argomento))?$|^(ripeti|ridillo|rileggi la risposta)$/.test(norm)) {
       return bmAssistantSay("Non ho un argomento precedente in questa sessione da riprendere. Dimmi prima il passo o la domanda, poi posso approfondire, ripetere o aprirlo.", [], { speak, skipAnswerStore: true });
     }
     if (/^(e\s+)?(lui|lei|loro)?\s*(quando visse|quando e nato|quando nacque|quando e morto|quando mori|perche lo fece|che cosa fece poi|cosa fece poi|che cosa fece dopo|cosa fece dopo|e poi|perche|e suo figlio|e sua moglie|e suo padre|e sua madre|e i suoi figli)\??$/.test(norm) && (bmAssistantState.lastStudyQuery || bmAssistantState.lastTopic)) {
@@ -49034,7 +49153,7 @@ async function submitBmAssistantText(rawText, source = "text") {
         /\s+(?:sulla|nella|sulle|nelle)?\s*(?:cartin[ae]|mapp[ae])[?!]*$/i,
         /[?!]+$/g
       ]) || text.replace(/[?!]+$/g, "").trim();
-      return bmAssistantStudyAnswer(placeQuery, token, { speak, all: true, localQuery: placeQuery, aiQuery: text });
+      return bmAssistantStudyAnswer(placeQuery, token, { speak, all: true, localQuery: placeQuery, aiQuery: text, preferMaps: true });
     }
     if (/\britrova\b|frase che (?:dice|diceva)|(?:passo|versetto) che (?:dice|diceva)|ricordo.*(?:frase|versetto|passo)/.test(norm)) {
       const q = bmAssistantStripCommand(text, [/^(ritrova|trova|cerca)\s+(il\s+)?(passo|versetto)?\s*(che\s+)?(dice|diceva)?\s*/i, /^frase che (?:dice|diceva)\s*/i]);
