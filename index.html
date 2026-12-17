@@ -44445,6 +44445,111 @@ function bmAssistantNorm(text) {
     .replace(/(\p{L})-(\p{L})/gu, "$1 $2");
   return out.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
+function bmAssistantCleanExpression(raw) {
+  const src = String(raw || "").trim();
+  if (!src) return "";
+  const quoted = src.match(/["“«]([^"”»]{2,})["”»]/);
+  if (quoted && quoted[1] && quoted[1].trim().length >= 2) return quoted[1].trim();
+  const cleaned = bmAssistantStripCommand(src, [
+    /^(?:cerca|trova|ritrova|cerco|vorrei\s+sapere|mi\s+dici|dimmi|parlami|spiegami|spiega|analizza|studiamo|approfondisci|riassumi|apri|mostra|vai\s+(?:a|in|su))\s+/i,
+    /^(?:dove\s+(?:si\s+parla|parla|e\s+scritto|è\s+scritto|si\s+trova\s+scritto|leggo|trovo)|dov['’]\s*(?:e|è)\s+scritto)\s+(?:che\s+|di\s+|del\s+|dello\s+|della\s+|dei\s+|degli\s+|delle\s+|dell['’]\s*)?/i,
+    /^(?:che\s+cosa|cosa|che)\s+(?:dice|dicono|significa|vuol\s+dire|indica)(?:\s+(?:la\s+|nella\s+)?(?:bibbia|scrittura|bi12|tnm(?:\s+(?:1987|studio|2017|2026))?|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc|perspicacia|tutta\s+la\s+scrittura))?(?:\s+(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)|\s+|$)/i,
+    /^(?:l['’]\s*espressione|espressione|la\s+frase|frase|il\s+passo|passo|il\s+versetto|versetto)\s+(?:che\s+(?:dice|diceva)\s+)?/i,
+    /^(?:chi|che\s+cosa|cosa)\s+(?:era|erano|fu|furono|e|è|sono)\s+/i,
+    /^(?:riguardo|quanto)\s+(?:a|ai|agli|alle|alla|allo|al)\s+/i,
+    /\s+(?:spiegamelo|spiegami|spiega|riassumilo|riassumi|approfondisci)\s*[?!.]*$/i,
+    /\b(?:nella|dalla|in|su|la)\s+(?:bi12|tnm\s*1987|tnm\s*studio|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc)\b/gi,
+    /\b(?:in|su|nella|nel|dalla|dal)?\s*(?:perspicacia|tutta\s+la\s+scrittura|cartine|mappe|bi12|nwtsty)\b/gi,
+    /^(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)/i,
+    /^(?:(?:il|lo|la|i|gli|le|un|uno|una)\s+|l['’]\s*)/i,
+    /^["“«'’]+|["”»'’?!.]+$/g
+  ]);
+  return (cleaned || src.replace(/^["“«]+|["”»?!.]+$/g, "")).trim();
+}
+function bmAssistantPhraseVariants(cleanQuery) {
+  const full = bmAssistantNorm(cleanQuery);
+  if (!full) return [];
+  const out = [full];
+  const noLeadArt = full.replace(/^(?:il|lo|la|i|gli|le|un|uno|una|l)\s+/, "").trim();
+  if (noLeadArt && noLeadArt !== full && noLeadArt.length >= 3) out.push(noLeadArt);
+  const noElision = full.replace(/(?:^|\s)(?:l|d|un|dell|all|nell|sull|dall)\s+/g, " ").replace(/\s+/g, " ").trim();
+  if (noElision && !out.includes(noElision) && noElision.length >= 3) out.push(noElision);
+  return out;
+}
+function bmAssistantExtractBookContext(cleanQuery) {
+  const src = String(cleanQuery || "").trim();
+  if (!src || src.split(/\s+/).length < 2) return { expr: src, bookId: 0, bookName: "" };
+  const canonical = bmAssistantCanonicalizeBookAliases(src);
+  const fullPat = getBmAssistantFullBookNamesPattern();
+  // Cattura "… di/in/nel/nella/dal/sul <Libro>" oppure "quelli di <Libro>" senza distruggere il soggetto principale
+  const tailRe = new RegExp(`(?:^|\\s)(?:(?:quell[ioae]\\s+)?(?:di|in|nel(?:\\s+libro\\s+di)?|nella(?:\\s+lettera\\s+(?:a|ai|agli))?|del(?:\\s+libro\\s+di)?|della|dal|sul|su)\\s+)(${fullPat})(?=$|[\\s,.;:!?])`, "iu");
+  const mTail = canonical.match(tailRe);
+  if (mTail && mTail[1]) {
+    const parsed = parseRefStringToTarget(`${mTail[1]} 1`, false, "it");
+    if (parsed && parsed.bookId) {
+      const stripped = canonical.replace(mTail[0], " ").replace(/\s+/g, " ").replace(/^[,;:.\-]+|[,;:.\-]+$/g, "").trim();
+      const exprClean = bmAssistantCleanExpression(stripped);
+      const afterBook = canonical.slice((mTail.index || 0) + mTail[0].length).trim();
+      if (exprClean && bmAssistantTokens(exprClean).length >= 1 && !/^(libro|lettera|vangelo|atti)$/i.test(exprClean) && !/^\p{Lu}/u.test(afterBook)) {
+        return { expr: exprClean, bookId: parsed.bookId, bookName: getBook(parsed.bookId).name };
+      }
+    }
+  }
+  // Cattura "<Libro> <espressione>" (es. "Rivelazione due testimoni") solo se restano >= 2 parole distintive
+  const headRe = new RegExp(`^(?:(?:il\\s+libro\\s+di|in|nel|nella)\\s+)?(${fullPat})(?:\\s*[,:\\-–]\\s*|\\s+)(.+)$`, "iu");
+  const mHead = canonical.match(headRe);
+  if (mHead && mHead[1] && mHead[2]) {
+    const parsed = parseRefStringToTarget(`${mHead[1]} 1`, false, "it");
+    const exprClean = bmAssistantCleanExpression(mHead[2]);
+    if (parsed && parsed.bookId && exprClean && bmAssistantTokens(exprClean).length >= 2 && !/^(aurelio|battista|iscariota|evangelista|apostolo)\b/i.test(exprClean) && !/^(libro|lettera|vangelo)$/i.test(exprClean)) {
+      return { expr: exprClean, bookId: parsed.bookId, bookName: getBook(parsed.bookId).name };
+    }
+  }
+  return { expr: src, bookId: 0, bookName: "" };
+}
+function bmAssistantMatchWindow(normText, tokens, maxWindow = 10) {
+  // Cascata stretta: tutti i token (o varianti/stem) entro una finestra
+  // ravvicinata; parole sparse a pagine di distanza non sono un riscontro.
+  const words = String(normText || "").split(/\s+/).filter(Boolean);
+  if (!words.length || !tokens || tokens.length < 2) return { tier: 0, span: Infinity };
+  const pos = new Map(), stemPos = new Map();
+  words.forEach((w, i) => {
+    if (!pos.has(w)) pos.set(w, []); pos.get(w).push(i);
+    if (!BM_ASSISTANT_STOPWORDS.has(w)) { const st = bmAssistantStem(w); if (st.length >= 3) { if (!stemPos.has(st)) stemPos.set(st, []); stemPos.get(st).push(i); } }
+  });
+  const perGroup = [];
+  for (const tok of [...new Set(tokens)]) {
+    const set = new Set();
+    for (const v of (BM_ASSISTANT_SYNONYMS[tok] || [tok])) {
+      (pos.get(v) || []).forEach(i => set.add(i));
+      const st = bmAssistantStem(v);
+      if (st.length >= 3) (stemPos.get(st) || []).forEach(i => set.add(i));
+    }
+    if (!set.size) return { tier: 0, span: Infinity };
+    perGroup.push([...set].sort((a, b) => a - b));
+  }
+  const merged = [];
+  perGroup.forEach((arr, g) => arr.forEach(i => merged.push([i, g])));
+  merged.sort((a, b) => a[0] - b[0]);
+  const counts = new Int32Array(perGroup.length);
+  let have = 0, left = 0, best = Infinity;
+  for (let right = 0; right < merged.length; right++) {
+    const gR = merged[right][1];
+    if (!counts[gR]) have++; counts[gR]++;
+    while (have === perGroup.length) {
+      best = Math.min(best, merged[right][0] - merged[left][0]);
+      const gL = merged[left][1]; counts[gL]--; if (!counts[gL]) have--; left++;
+    }
+  }
+  return { tier: best <= Math.max(maxWindow, tokens.length + 3) ? 2 : 0, span: best };
+}
+function bmAssistantTightGate(nativeResults, thematicResults) {
+  // Gate anti-spazzatura: se esistono riscontri esatti/nativi o ravvicinati,
+  // i match sparsi su voci lunghe non entrano a inquinare la risposta.
+  if (!thematicResults.length) return thematicResults;
+  const tight = thematicResults.filter(r => r.tightWindow);
+  return (nativeResults.length || tight.length) ? tight : thematicResults;
+}
 function bmAssistantTokens(text, keepStopwords = false) {
   const toks = [...new Set(bmAssistantNorm(text).split(/\s+/).filter(Boolean))];
   if (keepStopwords) return toks;
@@ -46190,13 +46295,14 @@ function bmAssistantBibleCandidateIds(preferredEdition = "", explicitCompare = f
   if (explicitCompare) return ["gb:bi12", "gb:nwtsty", "gb:nwt", "epub:nr", "epub:nd", "epub:cei", "epub:tilc", "gb:riveduta", "gb:giovanni"];
   return [preferredEdition || "gb:bi12"];
 }
-function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expandedTokens, editionId, editionOrder, bi12Bridges = []) {
+function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expandedTokens, editionId, editionOrder, bi12Bridges = [], bookBoostId = 0) {
   const rows = (indexObj && indexObj.rows) || [];
   const dfStats = (indexObj && indexObj.dfStats) || null;
   const nativeResults = [];
   const thematicResults = [];
   let suppressed = 0;
   const contentPhrase = tokens.join(" ");
+  const phraseVariants = bmAssistantPhraseVariants(query);
   const editionLabel = bmAssistantBibleEditionLabel(editionId);
   const isBi12 = editionId === "gb:bi12";
   const bridges = isBi12 ? (bi12Bridges || []) : [];
@@ -46206,7 +46312,8 @@ function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expande
     if (!prefilterTerms.some(t => row.norm.includes(t) || (bmAssistantStem(t).length >= 4 && row.norm.includes(bmAssistantStem(t).slice(0, 4))))) continue;
     let nativeHit = Math.max(
       bmAssistantNativePhraseHit(row.norm, phraseNorm, tokens),
-      contentPhrase && contentPhrase !== phraseNorm ? bmAssistantNativePhraseHit(row.norm, contentPhrase, tokens) : 0
+      contentPhrase && contentPhrase !== phraseNorm ? bmAssistantNativePhraseHit(row.norm, contentPhrase, tokens) : 0,
+      ...phraseVariants.map(v => bmAssistantNativePhraseHit(row.norm, v, tokens))
     );
     const bridgeInfo = bridges.length ? bmAssistantBridgeHitIn(row.norm, bridges) : null;
     const bi12BridgeHit = Boolean(bridgeInfo);
@@ -46228,6 +46335,7 @@ function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expande
       ? row.norm.replace(new RegExp(`(^| )${tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[a-z]?").join("(?: [a-z])? ")}(?= |$)`), `$1${phraseNorm}`)
       : row.norm;
     let score = bmAssistantScoreNorm(scoringNorm, tokens, nativeHit === 2 && contentPhrase ? contentPhrase : phraseNorm, dfStats) + (row.bookId === state.bookId ? 2 : 0) - editionOrder * 8;
+    if (bookBoostId && Number(row.bookId) === Number(bookBoostId)) score += 420; // libro di contesto nominato dall'utente
     if (nativeHit === 2) {
       score += 520; // frase esatta anche con marcatore di nota: pari dignità
       if (new RegExp(`(?:^| )(?:miei|suoi|loro) ${phraseNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`).test(row.norm)
@@ -46370,10 +46478,10 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     if (editionId === preferredId) preferredAvailable = true;
     if (!editionUsed) editionUsed = editionId;
     if (!primaryDfStats) primaryDfStats = indexObj.dfStats;
-    const found = bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expandedTokens, editionId, order, bi12Bridges);
+    const found = bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expandedTokens, editionId, order, bi12Bridges, (options && options.bookBoostId) || 0);
     const nativeRows = indexObj.nativeOnly ? indexObj.rows : bmAssistantNativeSearchRows(editionId);
     if (!indexObj.nativeOnly && nativeRows && nativeRows.length) {
-      const nativeFound = bmAssistantSearchBibleRows({ rows: nativeRows, dfStats: indexObj.dfStats }, query, phraseNorm, tokens, expandedTokens, editionId, order, bi12Bridges);
+      const nativeFound = bmAssistantSearchBibleRows({ rows: nativeRows, dfStats: indexObj.dfStats }, query, phraseNorm, tokens, expandedTokens, editionId, order, bi12Bridges, (options && options.bookBoostId) || 0);
       found.nativeResults.push(...nativeFound.nativeResults);
       found.thematicResults.push(...nativeFound.thematicResults);
       found.suppressed = (found.suppressed || 0) + (nativeFound.suppressed || 0);
@@ -46490,7 +46598,7 @@ async function bmRetrieveInsight(query, token, limit = 5) {
       : ` ${bodyNorm} `.includes(` ${phraseNorm} `) ? 1 : 0;
     // Rescue nativo: la ricerca comune trova la frase come sottostringa anche
     // dentro una parola («corruzione» in INCORRUZIONE, frammenti).
-    if (!nativeTier && contentPhrase.length >= 4 && (titleNorm.includes(contentPhrase) || bodyNorm.includes(contentPhrase))) {
+    if (!nativeTier && (contentPhrase.includes(" ") || contentPhrase.length >= 7) && (titleNorm.includes(contentPhrase) || bodyNorm.includes(contentPhrase))) {
       nativeTier = titleNorm.includes(contentPhrase) ? 2 : 1;
       matchedInfo.matched = [...new Set([...matchedInfo.matched, ...tokens])];
     }
@@ -46502,7 +46610,8 @@ async function bmRetrieveInsight(query, token, limit = 5) {
     if (bridgeHit) score += bridgeTitleHit ? 150 : 70;
     if (score <= 26 && !nativeTier && !fullCoverage) continue;
     const entry = data.entries[i];
-    const candidate = { idx: i, title: entry.title || "Voce Perspicacia", body: entry.body || "", titleNorm, bodyNorm, score, nativeTier, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched };
+    const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(titleNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(bodyNorm, tokens, 10).tier > 0));
+    const candidate = { idx: i, title: entry.title || "Voce Perspicacia", body: entry.body || "", titleNorm, bodyNorm, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched };
     if (!bmAssistantResultRelevant(candidate, query, dfStats)) { suppressed++; continue; }
     if (nativeTier) {
       nativeResults.push(candidate);
@@ -46513,7 +46622,7 @@ async function bmRetrieveInsight(query, token, limit = 5) {
     }
   }
   const excerptTokens = [...new Set([...tokens, ...bridgeTokens])];
-  const mergedInsight = bmAssistantMergeNativeThematic(nativeResults, results, 150, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.idx, true);
+  const mergedInsight = bmAssistantMergeNativeThematic(nativeResults, bmAssistantTightGate(nativeResults, results), 150, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.idx, true);
   const finalInsight = bmAssistantDiverseTop(bmAssistantFilterRelevant(mergedInsight, query, dfStats).kept, limit, r => bmAssistantNorm(r.title).split(" ")[0], 3);
   return { available: true, results: finalInsight.map(r => ({
     idx: r.idx, title: r.title, text: bmAssistantExcerptAround(r.body, excerptTokens, 640),
@@ -46549,7 +46658,7 @@ async function bmRetrieveSi(query, token, limit = 5) {
     const matchedInfo = bmAssistantMatchedWithBridges(row.headNorm + " " + row.contentNorm, tokens, bi12Bridges);
     const fullCoverage = tokens.length > 0 && tokens.every(t => matchedInfo.matched.includes(t));
     let nativeTier = ` ${row.headNorm} `.includes(` ${phraseNorm} `) ? 2 : ` ${row.contentNorm} `.includes(` ${phraseNorm} `) ? 1 : (bridgeHit && fullCoverage ? 1 : 0);
-    if (!nativeTier && contentPhrase.length >= 4 && (row.headNorm.includes(contentPhrase) || row.contentNorm.includes(contentPhrase))) {
+    if (!nativeTier && (contentPhrase.includes(" ") || contentPhrase.length >= 7) && (row.headNorm.includes(contentPhrase) || row.contentNorm.includes(contentPhrase))) {
       nativeTier = row.headNorm.includes(contentPhrase) ? 2 : 1;
       matchedInfo.matched = [...new Set([...matchedInfo.matched, ...tokens])];
     }
@@ -46558,7 +46667,8 @@ async function bmRetrieveSi(query, token, limit = 5) {
     if (bridgeHit) score += 90;
     if (row.labelNorm && row.labelNorm === phraseNorm) score += 180;
     if (score <= 26 && !nativeTier && !fullCoverage) continue;
-    const cand = { row, score, nativeTier, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched };
+    const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(row.headNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(row.contentNorm, tokens, 10).tier > 0));
+    const cand = { row, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched };
     if (!bmAssistantResultRelevant(cand, query, dfStats)) { suppressed++; continue; }
     if (nativeTier) {
       nativeResults.push(cand);
@@ -46569,7 +46679,7 @@ async function bmRetrieveSi(query, token, limit = 5) {
     }
   }
   const excerptTokens = [...new Set([...tokens, ...bridgeTokens])];
-  const mergedSi = bmAssistantMergeNativeThematic(nativeResults, results, 80, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => `${r.row.kind}:${r.row.bi}:${r.row.ci}`, true);
+  const mergedSi = bmAssistantMergeNativeThematic(nativeResults, bmAssistantTightGate(nativeResults, results), 80, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => `${r.row.kind}:${r.row.bi}:${r.row.ci}`, true);
   const finalSi = bmAssistantDiverseTop(bmAssistantFilterRelevant(mergedSi, query, dfStats).kept, limit, r => `${r.row.kind}:${r.row.bookNumber || r.row.bi}`, 3);
   return { available: true, results: finalSi.map(({ row, score, nativeTier, bi12BridgeHit, matchedTokens }) => {
     const text = bmAssistantExcerptAround(String(row.content || "").replace(/\[[a-z]{1,2}\]/gi, " "), excerptTokens, 620);
@@ -47287,7 +47397,7 @@ function bmAssistantExtractReference(text) {
   const m = s.match(re);
   if (m) {
     const afterRef = s.slice((m.index || 0) + m[0].length).trim().toLowerCase();
-    if (!m[4] && /^(uomini|uomo|figli|figlie|giorni|giorno|anni|anno|mesi|mese|volte|volta|persone|donne|fratelli|sorelle|discepoli|apostoli|re|profeti|sacerdoti)\b/.test(afterRef)) return null;
+    if (!m[4] && /^(uomini|uomo|figli|figlie|giorni|giorno|anni|anno|mesi|mese|volte|volta|persone|donne|fratelli|sorelle|discepoli|apostoli|re|profeti|sacerdoti|testimoni|testimone|angeli|chiese|congregazioni|tribu|stelle|corone|trombe|coppe|sigilli|piaghe|regni|nazioni|lingue|popoli|anziani|creature|cavalli|cavalieri|monti|fiumi|alberi|pietre|pani|pesci|talenti|mine|vergini|servi|schiavi|mogli|mariti|bambini|ragazzi|ragazze|vedove|orfani|stranieri|nemici|amici|vicini|parenti|spie|esploratori|giudici|leviti|scribi|farisei|sadducei|gentili|israeliti|giudei|cristiani|pecore|capre|agnelli|buoi|asini|cammelli|colombe|aquile|leoni|orsi|lupi|serpenti|draghi|bestie|corna|occhi|ali|mani|piedi|cuori|anime|spiriti|demoni|idoli|altari|templi|sinagoghe|porte|mura|torri|citta|villaggi|isole|mari|laghi|deserti|valli|campi|vigne|ulivi|fichi|grani|orzi)\b/.test(afterRef)) return null;
     const cleanSpec = m[4] ? m[4].replace(/–/g, "-").replace(/\s+/g, "") : "";
     const parsed = parseRefStringToTarget(`${bmAssistantCanonicalizeBookAliases(m[2])} ${m[3]}${cleanSpec ? ":" + cleanSpec : ""}`, false, "it");
     if (parsed) {
@@ -48093,7 +48203,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     /^(che cosa|cosa|che)\s+(dice|dicono)(?:\s+(?:la\s+|nella\s+)?(?:bibbia|bi12|tnm(?:\s+(?:1987|studio|2017|2026))?|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc|perspicacia|tutta la scrittura))?(?:\s+(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)|\s+|$)/i,
     /^(?:dimmi|parlami|spiegami|spiega|analizza|studiamo|approfondisci|riassumi|apri|mostra|vai\s+(?:a|in|su))(?:\s+(?:dei|degli|delle|della|dello|del|di|ai|agli|alle|alla|allo|al|a))?(?:['’]\s*|\s+)/i,
     /^(?:riguardo|quanto)\s+(?:a|ai|agli|alle|alla|allo|al)\s+/i,
-    /^(?:chi|che cosa|cosa)\s+(?:era|erano|e|è|significa|vuol dire)\s+/i,
+    /^(?:chi|che cosa|cosa)\s+(?:era|erano|fu|furono|e|è|sono|significa|vuol dire)\s+/i,
     /\s+(?:spiegamelo|spiegami|spiega|riassumilo|riassumi|approfondisci)\s*[?!.]*$/i,
     /\b(?:nella|dalla|in|su|la)\s+(?:bi12|tnm\s*1987|tnm\s*studio|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc)\b/gi,
     /\b(perspicacia|tutta la scrittura|cartine|mappe|bi12|nwtsty)\b/gi,
@@ -48107,6 +48217,13 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     const rest = bmAssistantNorm(canonical).split(/\s+/).filter(w => w && !bookWords.has(w) && !/^\d+$/.test(w) && !["capitolo","versetto","passo","passaggio","salmo","apocalisse","corinzi"].includes(w));
     return rest.join(" ");
   })();
+  // Libro di contesto («due testimoni di Rivelazione», «Rivelazione due
+  // testimoni», «quelli di Rivelazione»): il nome del libro non è una parola
+  // del versetto; separarlo evita che la pertinenza scarti il passo vero.
+  // Il libro resta un boost di ranking, mai un filtro che nasconde gli altri
+  // passi esatti, e la Bibbia resta esclusivamente bi12 italiana.
+  const bookContext = (!ref && thematicQuery) ? bmAssistantExtractBookContext(thematicQuery) : { expr: thematicQuery, bookId: 0, bookName: "" };
+  if (bookContext.bookId && bookContext.expr) thematicQuery = bookContext.expr;
   if (explicitEd.mode !== "none") thematicQuery = thematicQuery.replace(/\b(?:solo|soltanto|unicamente)\b/gi, " ").replace(/\s+/g, " ").trim();
   const intent = bmAssistantClassifyIntent(query, ref);
   if (intent === "prophecy_typology") thematicQuery = thematicQuery.replace(/\b(?:profezi\w*|messianic\w*|prefigur\w*|tipolog\w*|antitip\w*|ermeneutic\w*|chiasm\w*)\b/gi, " ").replace(/\s+/g, " ").trim();
@@ -48135,7 +48252,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     jobs.push(findInsightRefsForVerse(ref.bookId, ref.chapter, refFirstV, 3).then(r => ["refInsight", r || []]).catch(() => ["refInsight", []]));
   }
   if (thematicQuery && !options.skipBi12Phrase) {
-    jobs.push(bmRetrieveBi12Phrase(thematicQuery, token, { explicitEdition: explicitEd }).then(r => ["bi12", r]).catch(() => ["bi12", { available: false, results: [], bi12Isolated: false, bi12Bridges: [] }]));
+    jobs.push(bmRetrieveBi12Phrase(thematicQuery, token, { explicitEdition: explicitEd, bookBoostId: bookContext.bookId || 0 }).then(r => ["bi12", r]).catch(() => ["bi12", { available: false, results: [], bi12Isolated: false, bi12Bridges: [] }]));
   }
   if (explicitSourceQuery) { // Perspicacia sempre letta davvero
     jobs.push(bmRetrieveInsight(explicitSourceQuery, token, 12).then(r => ["insight", r]).catch(() => ["insight", { available: false, results: [] }]));
@@ -48854,6 +48971,7 @@ async function submitBmAssistantText(rawText, source = "text") {
       const explicitConcordance = /concordanza/.test(norm);
       const q = bmAssistantStripCommand(text, [/^(cerca|trova)\s+/i, /\b(?:nella\s+concordanza|in\s+concordanza|concordanza)\b/gi]);
       if (!explicitConcordance && q && q.split(/\s+/).length >= 4) return bmAssistantPhraseSearch(q, token, speak);
+      if (!explicitConcordance && q) return bmAssistantStudyAnswer(q, token, { speak, all: true, aiQuery: text }); // cerca espressione: prima fonti BM, concordanza solo se nominata
       suspendBmAssistantForNative();
       showSearchView();
       const searchViewReqId = currentViewReqId;
