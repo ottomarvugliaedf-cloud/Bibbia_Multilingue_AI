@@ -46661,7 +46661,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
   // token richiesti, che invertirebbe il senso della domanda.
   if (!(options && options.operatorHandled) && /\sOR\s|\sNOT\s|(?:^|\s)-\p{L}/u.test(String(query || ""))) {
     const subOptions = { ...(options && typeof options === "object" ? options : {}), operatorHandled: true };
-    const branches = String(query).split(/\sOR\s/i).map(b => b.trim()).filter(Boolean);
+    const branches = String(query).split(/\sOR\s/).map(b => b.trim()).filter(Boolean);
     const merged = [];
     const seenRefs = new Set();
     let anyAvailable = false;
@@ -46674,11 +46674,12 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     for (const branch of branches) {
       const excluded = [];
       const positive = branch
-        .replace(/\sNOT\s+(\p{L}[\p{L}\p{N}]*)/giu, (_m, w) => { excluded.push(bmAssistantNorm(w)); return " "; })
+        .replace(/\sNOT\s+(\p{L}[\p{L}\p{N}]*)/gu, (_m, w) => { excluded.push(bmAssistantNorm(w)); return " "; })
         .replace(/(?:^|\s)-(\p{L}[\p{L}\p{N}]*)/gu, (_m, w) => { excluded.push(bmAssistantNorm(w)); return " "; })
         .replace(/\s+/g, " ").trim();
       if (!positive) continue;
       const part = await bmRetrieveBi12Phrase(positive, token, subOptions);
+      if ((part && part.cancelled) || token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: anyAvailable, results: [], cancelled: true, operatorHandled: true, bi12Isolated: false, bi12Bridges: bmAssistantDetectBi12Bridges(query), diag: { editions: diagEditions } };
       if (part && part.available) anyAvailable = true;
       if (!part || !part.bi12Isolated) allBi12Isolated = false;
       if (part && part.bi12Partial) anyBi12Partial = true;
@@ -46811,7 +46812,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     await refreshOfflineBibleKeysCache().catch(() => null);
     if (candidateIds.some(id => bmCachedOfflineBibleKeys.has(id))) return bmRetrieveBi12Phrase(query, token, { retriedKeys: true, explicitEdition: explicitEd, bookBoostId: (options && options.bookBoostId) || 0 });
   }
-  if (!available) return { available: false, results: [], bi12Isolated: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Complete: false, bi12Partial: false, bi12Missing: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Bridges, diag: { editions: diagEditions } };
+  if (!available) return { available: false, results: [], bi12Isolated: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Complete: false, bi12Partial: false, bi12Missing: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", requestedEditionMissing: explicitEd.mode === "specific" || explicitEd.mode === "only_bi12", bi12Bridges, diag: { editions: diagEditions } };
   const relevantNative = bmAssistantFilterRelevant(nativeAll, query, primaryDfStats).kept;
   const relevantThematic = bmAssistantFilterRelevant(thematicAll, query, primaryDfStats).kept;
   const merged = bmAssistantMergeNativeThematic(relevantNative, relevantThematic, 40, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => explicitEd.mode === "compare" ? `${r.editionId}:${r.ref}` : r.ref);
@@ -48604,7 +48605,7 @@ async function bmOnlineOrient(query, localSources, opts = {}) {
     const salvage = key => {
       const m = String(res.text || "").match(new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)`));
       if (!m) return "";
-      try { return JSON.parse(`"${m[1]}"`).trim(); } catch (_e) { return m[1].replace(/\\n/g, "\n").trim(); }
+      try { return JSON.parse(`"${m[1]}"`).trim(); } catch (_e) { return m[1].replace(/\\n/g, "\n").replace(/\\"/g, '"').trim(); }
     };
     const localSection = salvage("dalle_fonti_locali");
     const generalSection = salvage("approfondimento");
