@@ -46666,6 +46666,11 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     const seenRefs = new Set();
     let anyAvailable = false;
     let diagEditions = [];
+    let allBi12Isolated = true;
+    let anyBi12Partial = false;
+    let anyRequestedMissing = false;
+    let operatorEditionUsed = "";
+    let operatorDfStats = null;
     for (const branch of branches) {
       const excluded = [];
       const positive = branch
@@ -46675,7 +46680,24 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
       if (!positive) continue;
       const part = await bmRetrieveBi12Phrase(positive, token, subOptions);
       if (part && part.available) anyAvailable = true;
-      if (part && part.diag && Array.isArray(part.diag.editions)) diagEditions = diagEditions.concat(part.diag.editions);
+      if (!part || !part.bi12Isolated) allBi12Isolated = false;
+      if (part && part.bi12Partial) anyBi12Partial = true;
+      if (part && part.requestedEditionMissing) anyRequestedMissing = true;
+      if (!operatorEditionUsed && part && part.editionUsed) operatorEditionUsed = part.editionUsed;
+      if (!operatorDfStats && part && part.dfStats) operatorDfStats = part.dfStats;
+      if (part && part.diag && Array.isArray(part.diag.editions)) {
+        part.diag.editions.forEach(ed => {
+          const prev = diagEditions.find(x => x.id === ed.id);
+          if (!prev) diagEditions.push({ ...ed });
+          else {
+            prev.rows = Math.max(prev.rows || 0, ed.rows || 0);
+            prev.books = Math.max(prev.books || 0, ed.books || 0);
+            prev.nativeRows = Math.max(prev.nativeRows || 0, ed.nativeRows || 0);
+            prev.nativeHits = (prev.nativeHits || 0) + (ed.nativeHits || 0);
+            prev.suppressed = (prev.suppressed || 0) + (ed.suppressed || 0);
+          }
+        });
+      }
       (part && part.results ? part.results : []).forEach(r => {
         const normText = bmAssistantNorm(r.text || "");
         if (excluded.some(w => w && ` ${normText} `.includes(` ${w} `))) return;
@@ -46685,7 +46707,10 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
       });
     }
     merged.sort((a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || (b.score || 0) - (a.score || 0));
-    return { available: anyAvailable, results: merged.slice(0, 12), bi12Isolated: false, bi12Bridges: bmAssistantDetectBi12Bridges(query), diag: { editions: diagEditions } };
+    // Ogni ramo è già filtrato per pertinenza sulla sua parte positiva:
+    // operatorHandled impedisce un secondo filtro sull'intera query con
+    // OR/NOT/-termine, che trasformerebbe OR in AND e scarterebbe i validi.
+    return { available: anyAvailable, results: merged.slice(0, 12), operatorHandled: true, bi12Isolated: allBi12Isolated && diagEditions.length > 0, bi12Partial: anyBi12Partial, requestedEditionMissing: anyRequestedMissing, editionUsed: operatorEditionUsed, dfStats: operatorDfStats, bi12Bridges: bmAssistantDetectBi12Bridges(query), diag: { editions: diagEditions } };
   }
   const retriedKeys = options === true || Boolean(options && options.retriedKeys);
   const explicitEd = (options && options.explicitEdition) || bmAssistantExtractExplicitEdition(query);
@@ -48562,6 +48587,16 @@ async function bmOnlineOrient(query, localSources, opts = {}) {
   // Mai una seconda bmOnlineAsk per la stessa domanda (doppia quota gratuita).
   const res = await bmOnlineAsk(query, localSources || [], { orient: true, intent: opts.intent, bi12Bridges: opts.bi12Bridges, priorityKind: opts.priorityKind });
   if (!res || !res.text) return res;
+  // La nota di troncamento appesa da bmOnlineAsk non deve perdersi quando
+  // il testo viene ricostruito dai soli campi JSON (parsed o salvage).
+  const withTruncationNote = text => {
+    const out = String(text || "").trim();
+    if (!res.truncated || !out || /risposta (?:interrotta|accorciata)/.test(out)) return out;
+    const providerCut = /^(length|MAX_TOKENS)$/i.test(String(res.finishReason || ""));
+    return out + (providerCut
+      ? "\n\n[risposta interrotta dal limite del provider: potrebbe essere incompleta]"
+      : "\n\n[risposta accorciata da BM per leggibilità: potrebbe essere incompleta]");
+  };
   const parsed = bmAssistantParseOrientation(res.text);
   if (!parsed) {
     // JSON troncato/malformato: salva le sezioni testuali se leggibili,
@@ -48577,14 +48612,14 @@ async function bmOnlineOrient(query, localSources, opts = {}) {
       localSection ? `**Dalle tue fonti locali**\n${localSection}` : "",
       generalSection ? `**Approfondimento generale del modello — non dalle tue fonti locali**\n${generalSection}` : ""
     ].filter(Boolean).join("\n\n");
-    if (salvaged) return { ...res, text: salvaged, orientParseFailed: true };
+    if (salvaged) return { ...res, text: withTruncationNote(salvaged), orientParseFailed: true };
     if (/^\s*\{/.test(res.text)) return { ...res, text: "", error: true, orientParseFailed: true };
     return { ...res, orientParseFailed: true };
   }
   const sections = [];
   if (parsed.dalleFontiLocali) sections.push(`**Dalle tue fonti locali**\n${parsed.dalleFontiLocali}`);
   if (parsed.approfondimento) sections.push(`**Approfondimento generale del modello — non dalle tue fonti locali**\n${parsed.approfondimento}`);
-  return { ...res, orientation: parsed, text: sections.join("\n\n") };
+  return { ...res, orientation: parsed, text: withTruncationNote(sections.join("\n\n")) };
 }
 async function bmAssistantStudyAnswer(query, token, options = {}) {
   bmAssistantSetMode("thinking", "BM cerca nelle tue fonti locali…");
@@ -48694,7 +48729,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
 
   // 4. Ricerca nella Bibbia: esclusivamente bi12 italiana, salvo confronto esplicito
   const bi12 = settled.bi12;
-  const bi12Relevant = bi12 && bi12.available ? bmAssistantFilterRelevant(bi12.results, thematicQuery, bi12.dfStats || null) : { kept: [], suppressed: 0 };
+  const bi12Relevant = bi12 && bi12.available
+    ? (bi12.operatorHandled ? { kept: bi12.results, suppressed: 0 } : bmAssistantFilterRelevant(bi12.results, thematicQuery, bi12.dfStats || null))
+    : { kept: [], suppressed: 0 };
   suppressedWeak += bi12Relevant.suppressed + ((bi12 && bi12.diag && bi12.diag.editions) ? bi12.diag.editions.reduce((n, e) => n + (e.suppressed || 0), 0) : 0);
   const seenVerseRefs = new Set([refVerse && refVerse.ref, refVerseCmp && !refVerseCmp.missing && refVerseCmp.ref].filter(Boolean));
   if (bi12 && bi12.available && bi12Relevant.kept.length) {
@@ -48717,9 +48754,10 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     });
     bmAssistantState.lastCandidates = bi12Pick;
     if (!refVerse && bi12Pick.length) bmAssistantState.lastRef = bi12Pick[0];
-  } else if (bi12 && !bi12.available && !refVerse) missing.push("TNM 1987 (bi12) italiana");
-  if (bi12 && bi12.requestedEditionMissing) missing.push(`edizione richiesta (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")})`);
-  if (ref && !refVerse && explicitEd.mode !== "compare") missing.push(`edizione richiesta (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")})`);
+  } else if (bi12 && !bi12.available && !refVerse && explicitEd.mode !== "specific") missing.push("TNM 1987 (bi12) italiana");
+  if (bi12 && bi12.requestedEditionMissing && explicitEd.mode === "specific") missing.push(`edizione richiesta (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")})`);
+  if (ref && !refVerse && explicitEd.mode === "specific" && !(bi12 && bi12.requestedEditionMissing)) missing.push(`edizione richiesta (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")})`);
+  if (ref && !refVerse && explicitEd.mode !== "compare" && explicitEd.mode !== "specific" && !(bi12 && !bi12.available)) missing.push("TNM 1987 (bi12) italiana");
   if (intent === "edition_compare" && ref && !refVerseCmp) missing.push("edizione di confronto");
   if (bi12 && bi12.bi12Partial) missing.push("bi12 parziale sul dispositivo (nessun ripiego su altre Bibbie)");
 
