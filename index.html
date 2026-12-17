@@ -44441,13 +44441,14 @@ function bmAssistantNorm(text) {
     .replace(/\b(\d{1,3})\.(\d{3})\b/g, "$1$2")
     .replace(/\b(\d{1,3})\.(\d{3})\b/g, "$1$2")
     .replace(/\b(a\s*\.?\s*e\s*\.?\s*v\.?|e\s*\.?\s*v\.?|a\s*\.?\s*e\s*\.?\s*c\.?)\b/gi, " ")
+    .replace(/(?:^|[\s"'«“(])(?:l|d|un|dell|all|nell|sull|dall)['’]\s*(?=\p{L})/giu, " ")
     .replace(/(\p{L})-(\p{L})/gu, "$1 $2");
   return out.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
 function bmAssistantTokens(text, keepStopwords = false) {
   const toks = [...new Set(bmAssistantNorm(text).split(/\s+/).filter(Boolean))];
   if (keepStopwords) return toks;
-  const shortTerms = new Set(["ur", "uz", "re"]);
+  const shortTerms = new Set(["ur", "uz", "re", "og", "er", "on"]);
   const keepCapitalAi = /(?:^|\s)Ai(?=$|[\s,.;:!?])/.test(String(text || ""));
   return toks.filter(t => {
     if (t === "ai") return keepCapitalAi;
@@ -45726,11 +45727,33 @@ function bmAssistantComputeIdf(token, dfStats) {
   const f = dfStats.df.get(st) || dfStats.df.get(token) || 0;
   return Math.min(9, Math.log(1 + (dfStats.totalDocs - f + 0.5) / (f + 0.5)));
 }
+function bmAssistantSubphrases(phraseNorm) {
+  const words = String(phraseNorm || "").split(/\s+/).filter(Boolean);
+  const subs = [];
+  for (let len = 3; len >= 2; len--) {
+    for (let i = 0; i + len <= words.length; i++) {
+      const segWords = words.slice(i, i + len);
+      if (segWords.every(w => BM_ASSISTANT_STOPWORDS.has(w))) continue;
+      const seg = segWords.join(" ");
+      if (seg.length >= 6) subs.push({ seg, len });
+    }
+  }
+  return subs;
+}
 function bmAssistantScoreNorm(normText, tokens, phraseNorm = "", dfStats = null) {
   if (!normText || !tokens.length) return 0;
   let score = 0;
-  if (phraseNorm && phraseNorm.length > 6 && ` ${normText} `.includes(` ${phraseNorm} `)) {
-    score += 125 + Math.min(45, phraseNorm.length * 1.4);
+  const paddedText = ` ${normText} `;
+  if (phraseNorm && phraseNorm.length >= 4 && paddedText.includes(` ${phraseNorm} `)) {
+    score += 180 + Math.min(70, phraseNorm.length * 1.8);
+  } else if (phraseNorm && phraseNorm.includes(" ")) {
+    let subHits3 = 0, subHits2 = 0;
+    for (const sub of bmAssistantSubphrases(phraseNorm)) {
+      if (!paddedText.includes(` ${sub.seg} `)) continue;
+      if (sub.len === 3) subHits3++; else subHits2++;
+    }
+    if (subHits3) score += Math.min(110, subHits3 * 45);
+    else if (subHits2) score += Math.min(60, subHits2 * 24);
   }
   const words = normText.split(/\s+/).filter(Boolean);
   const docLen = Math.max(1, words.length);
