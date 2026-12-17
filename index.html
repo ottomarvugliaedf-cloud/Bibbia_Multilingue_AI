@@ -7818,7 +7818,7 @@ body.oled-mode .pub-ref-badge {
     .bm-assistant-origin-status.is-online { color: #81c784; }
     .bm-assistant-origin-status.is-fallback { color: #ffd54f; }
     .bm-assistant-source {
-      margin-top: 8px; padding: 9px 10px; border-radius: 10px;
+      margin-top: 8px; padding: 9px 10px; border-radius: 10px; scroll-margin-top: 128px;
       background: var(--surface-base, var(--bg-card)); border: 1px solid var(--border-subtle, var(--border-color));
     }
     .bm-assistant-source-label { font-size: 11px; font-weight: 900; letter-spacing: 0.5px; text-transform: uppercase; color: var(--primary-light); margin-bottom: 4px; }
@@ -44378,7 +44378,7 @@ const bmAssistantState = {
   conversationHistory: [],
   activeSpeakBtnKey: "",
   ttsPaused: false, ttsActive: false,
-  actionSeq: 0,
+  actionSeq: 0, sectionScrollSeq: 0,
   actions: new Map()
 };
 const BM_ASSISTANT_STOPWORDS = new Set(("il lo la i gli le un uno una di a da in con su per tra fra e o ma che chi cui non si ci ne del dello della dei degli delle al allo alla ai agli alle dal dallo dalla dai dagli dalle nel nello nella nei negli nelle sul sullo sulla sui sugli sulle dell sull all nell dall col coi e sono era erano essere stato stata stati state avere ha hanno io tu lui lei noi voi loro mio tuo suo nostro vostro questo questa questi queste quello quella quelli quelle come quando dove perche cosa cose cos quale quali qual quanto quanta riguardo dimmi fare dire dice dicono parla parlano vuol significa significano permette avvenne successe accadde cerca trovare spiegami spiega riassumi approfondisci mi ti vi puoi potresti vorrei vorresti sapere spieghi dirmi raccontami racconta descrivi illustrami chiariscimi aiutami gentilmente favore grazie prego sai sapresti conosci tutto tutta tutti tutte posso devo bisogna voglio versetto passo significato spiegazione cronologia trovava trova").split(" "));
@@ -44843,6 +44843,7 @@ function bmAssistantSourceCard(source) {
 function bmAssistantAppendMessage(role, html, options = {}) {
   const box = document.getElementById("bmAssistantMessages");
   if (!box) return null;
+  bmAssistantState.sectionScrollSeq++;
   const el = document.createElement("div");
   el.className = "bm-assistant-msg " + (role === "user" ? "is-user" : role === "system" ? "is-system" : "is-bm");
   el.innerHTML = html;
@@ -44860,8 +44861,8 @@ function bmAssistantAppendMessage(role, html, options = {}) {
     const alignSource = () => {
       const card = el.querySelector(`[data-bm-source-kind="${options.scrollToSource}"]`);
       if (!card) { box.scrollTop = Math.max(0, el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6); return; }
-      box.scrollTop = Math.max(0, card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6);
       bmAssistantMarkCurrentSection(el, options.scrollToSource);
+      bmAssistantAlignSection(box, el, card, "auto");
     };
     requestAnimationFrame(() => requestAnimationFrame(alignSource));
   } else if (options.scrollToStart) {
@@ -44943,13 +44944,73 @@ function bmAssistantMarkCurrentSection(msgEl, kind) {
   });
   return first;
 }
+function bmAssistantAlignSection(box, msgEl, card, behavior) {
+  if (!box || !msgEl || !card) return false;
+  const seq = ++bmAssistantState.sectionScrollSeq;
+  // La nav pillole è sticky dentro il messaggio e può occupare due righe:
+  // l'inizio sezione va ancorato sotto la sua altezza reale, non a -6px
+  // dal bordo del contenitore (che lasciava titolo e prime righe coperti).
+  box.querySelectorAll(".bm-assistant-msg").forEach(m => { m.style.paddingBottom = ""; });
+  const nav = msgEl.querySelector(".bm-assistant-section-nav");
+  const navHeight = nav ? nav.getBoundingClientRect().height : 0;
+  const stickyTop = nav ? (parseFloat(getComputedStyle(nav).top) || 0) : 0;
+  const desiredTop = nav ? Math.max(8, stickyTop + navHeight + 8) : 8;
+  const boxRect = box.getBoundingClientRect();
+  const cardRect = card.getBoundingClientRect();
+  let target = Math.max(0, cardRect.top - boxRect.top + box.scrollTop - desiredTop);
+  const ensureRoom = wanted => {
+    const maxScroll = Math.max(0, box.scrollHeight - box.clientHeight);
+    if (wanted <= maxScroll) return;
+    // Ultima sezione (es. Groq): senza spazio sotto, il contenitore si ferma
+    // prima e l'inizio resta sotto le pillole. Lo spazio va dentro il
+    // messaggio, così la nav sticky resta agganciata durante l'allineamento.
+    const basePad = parseFloat(getComputedStyle(msgEl).paddingBottom) || 10;
+    msgEl.style.paddingBottom = Math.ceil(basePad + (wanted - maxScroll) + 8) + "px";
+  };
+  ensureRoom(target);
+  box.scrollTo({ top: target, behavior: behavior || "auto" });
+  const correct = () => {
+    if (seq !== bmAssistantState.sectionScrollSeq || !card.isConnected || !nav || !nav.isConnected) return;
+    const b = box.getBoundingClientRect();
+    const n = nav.getBoundingClientRect();
+    const c = card.getBoundingClientRect();
+    if (n.bottom <= b.top + 8) return; // nav già uscita in alto: inizio visibile
+    const diff = c.top - (n.bottom + 8);
+    if (Math.abs(diff) <= 1 || Math.abs(diff) > 56) return;
+    const wanted = Math.max(0, box.scrollTop + diff);
+    ensureRoom(wanted);
+    box.scrollTop = wanted;
+  };
+  if (behavior === "smooth") {
+    let done = false;
+    const finish = () => { if (done) return; done = true; cleanup(); correct(); };
+    const cancel = () => { if (done) return; done = true; cleanup(); if (seq === bmAssistantState.sectionScrollSeq) bmAssistantState.sectionScrollSeq++; };
+    const cleanup = () => {
+      box.removeEventListener("scrollend", finish);
+      box.removeEventListener("pointerdown", cancel);
+      box.removeEventListener("wheel", cancel);
+      box.removeEventListener("touchstart", cancel);
+      box.removeEventListener("keydown", cancel);
+      clearTimeout(timer);
+    };
+    const timer = setTimeout(finish, 1500);
+    box.addEventListener("scrollend", finish, { once: true });
+    box.addEventListener("pointerdown", cancel, { once: true, passive: true });
+    box.addEventListener("wheel", cancel, { once: true, passive: true });
+    box.addEventListener("touchstart", cancel, { once: true, passive: true });
+    box.addEventListener("keydown", cancel, { once: true });
+  } else {
+    requestAnimationFrame(() => requestAnimationFrame(correct));
+  }
+  return true;
+}
 function bmAssistantScrollToSection(btn, kind) {
   const msgEl = btn && btn.closest ? btn.closest(".bm-assistant-msg") : null;
   const box = document.getElementById("bmAssistantMessages");
   if (!msgEl || !box) return false;
   const card = bmAssistantMarkCurrentSection(msgEl, kind);
   if (!card) return false;
-  box.scrollTo({ top: Math.max(0, card.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop - 6), behavior: (typeof getBmScrollBehavior === "function" ? getBmScrollBehavior() : "auto") });
+  bmAssistantAlignSection(box, msgEl, card, (typeof getBmScrollBehavior === "function" ? getBmScrollBehavior() : "auto"));
   const live = document.getElementById("bmAssistantLive");
   if (live) live.textContent = `Sezione ${card.querySelector(".bm-assistant-source-label")?.textContent || kind}`;
   card.focus({ preventScroll: true });
