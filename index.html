@@ -44382,7 +44382,7 @@ const bmAssistantState = {
   actions: new Map()
 };
 const BM_ASSISTANT_STOPWORDS = new Set(("il lo la i gli le un uno una di a da in con su per tra fra e o ma che chi cui non si ci ne del dello della dei degli delle al allo alla ai agli alle dal dallo dalla dai dagli dalle nel nello nella nei negli nelle sul sullo sulla sui sugli sulle dell sull all nell dall col coi e sono era erano essere stato stata stati state avere ha hanno io tu lui lei noi voi loro mio tuo suo nostro vostro questo questa questi queste quello quella quelli quelle come quando dove perche cosa cose cos quale quali qual quanto quanta riguardo dimmi fare dire dice dicono parla parlano vuol significa significano permette avvenne successe accadde cerca trovare spiegami spiega riassumi approfondisci mi ti vi puoi potresti vorrei vorresti sapere spieghi dirmi raccontami racconta descrivi illustrami chiariscimi aiutami gentilmente favore grazie prego sai sapresti conosci tutto tutta tutti tutte posso devo bisogna voglio versetto passo significato spiegazione cronologia trovava trova").split(" "));
-const BM_ASSISTANT_META_TOKENS = new Set(["bibbia", "bi12", "tnm", "nwtsty", "cei", "riveduta", "diodati", "tilc", "1987", "traduzione", "versione", "edizione", "parla", "parlano", "relazione", "citta", "fiume", "monte", "versetto", "passo", "significato", "spiegazione", "cronologia", "trovava", "posso", "devo", "bisogna", "voglio", "vuol", "dice", "dicono", "cosa", "significa", "perche", "libro", "lettera", "vangelo", "atti", "perspicacia", "scrittura", "cartine", "mappe"]);
+const BM_ASSISTANT_META_TOKENS = new Set(["bibbia", "bi12", "tnm", "nwtsty", "cei", "riveduta", "diodati", "tilc", "1987", "traduzione", "versione", "edizione", "parla", "parlano", "relazione", "citta", "fiume", "monte", "versetto", "passo", "significato", "spiegazione", "cronologia", "trovava", "posso", "devo", "bisogna", "voglio", "vuol", "dice", "dicono", "cosa", "significa", "perche", "libro", "lettera", "vangelo", "atti", "perspicacia", "scrittura", "cartine", "mappe", "anche", "differenza", "differenze", "rifiutano", "rifiuta"]);
 const BM_ASSISTANT_SYNONYMS = {
   risurrezione: ["risurrezione", "resurrezione", "risuscitare"], resurrezione: ["resurrezione", "risurrezione", "risuscitare"],
   preghiera: ["preghiera", "pregare"], pregare: ["pregare", "preghiera"],
@@ -44445,26 +44445,141 @@ function bmAssistantNorm(text) {
     .replace(/(\p{L})-(\p{L})/gu, "$1 $2");
   return out.replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim();
 }
+const BM_ASSISTANT_ATTR_PATTERNS = [
+  /(?:^|\s)(?:secondo|per|presso|tra|fra|dai|dei|ai|agli)\s+(?:i\s+)?testimoni\s+di\s+geova\b/gi,
+  /\b(?:danno|da|dà|date|insegnano|insegna|interpretano|interpreta|dicono|dice|credono|crede|spiegano|spiega|pensano|pensa|ritengono|ritiene|sostengono|sostiene|affermano|afferma|chiamano|chiama)\s+(?:i\s+)?testimoni\s+di\s+geova\b/gi,
+  /^\s*(?:i\s+)?testimoni\s+di\s+geova\s*$/gi,
+  /(?:^|\s)(?:i\s+)?testimoni\s+di\s+geova(?=\s+(?:di|dei|del|dello|della|sulla|sullo|sulle|sugli|su|in|il|la|lo|le|gli|un|uno|una)\b)/gi,
+  /^\s*perch[eé]\s+(?:i\s+)?testimoni\s+di\s+geova\s+(?:non\s+)?(?:si\s+)?(?:festeggiano|festeggia|usano|usa|credono|crede|insegnano|insegna|dicono|dice|chiamano|chiama|accettano|accetta|rifiutano|rifiuta)\b/gi,
+  /(?:^|\s)(?:secondo|per|nella|nelle|dalla|dalle|la|le)\s+(?:la\s+)?(?:torre\s+di\s+guardia|pubblicazioni(?:\s+bibliche)?|organizzazione|societ[aà]\s+torre\s+di\s+guardia|corpo\s+direttivo)\b/gi,
+  /\bsecondo\s+(?:la\s+bibbia|le\s+scritture|gli\s+studiosi|voi|te|la\s+dottrina)\b/gi
+];
+const BM_ASSISTANT_META_Q_PATTERNS = [
+  /\b(?:che|quale|quali)\s+(?:interpretazion[ei]|spiegazion[ei]|significat[oi]|comprension[ei]|intendiment[oi]|vision[ei]|posizion[ei]|dottrin[ae]|insegnament[oi]|senso)\s+(?:ne\s+)?(?:danno|da|dà|date|diamo|viene\s+dat[oa]|hanno|ha|attribuiscono|attribuisce)\b/gi,
+  /\b(?:come|in\s+che\s+modo)\s+(?:lo|la|li|le|ne|se\s+ne)?\s*(?:interpretano|interpreta|spiegano|spiega|intendono|intende|comprendono|comprende|vedono|vede|considerano|considera|identificano|identifica|viene\s+interpretat[oaie]|vengono\s+interpretat[oaie])\b/gi,
+  /\b(?:che\s+cosa|cosa|che)\s+(?:ne\s+)?(?:pensano|pensa|insegnano|insegna|credono|crede|dicono|dice|spiegano|spiega|affermano|afferma|ritengono|ritiene|sostengono|sostiene|significa(?:no)?|vuol\s+dire|vogliono\s+dire|rappresenta(?:no)?|simboleggia(?:no)?|indica(?:no)?)\b/gi,
+  /\b(?:qual\s*['’]?[eè]|quale\s+[eè]|quali\s+sono)\s+(?:l['’]\s*|la\s+|il\s+|i\s+|le\s+)?(?:interpretazion[ei]|spiegazion[ei]|significat[oi]|senso|identit[aà]|dottrin[ae]|insegnament[oi]|posizion[ei]|comprension[ei])\b/gi,
+  /\bchi\s+(?:sono|era|erano|fu|furono|e|è|rappresenta(?:no)?|simboleggia(?:no)?|indica(?:no)?|significa(?:no)?)\b/gi,
+  /\b(?:perch[eé]|come\s+mai)\s+(?:non\s+)?(?:usano|usa|credono|crede|insegnano|insegna|dicono|dice|chiamano|chiama|festeggiano|festeggia|accettano|accetta|rifiutano|rifiuta)\b/gi,
+  /\b(?:ne\s+(?:danno|pensano|dicono|parlano|insegnano|spiegano)|a\s+riguardo|al\s+riguardo|a\s+proposito(?:\s+di)?|in\s+merito(?:\s+a)?)\b/gi,
+  /^\s*(?:che\s+dire|che\s+cosa\s+dire|cosa\s+dire)\s+(?:di|del|dello|della|dei|degli|delle|sul|sulla|sullo|sulle|sugli)\s+/i,
+  /\bche\s+relazione\s+ha\s+con\b/gi,
+  /\b(?:nella\s+bibbia|nelle\s+scritture)\s+se\s+ne\s+parla\b/gi,
+  /\bche\s+cosa\s+si\s+dice\s+(?:di|dei|del|dello|della|sulla|sullo|sulle|sugli|su)\b/gi
+];
+const BM_ASSISTANT_LEAD_CMD_PATTERNS = [
+  /^(?:cerca|trova|ritrova|cerco|vorrei\s+sapere|mi\s+dici|dimmi|parlami|spiegami|spiega|analizza|studiamo|approfondisci|riassumi|apri|mostra|confronta|confrontare|verifica|controlla|vai\s+(?:a|in|su))\s+/i,
+  /^(?:dove\s+(?:si\s+parla|parla|e\s+scritto|è\s+scritto|si\s+trova\s+scritto|leggo|trovo)|dov['’]\s*(?:e|è)\s+scritto)\s+(?:che\s+|di\s+|del\s+|dello\s+|della\s+|dei\s+|degli\s+|delle\s+|dell['’]\s*)?/i,
+  /^(?:che\s+cosa|cosa|che)\s+(?:dice|dicono|significa|vuol\s+dire|indica)(?:\s+(?:la\s+|nella\s+)?(?:bibbia|scrittura|bi12|tnm(?:\s+(?:1987|studio|2017|2026))?|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc|perspicacia|tutta\s+la\s+scrittura))?(?:\s+(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)|\s+|$)/i,
+  /^(?:l['’]\s*espressione|espressione|la\s+frase|frase|il\s+passo|passo|il\s+versetto|versetto)\s+(?:che\s+(?:dice|diceva)\s+)?/i,
+  /^(?:chi|che\s+cosa|cosa)\s+(?:era|erano|fu|furono|e|è|sono)\s+/i,
+  /^(?:riguardo|quanto)\s+(?:a|ai|agli|alle|alla|allo|al)\s+/i,
+  /\s+(?:spiegamelo|spiegami|spiega|riassumilo|riassumi|approfondisci)\s*[?!.]*$/i,
+  /\b(?:in|su|nella|nel|dalla|dal)?\s*(?:perspicacia|tutta\s+la\s+scrittura|cartine|mappe|bi12|nwtsty)\b/gi,
+  /\b(?:nella|dalla|in|su|la)\s+(?:bibbia|scrittur[ae]|bi12|tnm\s*1987|tnm\s*studio|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc)\b/gi,
+  /^(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in|ai|agli|alla|allo|alle|al)(?:['’]\s*|\s+)/i,
+  /^(?:(?:il|lo|la|i|gli|le|un|uno|una)\s+|l['’]\s*)/i,
+  /^(?:numero\s+)(?=\d)/i,
+  /^["“«'’]+|["”»'’?!.]+$/g
+];
+const BM_ASSISTANT_FRAME_TOKENS = new Set(["interpretazione", "spiegazione", "significato", "dottrina", "insegnamento", "posizione", "visione", "senso", "relazione", "teologia", "chiamano", "chiama", "cosi", "stessi", "senno", "secondo", "danno", "pensano", "credono", "insegnano", "interpretano", "spiegano", "dicono"]);
+function bmAssistantCleanClause(clause) {
+  const s = String(clause || "").trim();
+  if (!s) return "";
+  const quoted = s.match(/["“«]([^"”»]{2,})["”»]/);
+  if (quoted && quoted[1] && quoted[1].trim().length >= 2) return quoted[1].trim();
+  const contentTokens = str => bmAssistantTokens(str).filter(t => !BM_ASSISTANT_META_TOKENS.has(t));
+  const hasContent = str => contentTokens(str).length > 0;
+  const frameOnly = str => {
+    const toks = contentTokens(str);
+    return toks.length > 0 && toks.every(t => BM_ASSISTANT_FRAME_TOKENS.has(t));
+  };
+  const stripMetaLead = str => {
+    let out = bmAssistantStripCommand(str, BM_ASSISTANT_META_Q_PATTERNS);
+    out = bmAssistantStripCommand(out, BM_ASSISTANT_LEAD_CMD_PATTERNS);
+    return bmAssistantStripCommand(out, BM_ASSISTANT_LEAD_CMD_PATTERNS);
+  };
+  // Rimuove l'attribuzione («secondo i testimoni di Geova», «ne danno i
+  // testimoni di Geova») solo in cornice sintattica vera e solo se resta un
+  // soggetto non di cornice: «Chi sono i testimoni di Geova?» e
+  // «interpretazione dei testimoni di Geova» conservano il loro soggetto,
+  // mentre «Due testimoni di Rivelazione. Che interpretazione ne danno i
+  // testimoni di Geova?» cerca «Due testimoni» (+ libro Rivelazione).
+  const metaCleaned = stripMetaLead(s);
+  if (/^(?:chi\s+(?:sono|era|erano)|cosa\s+ne\s+pensano|che\s+cosa\s+ne\s+pensano|come\s+si\s+chiamano)\b/i.test(s) && /testimoni\s+di\s+geova/i.test(s) && !/\b(?:di|dei|del|della|sulla|sul|su)\s+(?:due|grande|nome|sangue)\b/i.test(s)) return "testimoni di Geova";
+  let attributionBase = metaCleaned;
+  // Attribuzione in coda dopo il soggetto («Ai due testimoni di Rivelazione
+  // che interpretazione danno i testimoni di Geova?»), ma non co-soggetto
+  // coordinato («… e i testimoni di Geova»).
+  if (/\s+i\s+testimoni\s+di\s+geova\s*$/i.test(attributionBase) && !/\b(?:e|ed)\s+i\s+testimoni\s+di\s+geova\s*$/i.test(attributionBase)) {
+    attributionBase = attributionBase.replace(/\s+i\s+testimoni\s+di\s+geova\s*$/i, "").trim();
+  }
+  const noAttr = bmAssistantStripCommand(attributionBase, BM_ASSISTANT_ATTR_PATTERNS);
+  if (noAttr !== attributionBase) {
+    const cleanedNoAttr = stripMetaLead(noAttr);
+    if (hasContent(cleanedNoAttr) && !frameOnly(cleanedNoAttr)) return cleanedNoAttr;
+    // Attribuzione come soggetto/co-soggetto («interpretazione dei
+    // testimoni di Geova», «testimoni di Geova di se stessi»): conservarla.
+    if (/^(?:interpretazion[ei]|dottrin[ae]|insegnament[oi])\s+(?:dei|degli|delle)\s+testimoni\s+di\s+geova\b/i.test(s) || /^(?:i\s+)?testimoni\s+di\s+geova\s+di\s+se\s+stessi\b/i.test(metaCleaned)) return metaCleaned;
+    // Cornice pura («Che interpretazione ne danno i testimoni di Geova?»
+    // come clausola successiva a un soggetto): nessun soggetto locale qui.
+    return "";
+  }
+  return frameOnly(attributionBase) ? "" : attributionBase;
+}
 function bmAssistantCleanExpression(raw) {
   const src = String(raw || "").trim();
   if (!src) return "";
   const quoted = src.match(/["“«]([^"”»]{2,})["”»]/);
   if (quoted && quoted[1] && quoted[1].trim().length >= 2) return quoted[1].trim();
-  const cleaned = bmAssistantStripCommand(src, [
-    /^(?:cerca|trova|ritrova|cerco|vorrei\s+sapere|mi\s+dici|dimmi|parlami|spiegami|spiega|analizza|studiamo|approfondisci|riassumi|apri|mostra|vai\s+(?:a|in|su))\s+/i,
-    /^(?:dove\s+(?:si\s+parla|parla|e\s+scritto|è\s+scritto|si\s+trova\s+scritto|leggo|trovo)|dov['’]\s*(?:e|è)\s+scritto)\s+(?:che\s+|di\s+|del\s+|dello\s+|della\s+|dei\s+|degli\s+|delle\s+|dell['’]\s*)?/i,
-    /^(?:che\s+cosa|cosa|che)\s+(?:dice|dicono|significa|vuol\s+dire|indica)(?:\s+(?:la\s+|nella\s+)?(?:bibbia|scrittura|bi12|tnm(?:\s+(?:1987|studio|2017|2026))?|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc|perspicacia|tutta\s+la\s+scrittura))?(?:\s+(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)|\s+|$)/i,
-    /^(?:l['’]\s*espressione|espressione|la\s+frase|frase|il\s+passo|passo|il\s+versetto|versetto)\s+(?:che\s+(?:dice|diceva)\s+)?/i,
-    /^(?:chi|che\s+cosa|cosa)\s+(?:era|erano|fu|furono|e|è|sono)\s+/i,
-    /^(?:riguardo|quanto)\s+(?:a|ai|agli|alle|alla|allo|al)\s+/i,
-    /\s+(?:spiegamelo|spiegami|spiega|riassumilo|riassumi|approfondisci)\s*[?!.]*$/i,
-    /\b(?:nella|dalla|in|su|la)\s+(?:bi12|tnm\s*1987|tnm\s*studio|nwtsty|cei|nuova\s+riveduta|riveduta|nuova\s+diodati|diodati|tilc)\b/gi,
-    /\b(?:in|su|nella|nel|dalla|dal)?\s*(?:perspicacia|tutta\s+la\s+scrittura|cartine|mappe|bi12|nwtsty)\b/gi,
-    /^(?:sulla|sullo|sulle|sugli|della|dello|delle|degli|nella|nello|nelle|negli|sull|dell|nell|sul|sui|del|dei|nel|nei|su|di|in)(?:['’]\s*|\s+)/i,
-    /^(?:(?:il|lo|la|i|gli|le|un|uno|una)\s+|l['’]\s*)/i,
-    /^["“«'’]+|["”»'’?!.]+$/g
-  ]);
-  return (cleaned || src.replace(/^["“«]+|["”»?!.]+$/g, "")).trim();
+  const contentTokens = str => bmAssistantTokens(str).filter(t => !BM_ASSISTANT_META_TOKENS.has(t));
+  const hasContent = str => contentTokens(str).length > 0;
+  const frameOnly = str => {
+    const toks = contentTokens(str);
+    return toks.length > 0 && toks.every(t => BM_ASSISTANT_FRAME_TOKENS.has(t));
+  };
+  // Protegge abbreviazioni e riferimenti dallo split in clausole:
+  // «Gen. 1:1. Che cosa significa?» e «607 a.E.V. Che interpretazione…?»
+  // non devono diventare «Gen» / «607 a».
+  const protectedSrc = src
+    .replace(/\b(a\.E\.V\.|e\.v\.|a\.e\.c\.)(?=\s+(?:che|cosa|come|chi|perch[eé]|qual[ei]|dove|quando)\b)/gi, m => m.slice(0, -1).replace(/\./g, "\u0001") + ".")
+    .replace(/\b(a\.E\.V\.|e\.v\.|a\.e\.c\.)/gi, m => m.replace(/\./g, "\u0001"))
+    .replace(/\b(?:[123]\s*)?(?:Gen|Es|Lev|Num|Deut|Gios|Giu|Rut|Sam|Re|Cr|Esd|Ne|Est|Gb|Sal|Prov|Eccl|Cant|Is|Ger|Lam|Ez|Dan|Os|Gioe|Am|Abd|Gion|Mic|Na|Ab|Sof|Ag|Zac|Mal|Mt|Matt|Mc|Lc|Gv|Giov|At|Rom|Cor|Gal|Ef|Fil|Col|Tes|Tim|Tit|Fm|Eb|Gc|Pt|Gd|Riv|Ap)\.(?=\s*\d)/gi, m => m.replace(/\./g, "\u0001"))
+    .replace(/\b(?:Sig|Dott|Prof|Ing|Avv)\.(?=\s+\p{Lu})/gu, m => m.replace(/\./g, "\u0001"))
+    .replace(/\b\p{Lu}\.(?=\s+\p{Lu})/gu, m => m.replace(/\./g, "\u0001"));
+  const clauses = protectedSrc
+    .split(/[.?!;]+(?:\s+|$)|\s+—\s+|:\s+(?=(?:che|cosa|come|chi|perch[eé]|qual[ei]|dove|quando)\b)/i)
+    .map(c => c.replace(/\u0001/g, ".").trim())
+    .filter(Boolean);
+  if (clauses.length > 1) {
+    const qStartRe = /^(?:che|cosa|come|chi|perch[eé]|qual[ei]|dove|quando)\b/i;
+    const cleanedClauses = clauses.map(bmAssistantCleanClause);
+    const c0 = clauses[0];
+    const c0Clean = cleanedClauses[0];
+    const restCleaned = cleanedClauses.slice(1).filter(c => c && hasContent(c) && !frameOnly(c));
+    const c0Norm = bmAssistantNorm(c0Clean);
+    const c0IsAttributionOrSource = /^(?:testimoni di geova|torre di guardia|perspicacia|tutta la scrittura|bibbia|cartine|mappe)$/.test(c0Norm)
+      || /^(?:nella|in|secondo|per|dalla|dal)\s+(?:torre di guardia|perspicacia|tutta la scrittura|bibbia|cartine|mappe)$/.test(bmAssistantNorm(c0));
+    // Cornice-fonte o attribuzione in testa («Testimoni di Geova: che
+    // interpretazione danno dei due testimoni?»): il soggetto è dopo.
+    if (c0IsAttributionOrSource && restCleaned.length) return restCleaned.join(" ").trim();
+    // Prima frase breve non interrogativa + domanda anaforica dopo: la prima
+    // frase è il soggetto locale, la domanda completa resta per Groq. Se la
+    // domanda introduce un nuovo soggetto/numerico, entrambi restano.
+    if (c0Clean && hasContent(c0Clean) && !frameOnly(c0Clean) && !qStartRe.test(c0) && !/\?\s*$/.test(c0) && c0Clean.split(/\s+/).length <= 8) {
+      const restIsQuestion = clauses.slice(1).some(c => qStartRe.test(c)) || src.includes("?");
+      if (restIsQuestion) {
+        const c0Tokens = new Set(contentTokens(c0Clean));
+        const restNewTokens = restCleaned.flatMap(c => contentTokens(c)).filter(t => !c0Tokens.has(t));
+        if (!restNewTokens.length) return c0Clean;
+        return [c0Clean, ...restCleaned].join(" ").trim();
+      }
+    }
+    const keptClauses = cleanedClauses.filter(c => c && hasContent(c) && !frameOnly(c));
+    if (keptClauses.length) return keptClauses.join(" ").trim();
+  }
+  const single = bmAssistantCleanClause(src);
+  return (single || src.replace(/^["“«]+|["”»?!.]+$/g, "")).trim();
 }
 function bmAssistantPhraseVariants(cleanQuery) {
   const full = bmAssistantNorm(cleanQuery);
@@ -45994,7 +46109,6 @@ function bmAssistantResultRelevant(result, query, dfStats = null) {
     : bmAssistantMatchedQueryTokens([result && result.title, result && result.label, result && result.ref, result && result.text].filter(Boolean).join(" "), tokens);
   const groups = bmAssistantTokenGroups(tokens);
   const matchedGroups = groups.filter(g => g.tokens.some(t => matched.includes(t))).length;
-  const coverage = matchedGroups / groups.length;
   const numeric = tokens.filter(t => /^\d{2,6}$/.test(t));
   if (numeric.length && !numeric.every(t => matched.includes(t))) return false;
   const queryWords = String(clean || "").split(/\s+/).filter(Boolean);
@@ -46012,6 +46126,14 @@ function bmAssistantResultRelevant(result, query, dfStats = null) {
     const properMatched = properTokens.filter(t => matched.includes(t)).length;
     if (properMatched < Math.ceil(properTokens.length / 2)) return false;
   }
+  if (dfStats && groups.length >= 2 && (result.nativeTier || 0) < 3) {
+    const scoredToks = tokens.map(t => ({ t, idf: bmAssistantComputeIdf(t, dfStats) })).sort((a, b) => b.idf - a.idf);
+    const maxIdf = scoredToks[0] ? scoredToks[0].idf : 0;
+    if (maxIdf >= 3.2) {
+      const anchors = scoredToks.filter(x => x.idf >= Math.max(3.2, maxIdf * 0.85)).slice(0, 2);
+      if (anchors.length && !anchors.some(a => matched.includes(a.t))) return false;
+    }
+  }
   if (groups.length === 1) return matchedGroups === 1;
   if (groups.length === 2) {
     if (matchedGroups === 2) return true;
@@ -46020,7 +46142,7 @@ function bmAssistantResultRelevant(result, query, dfStats = null) {
     // («Due testimoni») entrambi i termini restano obbligatori.
     return matchedGroups === 1 && properTokens.length === 1 && matched.includes(properTokens[0]);
   }
-  return coverage > 0.5;
+  return matchedGroups >= groups.length - 1;
 }
 function bmAssistantFilterRelevant(results, query, dfStats = null) {
   const list = Array.isArray(results) ? results : [];
@@ -46848,6 +46970,7 @@ async function bmRetrieveStudyDocs(query, token, limit = 3) {
     bmStudyDocsSearchCache.set(data, cached);
   }
   const phraseNorm = bmAssistantNorm(query);
+  const phraseVariants = bmAssistantPhraseVariants(query);
   const bi12Bridges = bmAssistantDetectBi12Bridges(query);
   const bridgeTokens = bi12Bridges.flatMap(b => b.bi12Phrases.flatMap(p => bmAssistantTokens(p)));
   const expandedTokens = [...new Set([...tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]), ...bridgeTokens])];
@@ -46862,15 +46985,18 @@ async function bmRetrieveStudyDocs(query, token, limit = 3) {
     const bridgeHit = bi12Bridges.length ? bmAssistantBridgeHitIn(r.titleNorm + " " + r.bodyNorm, bi12Bridges) : null;
     const matchedInfo = bmAssistantMatchedWithBridges(r.titleNorm + " " + r.bodyNorm, tokens, bi12Bridges);
     const fullCoverage = tokens.length > 0 && tokens.every(t => matchedInfo.matched.includes(t));
-    const nativeTier = r.titleNorm === phraseNorm ? 4 : ` ${r.titleNorm} `.includes(` ${phraseNorm} `) ? 3 : ` ${r.bodyNorm} `.includes(` ${phraseNorm} `) ? 1 : (bridgeHit && fullCoverage ? 2 : 0);
+    const titleHit = phraseVariants.some(pv => pv && ` ${r.titleNorm} `.includes(` ${pv} `));
+    const bodyHit = phraseVariants.some(pv => pv && pv.length >= 3 && ` ${r.bodyNorm} `.includes(` ${pv} `));
+    const nativeTier = r.titleNorm === phraseNorm ? 4 : titleHit ? 3 : bodyHit ? 1 : (bridgeHit && fullCoverage ? 2 : 0);
+    const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(r.titleNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(r.bodyNorm, tokens, 14).tier > 0));
     const score = bmAssistantScoreNorm(r.titleNorm, tokens, phraseNorm, cached.dfStats) * 2.5
       + bmAssistantScoreNorm(r.bodyNorm, tokens, phraseNorm, cached.dfStats) * 0.65
       + nativeTier * 190 + (bridgeHit ? 90 : 0);
     if (score <= 28 && !nativeTier && !fullCoverage) continue;
     scored.push({
       docId: r.id, bibleId: r.bibleId, title: r.title,
-      text: bmAssistantExcerptAround(r.body, [...new Set([...tokens, ...bridgeTokens])], 620),
-      score, nativeTier, bi12BridgeHit: Boolean(bridgeHit),
+      text: bmAssistantExcerptAround(r.body, [...new Set([...tokens, ...bridgeTokens])], 620, phraseVariants),
+      score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit),
       matchedTokens: matchedInfo.matched
     });
   }
@@ -48497,7 +48623,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       seenVerseRefs.add(r.ref);
       sources.push({
         kind: "bi12", nativeTier: r.nativeTier || (r.nativeHit || 0) * 2,
-        label: `${r.bi12BridgeHit ? "Lessico bi12" : r.nativeHit === 2 ? "Frase esatta" : "Citazione"} · ${r.editionLabel || "TNM 1987 (bi12) locale"}`,
+        label: `${r.bi12BridgeHit ? "Lessico bi12" : r.nativeHit === 2 ? "Frase esatta" : r.tightWindow ? "Espressione ravvicinata" : "Citazione"} · ${r.editionLabel || "TNM 1987 (bi12) locale"}`,
         title: r.ref, text: r.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
       });
@@ -48512,7 +48638,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
 
   const exactPhraseSources = sources.filter(x => x.kind === "bi12" && (x.nativeTier || 0) >= 4 && /^Frase esatta/.test(x.label || ""));
   const bareExactPhrase = exactPhraseSources.length > 0 && bmAssistantTokens(thematicQuery).length >= 2 && bmAssistantTokens(thematicQuery).length <= 3
-    && !["lexical_strong", "prophecy_typology", "geography", "edition_compare"].includes(intent);
+    && !["lexical_strong", "prophecy_typology", "geography", "edition_compare", "verse_exegesis"].includes(intent);
   // 5. Perspicacia (riferimenti da versetto + BM25+)
   const insight = settled.insight;
   const seenInsIdx = new Set();
@@ -48554,8 +48680,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
 
   // 6. Documenti & Appendici della Bibbia per lo Studio (nwtsty_docs)
   const studyDocs = settled.studyDocs;
+  const primaryDirect = sources.some(x => ["bi12", "insight", "si"].includes(bmAssistantSourceKindOf(x)) && (x.nativeTier || 0) >= 3);
   if (!bareExactPhrase && studyDocs && studyDocs.available && studyDocs.results && studyDocs.results.length) {
-    studyDocs.results.slice(0, 2).forEach(d => sources.push({
+    studyDocs.results.filter(d => d.tightWindow || !primaryDirect).slice(0, 2).forEach(d => sources.push({
       kind: "study_doc", docId: d.docId, nativeTier: d.nativeTier || 0, label: "Documento Studio · TNM Studio locale", title: d.title, text: d.text,
       actions: [bmAssistantActionButton("Apri Documento", "open_study_doc", { docId: d.docId, bibleId: d.bibleId })]
     }));
@@ -48595,11 +48722,11 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   // 9. Amplificazione tramite grafo delle citazioni: testo letterale dei
   // versetti citati dalle opere, inserito dopo i riferimenti biblici (mai in
   // testa) e solo se pertinente alla domanda o citato da più fonti.
-  if (!options.source && !bareExactPhrase && sources.length > 0 && seenVerseRefs.size < 4) {
-    const citedRefs = bmExtractTopCitedRefsFromSources(sources, 4);
+  if (!options.source && !bareExactPhrase && sources.length > 0 && seenVerseRefs.size < 2) {
+    const citedRefs = bmExtractTopCitedRefsFromSources(sources, 3);
     const citedSources = [];
     for (const cr of citedRefs) {
-      if (citedSources.length >= 2 || seenVerseRefs.size >= 5) break;
+      if (citedSources.length >= 2 || seenVerseRefs.size >= 3) break;
       const keyLabel = `${getBook(cr.bookId).name} ${cr.chapter}:${cr.vSpec}`;
       if (seenVerseRefs.has(keyLabel)) continue;
       const citedOpts = explicitEd.mode === "specific" && explicitEd.editionId
@@ -48611,7 +48738,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       const thematicTokens = bmAssistantTokens(thematicQuery || cleanQuery);
       const matchedInfo = bmAssistantMatchedWithBridges(bmAssistantNorm(fetched.text), thematicTokens, bi12Bridges);
       const relevantCited = bmAssistantResultRelevant({ matchedTokens: matchedInfo.matched, title: fetched.ref, text: fetched.text }, thematicQuery || cleanQuery);
-      if (!relevantCited && cr.hits < 2) continue;
+      if (!relevantCited && cr.sources < 2) continue;
       seenVerseRefs.add(fetched.ref);
       citedSources.push({
         kind: "bi12", nativeTier: 3, bi12BridgeHit: Boolean(matchedInfo.bridgeHit),
@@ -48679,6 +48806,10 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       const fetched = await bmRetrieveRefVerseText(parsedRef, { onlyEdition: explicitEd.mode === "specific" && explicitEd.editionId ? explicitEd.editionId : "gb:bi12" }).catch(() => null);
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
       if (!fetched || fetched.missing || !fetched.text) { orientationDiscrepancies.push(`${refText} non verificato nella bi12 locale`); continue; }
+      const orientTokens = bmAssistantTokens(thematicQuery || cleanQuery).filter(t => !BM_ASSISTANT_META_TOKENS.has(t));
+      const orientMatched = bmAssistantMatchedWithBridges(bmAssistantNorm(fetched.text), orientTokens, bi12Bridges).matched;
+      const orientNumeric = orientTokens.filter(t => /^\d{2,6}$/.test(t));
+      if ((orientTokens.length >= 2 && !orientMatched.length) || (orientNumeric.length && !orientNumeric.some(t => orientMatched.includes(t)))) { orientationDiscrepancies.push(`${refText} esiste nella bi12 locale ma non è pertinente alla domanda`); continue; }
       if (sources.some(x => x.kind === "bi12" && x.title === fetched.ref)) continue;
       verifiedRefs.push({ kind: "bi12", nativeTier: 3, label: `Candidato Groq · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", fetched), bmAssistantActionButton("Leggi", "read_ref", fetched)] });
