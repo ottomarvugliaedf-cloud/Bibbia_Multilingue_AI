@@ -45668,6 +45668,15 @@ async function buildSiSearchIndex(data, token) {
   return rows;
 }
 
+// BM consulta le fonti come le ricerche native dell'app: prima frase esatta
+// o parole intere/titolo/esponente, solo se non c'è nulla il recupero tematico.
+function bmAssistantNativePhraseHit(normText, phraseNorm, tokens) {
+  const text = String(normText || "");
+  if (!text || !phraseNorm) return 0;
+  if (text.includes(phraseNorm)) return 2;
+  const padded = ` ${text} `;
+  return tokens.length > 1 && tokens.every(t => padded.includes(` ${t} `)) ? 1 : 0;
+}
 async function bmRetrieveBi12Phrase(query, token) {
   const bible = await getOfflineBible("gb:bi12").catch(() => null);
   if (!bible || !Array.isArray(bible.books)) return { available: false, results: [] };
@@ -45679,6 +45688,7 @@ async function bmRetrieveBi12Phrase(query, token) {
   const rows = await ensureBi12SearchIndex(bible, token);
   if (!rows) return { available: true, results: [], cancelled: true };
   const results = [];
+  const nativeResults = [];
   for (let i = 0; i < rows.length; i++) {
     if (i > 0 && i % 8000 === 0) {
       await new Promise(r => setTimeout(r, 0));
@@ -45686,13 +45696,22 @@ async function bmRetrieveBi12Phrase(query, token) {
     }
     const row = rows[i];
     if (!expandedTokens.some(t => row.norm.includes(t))) continue;
-    const score = bmAssistantScoreNorm(row.norm, tokens, phraseNorm) + (row.bookId === state.bookId ? 2 : 0);
+    const nativeHit = bmAssistantNativePhraseHit(row.norm, phraseNorm, tokens);
+    let score = bmAssistantScoreNorm(row.norm, tokens, phraseNorm) + (row.bookId === state.bookId ? 2 : 0);
+    if (nativeHit === 2) {
+      score += 500;
+      // «i miei due testimoni»: frase come soggetto determinato in evidenza,
+      // senza nascondere gli altri versetti con la stessa frase esatta.
+      if (new RegExp(`(?:^| )(?:miei|suoi|loro) ${phraseNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`).test(row.norm)) score += 90;
+    } else if (nativeHit === 1) score += 260;
     if (score <= 18) continue;
-    results.push({ bookId: row.bookId, chapter: row.chapter, verse: row.verse, ref: row.ref, text: row.text, score });
+    const result = { bookId: row.bookId, chapter: row.chapter, verse: row.verse, ref: row.ref, text: row.text, score, nativeHit };
+    (nativeHit ? nativeResults : results).push(result);
     results.sort((a, b) => b.score - a.score);
     if (results.length > 24) results.length = 24;
   }
-  return { available: true, results: results.slice(0, 8) };
+  nativeResults.sort((a, b) => b.nativeHit - a.nativeHit || b.score - a.score);
+  return { available: true, results: (nativeResults.length ? nativeResults : results).slice(0, 8) };
 }
 async function bmRetrieveInsight(query, token, limit = 5) {
   const data = await getInsightData().catch(() => null);
@@ -45705,6 +45724,7 @@ async function bmRetrieveInsight(query, token, limit = 5) {
   const expandedTokens = [...new Set(tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]))];
   const bodies = await ensureInsightNormBodies(data, bmInsightCacheGen).catch(() => null);
   const results = [];
+  const nativeResults = [];
   for (let i = 0; i < data.entries.length; i++) {
     if (i > 0 && i % 900 === 0) {
       await new Promise(r => setTimeout(r, 0));
@@ -45715,18 +45735,25 @@ async function bmRetrieveInsight(query, token, limit = 5) {
     if (!expandedTokens.some(t => rawTitle.includes(t) || rawBody.includes(t) || (t.length >= 4 && (rawTitle.includes(t.slice(0, 4)) || rawBody.includes(t.slice(0, 4)))))) continue;
     const titleNorm = bmAssistantNorm(rawTitle);
     const bodyNorm = rawBody ? bmAssistantNorm(rawBody) : "";
-    let score = bmAssistantScoreNorm(titleNorm, tokens, phraseNorm) * 2.4;
+    // Come la ricerca Perspicacia nativa: esponente esatto, inizio titolo,
+    // titolo, poi frase esatta nel testo. Niente parole sparpagliate nel corpo.
+    const nativeTier = titleNorm === phraseNorm ? 4
+      : titleNorm.startsWith(phraseNorm + " ") ? 3
+      : titleNorm.includes(phraseNorm) ? 2
+      : bodyNorm.includes(phraseNorm) ? 1 : 0;
+    let score = bmAssistantScoreNorm(titleNorm, tokens, phraseNorm) * 2.4 + nativeTier * 220;
     if (titleNorm === phraseNorm) score += 220;
     else if (phraseNorm && titleNorm.startsWith(phraseNorm)) score += 90;
     if (bodyNorm) score += bmAssistantScoreNorm(bodyNorm, tokens, phraseNorm) * 0.55;
     if (score <= 24) continue;
     if (results.length >= 20 && score <= results[19].score) continue;
     const entry = data.entries[i];
-    results.push({ idx: i, title: entry.title || "Voce Perspicacia", body: entry.body || "", titleNorm, bodyNorm, score });
+    (nativeTier ? nativeResults : results).push({ idx: i, title: entry.title || "Voce Perspicacia", body: entry.body || "", titleNorm, bodyNorm, score, nativeTier });
     results.sort((a, b) => b.score - a.score);
     if (results.length > 20) results.length = 20;
   }
-  return { available: true, results: results.slice(0, limit).map(r => ({ idx: r.idx, title: r.title, text: bmAssistantExcerptAround(r.body, tokens, 560), score: r.score, matchedTokens: bmAssistantMatchedQueryTokens(r.titleNorm + " " + (r.bodyNorm || bmAssistantNorm(r.body)), tokens, true) })) };
+  nativeResults.sort((a, b) => b.nativeTier - a.nativeTier || b.score - a.score);
+  return { available: true, results: (nativeResults.length ? nativeResults : results).slice(0, limit).map(r => ({ idx: r.idx, title: r.title, text: bmAssistantExcerptAround(r.body, tokens, 560), score: r.score, nativeTier: r.nativeTier || 0, matchedTokens: bmAssistantMatchedQueryTokens(r.titleNorm + " " + (r.bodyNorm || bmAssistantNorm(r.body)), tokens, true) })) };
 }
 async function bmRetrieveSi(query, token, limit = 5) {
   const data = await getSiData().catch(() => null);
@@ -45739,6 +45766,7 @@ async function bmRetrieveSi(query, token, limit = 5) {
   if (!rows) return { available: true, results: [], cancelled: true };
   const expandedTokens = [...new Set(tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]))];
   const results = [];
+  const nativeResults = [];
   for (let i = 0; i < rows.length; i++) {
     if (i > 0 && i % 120 === 0) {
       await new Promise(r => setTimeout(r, 0));
@@ -45746,21 +45774,24 @@ async function bmRetrieveSi(query, token, limit = 5) {
     }
     const row = rows[i];
     if (!expandedTokens.some(t => row.headNorm.includes(t) || row.contentNorm.includes(t) || (t.length >= 4 && (row.headNorm.includes(t.slice(0, 4)) || row.contentNorm.includes(t.slice(0, 4)))))) continue;
+    // Come la ricerca Tutta la Scrittura nativa: frase esatta in titolo o testo.
+    const nativeTier = row.headNorm.includes(phraseNorm) ? 2 : row.contentNorm.includes(phraseNorm) ? 1 : 0;
     let score = bmAssistantScoreNorm(row.headNorm, tokens, phraseNorm) * 2;
-    score += bmAssistantScoreNorm(row.contentNorm, tokens, phraseNorm) * 0.6;
+    score += bmAssistantScoreNorm(row.contentNorm, tokens, phraseNorm) * 0.6 + nativeTier * 220;
     if (row.labelNorm && row.labelNorm === phraseNorm) score += 180;
     if (score <= 24) continue;
-    if (results.length >= 20 && score <= results[19].score) continue;
-    results.push({ row, score });
+    if (!nativeTier && results.length >= 20 && score <= results[19].score) continue;
+    (nativeTier ? nativeResults : results).push({ row, score, nativeTier });
     results.sort((a, b) => b.score - a.score);
     if (results.length > 20) results.length = 20;
   }
-  return { available: true, results: results.slice(0, limit).map(({ row, score }) => {
+  nativeResults.sort((a, b) => b.nativeTier - a.nativeTier || b.score - a.score);
+  return { available: true, results: (nativeResults.length ? nativeResults : results).slice(0, limit).map(({ row, score, nativeTier }) => {
     const matchedTokens = bmAssistantMatchedQueryTokens(row.headNorm + " " + row.contentNorm, tokens, true);
     const text = bmAssistantExcerptAround(row.content, tokens, 560);
     return row.kind === "b"
-      ? { kind: "b", bi: row.bi, ci: row.ci, bookNumber: row.bookNumber, label: row.label, title: row.title, page: row.page, text, score, matchedTokens }
-      : { kind: "x", bi: row.bi, ci: row.ci, label: row.label, title: row.title, page: row.page, text, score, matchedTokens };
+      ? { kind: "b", bi: row.bi, ci: row.ci, bookNumber: row.bookNumber, label: row.label, title: row.title, page: row.page, text, score, nativeTier: nativeTier || 0, matchedTokens }
+      : { kind: "x", bi: row.bi, ci: row.ci, label: row.label, title: row.title, page: row.page, text, score, nativeTier: nativeTier || 0, matchedTokens };
   }) };
 }
 async function bmRetrieveMaps(query) {
@@ -46801,8 +46832,8 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const bi12Relevant = bi12 && bi12.available ? bmAssistantFilterRelevant(bi12.results, cleanQuery) : { kept: [], suppressed: 0 };
   suppressedWeak += bi12Relevant.suppressed;
   if (bi12 && bi12.available && bi12Relevant.kept.length) {
-    bi12Relevant.kept.slice(0, refVerse ? 2 : (wantsInsight || wantsSi ? 3 : 5)).forEach(r => sources.push({
-      label: "Citazione · TNM 1987 (bi12) locale", title: r.ref, text: r.text,
+    bi12Relevant.kept.slice(0, refVerse ? 2 : (wantsInsight || wantsSi ? 3 : 8)).forEach(r => sources.push({
+      label: r.nativeHit === 2 ? "Frase esatta · TNM 1987 (bi12) locale" : "Citazione · TNM 1987 (bi12) locale", title: r.ref, text: r.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
     }));
     bmAssistantState.lastCandidates = bi12Relevant.kept;
