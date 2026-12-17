@@ -46158,22 +46158,14 @@ function bmAssistantBibleEditionLabel(id) {
   const meta = typeof getCatalogBibleEntryMeta === "function" ? getCatalogBibleEntryMeta(id) : null;
   return `${(meta && meta.name) || id} (locale)`;
 }
-function bmAssistantBibleCandidateIds(preferredEdition = "") {
-  const knownItalian = ["gb:bi12", "gb:nwtsty", "gb:nwt", "epub:nr", "epub:nd", "epub:cei", "epub:tilc", "gb:riveduta", "gb:giovanni"];
-  const searchSel = typeof document !== "undefined" ? document.getElementById("searchBibleSelect") : null;
-  const ordered = [preferredEdition && preferredEdition !== "gb:bi12" ? preferredEdition : "", searchSel && searchSel.value, state.trans1, "gb:bi12", state.trans2, state.trans3,
-    ...(Array.isArray(state.downloadedBibles) ? state.downloadedBibles : []), ...knownItalian];
-  const seen = new Set();
-  return ordered.filter((id, idx) => {
-    if (!id || typeof id !== "string" || seen.has(id) || id.startsWith("helloao:")) return false;
-    seen.add(id);
-    // Edizione richiesta/selezionata in ricerca/attiva/bi12/trans2/trans3:
-    // mai scartate per metadati catalogo assenti o lingua non dichiarata,
-    // esattamente come la Concordanza nativa usa l'edizione selezionata.
-    if (idx < 6 || knownItalian.includes(id) || id.startsWith("epub:")) return true;
-    const meta = typeof getCatalogBibleEntryMeta === "function" ? getCatalogBibleEntryMeta(id) : null;
-    return Boolean(meta && /italian|italiano/i.test(String(meta.lang || meta.name || "")));
-  });
+function bmAssistantBibleCandidateIds(preferredEdition = "", explicitCompare = false) {
+  // Paradigma utente, senza eccezioni silenziose: per la Bibbia BM consulta
+  // esclusivamente la TNM 1987 italiana (gb:bi12). Altre edizioni italiane
+  // entrano solo se l'utente chiede esplicitamente un confronto fra versioni,
+  // oppure nomina espressamente una singola altra edizione. Mai edizioni
+  // attive/selezionate/scaricate, mai altre lingue come ripiego.
+  if (explicitCompare) return ["gb:bi12", "gb:nwtsty", "gb:nwt", "epub:nr", "epub:nd", "epub:cei", "epub:tilc", "gb:riveduta", "gb:giovanni"];
+  return [preferredEdition || "gb:bi12"];
 }
 function bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expandedTokens, editionId, editionOrder, bi12Bridges = []) {
   const rows = (indexObj && indexObj.rows) || [];
@@ -46265,15 +46257,16 @@ function bmAssistantNativeSearchRows(editionId) {
 }
 function bmAssistantSourcesDiagText(bi12, insight, si) {
   const parts = [];
-  if (bi12 && bi12.available && bi12.diag && bi12.diag.editions && bi12.diag.editions.length) {
-    const eds = bi12.diag.editions.map(e => `${e.label}: ${e.rows} versetti/${e.books} libri${e.online ? " (scaricata ora come la ricerca nativa)" : ""}${e.nativeRows ? ", indice ricerca nativa riusato" : ""}`).join("; ");
-    parts.push(`Bibbia letta davvero (${eds})`);
-  } else if (bi12) parts.push("Bibbia: nessuna edizione italiana trovata sul dispositivo");
-  if (insight && insight.available && insight.diag) parts.push(`Perspicacia letta davvero (${insight.diag.entries} voci)`);
-  else if (insight) parts.push("Perspicacia: modulo non trovato sul dispositivo");
+  const ed = bi12 && bi12.diag && Array.isArray(bi12.diag.editions) ? bi12.diag.editions[0] : null;
+  if (bi12 && bi12.available && ed) {
+    const complete = ed.rows >= 25000 && ed.books >= 60;
+    parts.push(`Bibbia esclusivamente TNM 1987 (bi12) italiana letta davvero (${ed.rows} versetti/${ed.books} libri${complete ? ", completa" : ", PARZIALE: non uso altre Bibbie come ripiego"})`);
+  } else if (bi12) parts.push("Bibbia esclusivamente TNM 1987 (bi12) italiana: non trovata sul dispositivo, nessuna altra Bibbia consultata");
+  if (insight && insight.available && insight.diag) parts.push(`Perspicacia italiana letta davvero (${insight.diag.entries} voci)`);
+  else if (insight) parts.push("Perspicacia italiana: modulo non trovato sul dispositivo");
   else parts.push("Perspicacia: non consultata in questa richiesta esplicita");
-  if (si && si.available && si.diag) parts.push(`Tutta la Scrittura letta davvero (${si.diag.sections} sezioni/${si.diag.books} libri)`);
-  else if (si) parts.push("Tutta la Scrittura: modulo non trovato sul dispositivo");
+  if (si && si.available && si.diag) parts.push(`Tutta la Scrittura italiana letta davvero (${si.diag.sections} sezioni/${si.diag.books} libri)`);
+  else if (si) parts.push("Tutta la Scrittura italiana: modulo non trovato sul dispositivo");
   else parts.push("Tutta la Scrittura: non consultata in questa richiesta esplicita");
   return `Fonti verificate: ${parts.join(" · ")}.`;
 }
@@ -46318,10 +46311,10 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
   const expandedTokens = [...new Set(tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]))];
   if (typeof refreshOfflineBibleKeysCache === "function") await refreshOfflineBibleKeysCache().catch(() => null);
   const preferredId = explicitEd.mode === "specific" && explicitEd.editionId ? explicitEd.editionId : "gb:bi12";
-  const candidateIds = bmAssistantBibleCandidateIds(preferredId);
+  const candidateIds = bmAssistantBibleCandidateIds(preferredId, explicitEd.mode === "compare");
 
-  // Paradigma nativo: edizione selezionata in ricerca/attiva e bi12 insieme,
-  // come la Concordanza comune; isolamento solo su richiesta esplicita bi12.
+  // Paradigma utente: Bibbia esclusivamente bi12 italiana. Altre edizioni
+  // solo per confronto esplicito o edizione nominata espressamente.
   const diagEditions = [];
   const nativeAll = [];
   const thematicAll = [];
@@ -46330,16 +46323,12 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
   let editionUsed = "";
   let preferredAvailable = false;
   let primaryDfStats = null;
-  const maxEditions = explicitEd.mode === "compare" ? 6 : 8;
+  const maxEditions = explicitEd.mode === "compare" ? 6 : 1;
   let searched = 0;
 
   for (let order = 0; order < candidateIds.length && searched < maxEditions; order++) {
     const editionId = candidateIds[order];
-    if (explicitEd.mode === "only_bi12" && editionId !== "gb:bi12") continue;
-    // Paradigma nativo: edizione selezionata/attiva e bi12 insieme; una
-    // dichiarazione stantia non deve nascondere il testo che la ricerca comune trova.
-    const declared = true;
-    if (!declared) continue;
+    if (explicitEd.mode !== "compare" && explicitEd.mode !== "specific" && editionId !== "gb:bi12") continue;
     const bible = await getOfflineBibleStrict(editionId).catch(() => null);
     let indexObj = null;
     if (bible && bmAssistantBibleCollection(bible.books).length) {
@@ -46347,8 +46336,8 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
       if (!indexObj) return { available: true, results: [], cancelled: true, bi12Isolated: false, bi12Bridges };
     }
     if (!indexObj || !indexObj.rows.length) {
-      // La ricerca nativa può aver scaricato l'edizione online senza salvarla
-      // in IndexedDB: le sue righe restano in bmSearchNormCache e BM le legge.
+      // Solo righe già in cache per questa stessa edizione (bi12 di norma):
+      // mai righe di un'altra Bibbia o lingua come ripiego.
       const nativeOnlyRows = bmAssistantNativeSearchRows(editionId);
       if (!nativeOnlyRows || !nativeOnlyRows.length) continue;
       indexObj = { rows: nativeOnlyRows, dfStats: bmAssistantBuildDfStats(nativeOnlyRows.map(r => r.norm)), bookCount: new Set(nativeOnlyRows.map(r => r.bookId)).size, nativeOnly: true };
@@ -46373,15 +46362,17 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     const relevantNativeHere = bmAssistantFilterRelevant(found.nativeResults, query, indexObj.dfStats).kept;
     const relevantThematicHere = bmAssistantFilterRelevant(found.thematicResults, query, indexObj.dfStats).kept;
     const hasRelevantHere = relevantNativeHere.length > 0 || relevantThematicHere.length > 0;
-    // Isolamento bi12 solo se completa (o richiesta esplicita): una bi12
-    // parziale con un riscontro non deve nascondere l'edizione completa.
-    if (editionId === "gb:bi12" && explicitEd.mode === "only_bi12") {
+    // Isolamento bi12 sempre, anche se parziale: si dichiara il limite e ci
+    // si astiene/Groq, senza andare a zonzo in altre Bibbie.
+    if (editionId === "gb:bi12" && explicitEd.mode !== "compare") {
       bi12Isolated = true;
       const mergedBi12 = bmAssistantMergeNativeThematic(relevantNativeHere, relevantThematicHere, 40, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => r.ref);
       return {
         available: true,
         results: bmAssistantDiverseTop(mergedBi12, 12, r => r.bookId, 4), diag: { editions: diagEditions },
         bi12Isolated: true,
+        bi12Complete: completeEdition,
+        bi12Partial: !completeEdition,
         bi12Bridges,
         editionUsed: "gb:bi12",
         dfStats: indexObj.dfStats
@@ -46401,42 +46392,14 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
     nativeAll.push(...found.nativeResults);
     thematicAll.push(...found.thematicResults);
     if (explicitEd.mode === "specific" && editionId === preferredId && completeEdition) break;
-    if (explicitEd.mode !== "compare" && searched >= 4 && nativeAll.some(r => r.nativeHit === 2)) break;
+    if (explicitEd.mode === "compare" && searched >= 4 && nativeAll.some(r => r.nativeHit === 2)) break;
     if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true, bi12Isolated: false, bi12Bridges };
   }
   if (!available && !retriedKeys && typeof refreshOfflineBibleKeysCache === "function") {
     await refreshOfflineBibleKeysCache().catch(() => null);
     if (candidateIds.some(id => bmCachedOfflineBibleKeys.has(id))) return bmRetrieveBi12Phrase(query, token, { retriedKeys: true, explicitEdition: explicitEd });
   }
-  // Se nessuna edizione locale contiene la frase esatta, usa lo stesso
-  // scaricamento ufficiale della ricerca comune (GetBible) per l'edizione
-  // selezionata/bi12, invece di dare fonti tematiche erronee.
-  if (explicitEd.mode !== "only_bi12" && explicitEd.mode !== "specific" && !nativeAll.some(r => r.nativeHit === 2)
-      && typeof navigator !== "undefined" && navigator.onLine !== false && typeof fetchWithTimeout === "function") {
-    const onlineIds = [...new Set(candidateIds.filter(id => id && !LOCAL_EPUB_ID_SET.has(id) && !(typeof BM_STUDY_BIBLE_REGISTRY !== "undefined" && BM_STUDY_BIBLE_REGISTRY[id])))].slice(0, 3);
-    for (const editionId of onlineIds) {
-      try {
-        const code = resolveGetBibleApiCode(editionId);
-        const res = await fetchWithTimeout(`https://api.getbible.net/v2/${encodeURIComponent(code)}.json`, 45000);
-        if (!res || !res.ok) continue;
-        const downloaded = await res.json();
-        if (!downloaded || !Array.isArray(downloaded.books) || !downloaded.books.length) continue;
-        if (typeof cacheBibleInMemory === "function") cacheBibleInMemory(editionId, downloaded);
-        const indexObj = await ensureBibleSearchIndex(downloaded, token, editionId);
-        if (!indexObj || !indexObj.rows.length) continue;
-        available = true;
-        if (!editionUsed) editionUsed = editionId;
-        if (!primaryDfStats) primaryDfStats = indexObj.dfStats;
-        const found = bmAssistantSearchBibleRows(indexObj, query, phraseNorm, tokens, expandedTokens, editionId, candidateIds.indexOf(editionId), bi12Bridges);
-        diagEditions.push({ id: editionId, label: bmAssistantBibleEditionLabel(editionId), rows: indexObj.rows.length, books: indexObj.bookCount, online: true, nativeHits: found.nativeResults.length });
-        nativeAll.push(...found.nativeResults);
-        thematicAll.push(...found.thematicResults);
-        if (found.nativeResults.some(r => r.nativeHit === 2)) break;
-      } catch (_e) {}
-      if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true, bi12Isolated: false, bi12Bridges };
-    }
-  }
-  if (!available) return { available: false, results: [], bi12Isolated: false, bi12Bridges, diag: { editions: diagEditions } };
+  if (!available) return { available: false, results: [], bi12Isolated: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Complete: false, bi12Partial: false, bi12Missing: explicitEd.mode !== "compare" && explicitEd.mode !== "specific", bi12Bridges, diag: { editions: diagEditions } };
   const relevantNative = bmAssistantFilterRelevant(nativeAll, query, primaryDfStats).kept;
   const relevantThematic = bmAssistantFilterRelevant(thematicAll, query, primaryDfStats).kept;
   const merged = bmAssistantMergeNativeThematic(relevantNative, relevantThematic, 40, (a, b) => (b.nativeTier || 0) - (a.nativeTier || 0) || b.score - a.score, r => explicitEd.mode === "compare" ? `${r.editionId}:${r.ref}` : r.ref);
@@ -46601,9 +46564,9 @@ async function bmRetrieveStudyNotesForRef(refObj) {
   const vSpec = String(refObj.vSpec || refObj.verse || "1").trim();
   const vNums = parseVerseSpecToArray(vSpec);
   const targetVerses = vNums.length ? vNums.slice(0, 3) : [Number(refObj.verse) || 1];
-  const preferredStudyId = (typeof resolveStudyBibleIdForUi === "function" ? resolveStudyBibleIdForUi() : "gb:nwtsty") || "gb:nwtsty";
+  const preferredStudyId = "gb:nwtsty"; // Note Studio solo italiane in BM
   const extras = typeof fetchChapterStudyExtras === "function"
-    ? await fetchChapterStudyExtras(preferredStudyId, bId, chNum, true).catch(() => null)
+    ? await fetchChapterStudyExtras(preferredStudyId, bId, chNum, false).catch(() => null)
     : null;
   if (!extras || !extras.studyNotes) return [];
   const resolvedBibleId = extras.bibleId || preferredStudyId;
@@ -46630,8 +46593,8 @@ async function bmRetrieveStudyNotesForRef(refObj) {
 
 async function bmRetrieveStudyDocs(query, token, limit = 3) {
   if (typeof getStudyBibleDocsData !== "function") return { available: false, results: [] };
-  const preferredId = (typeof resolveStudyBibleIdForUi === "function" ? resolveStudyBibleIdForUi() : "gb:nwtsty") || "gb:nwtsty";
-  const data = await getStudyBibleDocsData(preferredId, true).catch(() => null);
+  const preferredId = "gb:nwtsty"; // Documenti Studio solo italiani in BM
+  const data = await getStudyBibleDocsData(preferredId, false).catch(() => null);
   if (!data || !Array.isArray(data.documents)) return { available: false, results: [] };
   let tokens = bmAssistantTokens(query);
   if (!tokens.length) tokens = bmAssistantTokens(query, true).filter(t => t.length >= 2);
@@ -46997,22 +46960,17 @@ async function bmRetrieveCrossRefs(bookId, chapter, verse, token) {
     const v = verses.find(x => Number(x.verse || x.v || x.number || x.id || x.__bmKey) === Number(verse));
     return v ? bmAssistantBiblePlainText(v, 900) : "";
   };
-  for (const tid of bmAssistantBibleCandidateIds().slice(0, 5)) {
+  for (const tid of bmAssistantBibleCandidateIds("gb:bi12")) {
     rawText = extractVerseFromBible(await getOfflineBibleStrict(tid).catch(() => null));
     if (rawText) break;
   }
-  if (!rawText && state.trans1) {
-      const chData = await fetchChapterData(state.trans1, bookId, chapter).catch(() => []);
-      const vObj = Array.isArray(chData) ? chData.find(x => Number(x.verse) === Number(verse)) : null;
-      if (vObj && vObj.text) rawText = bmAssistantPlain(vObj.text, 900);
-  }
   const [fnMap, insRefs] = await Promise.all([
-    fetchChapterFootnotes(state.trans1, bookId, chapter).catch(() => ({})),
+    fetchChapterFootnotes("gb:bi12", bookId, chapter).catch(() => ({})),
     findInsightRefsForVerse(bookId, chapter, verse, 8).catch(() => [])
   ]);
   if (token !== bmAssistantState.token) return { refs: [], sourceLabel: "", rawText, insRefs: [] };
   const footnotes = fnMap[String(verse)] || fnMap[verse] || [];
-  const fnLang = getLangCodeForTransId(state.trans1) || "it";
+  const fnLang = "it";
   const built = await buildDynamicCrossRefsForVerse(bookId, chapter, verse, rawText, footnotes, insRefs, fnLang).catch(() => ({ refs: [], sourceLabel: "" }));
   return { ...built, rawText, insRefs };
 }
@@ -48066,7 +48024,7 @@ async function bmRetrieveRefVerseText(refObj, options = {}) {
     ? [...new Set(options.editionIds.filter(Boolean))]
     : (options && options.onlyEdition)
       ? [options.onlyEdition]
-      : bmAssistantBibleCandidateIds(preferredId).slice(0, 5);
+      : bmAssistantBibleCandidateIds(preferredId);
   let sawChapter = false;
   for (const tid of tryOrder) {
     const bible = await getOfflineBibleStrict(tid).catch(() => null);
@@ -48082,7 +48040,7 @@ async function bmRetrieveRefVerseText(refObj, options = {}) {
     if (!picked.length) continue;
     const joined = picked.map(v => `${picked.length > 1 ? verseNumOf(v) + " " : ""}${bmAssistantBiblePlainText(v, 700)}`).join(" ").trim();
     if (joined) {
-      const labelEd = tid === "gb:bi12" ? "TNM 1987 (bi12) locale" : `${getCatalogBibleEntryMeta(tid).name || tid} (locale)`;
+      const labelEd = bmAssistantBibleEditionLabel(tid);
       const refTitle = `${getBook(bId).name} ${chNum}:${vSpec || firstV}`;
       const partialNote = vNums.length > picked.length ? ` [mostro ${picked.length} dei ${vNums.length} versetti richiesti]` : "";
       return { bookId: bId, chapter: chNum, verse: firstV, vSpec: vSpec || String(firstV), ref: refTitle, text: bmAssistantPlain(joined, 900) + partialNote, editionId: tid, editionLabel: labelEd };
@@ -48140,14 +48098,12 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const jobs = [];
   if (ref && ref.bookId && ref.chapter) {
     if (ref.vSpec || !thematicQuery || intent === "verse_exegesis" || intent === "edition_compare") {
-      const refVerseOpts = explicitEd.mode === "only_bi12" || intent === "edition_compare"
-        ? { onlyEdition: "gb:bi12" }
-        : explicitEd.mode === "specific" && explicitEd.editionId
-          ? { onlyEdition: explicitEd.editionId }
-          : { preferredEdition: "gb:bi12" };
+      const refVerseOpts = explicitEd.mode === "specific" && explicitEd.editionId
+        ? { onlyEdition: explicitEd.editionId }
+        : { onlyEdition: "gb:bi12" };
       jobs.push(bmRetrieveRefVerseText(ref, refVerseOpts).then(r => ["refVerse", r]).catch(() => ["refVerse", null]));
       if (intent === "edition_compare") {
-        const cmpIds = bmAssistantBibleCandidateIds("gb:bi12").filter(id => id !== "gb:bi12").slice(0, 4);
+        const cmpIds = bmAssistantBibleCandidateIds("gb:bi12", true).filter(id => id !== "gb:bi12").slice(0, 4);
         jobs.push(bmRetrieveRefVerseText(ref, { editionIds: cmpIds.length ? cmpIds : ["gb:nwtsty"] }).then(r => ["refVerseCompare", r]).catch(() => ["refVerseCompare", null]));
       }
       jobs.push(bmRetrieveStudyNotesForRef(ref).then(r => ["studyNotes", r || []]).catch(() => ["studyNotes", []]));
@@ -48208,7 +48164,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     });
   });
 
-  // 4. Ricerca nella Bibbia (isolata in bi12 1987 quando presente)
+  // 4. Ricerca nella Bibbia: esclusivamente bi12 italiana, salvo confronto esplicito
   const bi12 = settled.bi12;
   const bi12Relevant = bi12 && bi12.available ? bmAssistantFilterRelevant(bi12.results, thematicQuery, bi12.dfStats || null) : { kept: [], suppressed: 0 };
   suppressedWeak += bi12Relevant.suppressed + ((bi12 && bi12.diag && bi12.diag.editions) ? bi12.diag.editions.reduce((n, e) => n + (e.suppressed || 0), 0) : 0);
@@ -48233,10 +48189,11 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     });
     bmAssistantState.lastCandidates = bi12Pick;
     if (!refVerse && bi12Pick.length) bmAssistantState.lastRef = bi12Pick[0];
-  } else if (bi12 && !bi12.available && !refVerse) missing.push("Bibbia italiana locale");
+  } else if (bi12 && !bi12.available && !refVerse) missing.push("TNM 1987 (bi12) italiana");
   if (bi12 && bi12.requestedEditionMissing) missing.push(`edizione richiesta (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")})`);
-  if (ref && !refVerse && (explicitEd.mode === "specific" || explicitEd.mode === "only_bi12")) missing.push(`edizione richiesta (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")})`);
+  if (ref && !refVerse && explicitEd.mode !== "compare") missing.push(`edizione richiesta (${bmAssistantBibleEditionLabel(explicitEd.editionId || "gb:bi12")})`);
   if (intent === "edition_compare" && ref && !refVerseCmp) missing.push("edizione di confronto");
+  if (bi12 && bi12.bi12Partial) missing.push("bi12 parziale sul dispositivo (nessun ripiego su altre Bibbie)");
 
   const exactPhraseSources = sources.filter(x => x.kind === "bi12" && (x.nativeTier || 0) >= 4 && /^Frase esatta/.test(x.label || ""));
   const bareExactPhrase = exactPhraseSources.length > 0 && bmAssistantTokens(thematicQuery).length >= 2 && bmAssistantTokens(thematicQuery).length <= 3
@@ -48330,11 +48287,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       if (citedSources.length >= 2 || seenVerseRefs.size >= 5) break;
       const keyLabel = `${getBook(cr.bookId).name} ${cr.chapter}:${cr.vSpec}`;
       if (seenVerseRefs.has(keyLabel)) continue;
-      const citedOpts = explicitEd.mode === "only_bi12"
-        ? { onlyEdition: "gb:bi12" }
-        : explicitEd.mode === "specific" && explicitEd.editionId
-          ? { onlyEdition: explicitEd.editionId }
-          : { preferredEdition: "gb:bi12" };
+      const citedOpts = explicitEd.mode === "specific" && explicitEd.editionId
+        ? { onlyEdition: explicitEd.editionId }
+        : { onlyEdition: "gb:bi12" };
       const fetched = await bmRetrieveRefVerseText(cr, citedOpts).catch(() => null);
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
       if (!fetched || fetched.missing || !fetched.text || seenVerseRefs.has(fetched.ref)) continue;
@@ -48501,7 +48456,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   bmAssistantState.lastStudyRef = ref || null;
   const bridgeUsed = uniqueSources.some(x => x && x.bi12BridgeHit);
   const extractive = bmAssistantExtractiveSynthesis(thematicQuery || cleanQuery, uniqueSources, { intent, bi12Bridges: (bridgeUsed || intent === "lexical_strong" || intent === "edition_compare") ? bi12Bridges : [] });
-  const bi12ScopeNote = (bi12 && bi12.bi12Isolated) ? " (Bibbia isolata su TNM 1987 bi12)" : "";
+  const bi12ScopeNote = explicitEd.mode === "compare" ? " (confronto esplicito fra versioni)" : explicitEd.mode === "specific" ? " (edizione nominata espressamente)" : " (Bibbia esclusivamente TNM 1987 bi12 italiana)";
   const localHeader = `Ho trovato ${uniqueRealCount} ${uniqueRealCount === 1 ? "riscontro locale pertinente" : "riscontri locali pertinenti"}, deduplicati${bi12ScopeNote}.${suppressedWeak ? ` Ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro locale debole o non pertinente" : "riscontri locali deboli o non pertinenti"}.` : ""} Qui sotto separo citazioni ed estratti, così puoi verificare ogni fonte nella sua sezione nativa. ${sourcesDiag}${missing.length ? " Moduli assenti dichiarati: " + missing.join(", ") + "." : ""}`;
   if (!options.localOnly && bmOnlineReady()) bmAssistantSetMode("thinking", `BM elabora risposta con ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label}…`);
   const online = options.localOnly ? null : await bmOnlineAsk(aiQuery, uniqueSources, {
@@ -48556,14 +48511,14 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
 }
 async function bmAssistantPhraseSearch(query, token, speak = false) {
   if (!bmAssistantState.modalOpen) openBmAssistantModal({ focusInput: false });
-  bmAssistantSetMode("thinking", "BM cerca la frase nella Bibbia locale…");
+  bmAssistantSetMode("thinking", "BM cerca la frase esclusivamente nella bi12 italiana…");
   const found = await bmRetrieveBi12Phrase(query, token);
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
   if ((!found.available || !found.results.length) && bmOnlineReady()) {
-    return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true, missingModules: found.available ? [] : ["Bibbia italiana locale"] });
+    return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true, missingModules: found.available ? [] : ["TNM 1987 (bi12) italiana"] });
   }
   if (!found.available) {
-    return bmAssistantSay("Nessuna Bibbia italiana locale risulta importata o scaricata sul dispositivo, quindi non posso citare un testo locale né fingere di averlo cercato. Importa la bi12 o scarica un'edizione italiana dal Catalogo.", [bmAssistantModuleMissing("Bibbia italiana locale")], {
+    return bmAssistantSay("La TNM 1987 (bi12) italiana non risulta importata sul dispositivo, quindi mi astengo dal citare un testo biblico locale e non vado a zonzo in altre Bibbie o lingue. Importa la bi12 dai Moduli, oppure attiva Groq per l'approfondimento online separato.", [bmAssistantModuleMissing("TNM 1987 (bi12) italiana")], {
       actions: [bmAssistantActionButton("Apri Moduli", "open_modules", {}), bmAssistantActionButton("Apri Ricerca", "open_search", {})]
     });
   }
@@ -48580,7 +48535,7 @@ async function bmAssistantPhraseSearch(query, token, speak = false) {
     ];
     if (localSources.length) {
       bmAssistantRemember(query); bmAssistantState.lastStudyQuery = query; bmAssistantState.lastStudyRef = null;
-      return bmAssistantSay(localSources.some(x => /Frase in/.test(x.label)) && (ins.results.concat(si.results).some(r => (r.nativeTier || 0) > 0)) ? "Nella Bibbia locale non ho trovato candidati convincenti per questa frase, ma l'ho ritrovata nelle altre fonti locali:" : "Nella Bibbia locale non ho trovato candidati convincenti per questa frase; nelle altre fonti locali ho trovato questi candidati tematici pertinenti:", localSources, { speak });
+      return bmAssistantSay(localSources.some(x => /Frase in/.test(x.label)) && (ins.results.concat(si.results).some(r => (r.nativeTier || 0) > 0)) ? "Nella bi12 italiana non ho trovato candidati convincenti per questa frase, ma l'ho ritrovata nelle altre fonti locali italiane:" : "Nella bi12 italiana non ho trovato candidati convincenti per questa frase; nelle altre fonti locali italiane ho trovato questi candidati tematici pertinenti:", localSources, { speak });
     }
     if (bmOnlineReady()) return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true });
     return bmAssistantSay("Non ho trovato candidati convincenti nelle fonti locali per questa frase: i riscontri deboli su singole parole li ho scartati. Prova con le parole più distintive che ricordi, oppure apri la concordanza nativa.", [], { actions: [bmAssistantActionButton("Apri Ricerca", "open_search", {})] });
@@ -48596,7 +48551,7 @@ async function bmAssistantPhraseSearch(query, token, speak = false) {
     actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
   }));
   const bridgeHeader = (found.bi12Bridges && found.bi12Bridges.length && found.results.some(r => r.bi12BridgeHit)) ? found.bi12Bridges.map(b => "• " + b.note).join("\n") + "\n\n" : "";
-  const scopeLbl = found.bi12Isolated ? "nella TNM 1987 (bi12)" : "nella Bibbia locale";
+  const scopeLbl = "nella TNM 1987 (bi12) italiana";
   return bmAssistantSay(bridgeHeader + (found.results.length === 1 ? `Ho trovato un candidato ${scopeLbl}.` : `Ho trovato ${found.results.length} candidati ${scopeLbl}, dal più pertinente.`) + " " + bmAssistantSourcesDiagText(found, null, null).replace("Perspicacia: non consultata in questa richiesta esplicita · Tutta la Scrittura: non consultata in questa richiesta esplicita", "Perspicacia/Tutta la Scrittura: consultate nelle domande di studio"), sources, { speak, speakText: `Ho trovato ${found.results.length} candidati. Il primo è ${found.results[0].ref}.` });
 }
 
