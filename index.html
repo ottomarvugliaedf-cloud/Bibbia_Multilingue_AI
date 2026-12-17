@@ -20520,7 +20520,7 @@ function renderSettingsDrawerContent() {
           </label>
         </div>
         <div class="bm-set-row">
-          <span>🤖 Potenziamento online gratuito<br><small style="color:var(--text-muted); font-weight:600;">Spento di default. Se acceso e sei online, BM può chiedere aiuto a un'API ufficiale (Groq Free o Gemini Free) con la tua chiave. Gratuito solo finché account e chiave restano nel piano gratuito del provider senza billing attivo: BM non può garantirlo né controllarlo, e le condizioni possono cambiare. Se il provider chiede carta o billing, fermati. Online il modello orienta con la sola domanda; BM verifica nelle fonti locali e invia estratti solo se serve un secondo passaggio. Mai moduli interi o appunti personali. A quota esaurita torna al locale.</small></span>
+          <span>🤖 Potenziamento online gratuito<br><small style="color:var(--text-muted); font-weight:600;">Spento di default. Se acceso e sei online, BM può chiedere aiuto a un'API ufficiale (Groq Free o Gemini Free) con la tua chiave. Gratuito solo finché account e chiave restano nel piano gratuito del provider senza billing attivo: BM non può garantirlo né controllarlo, e le condizioni possono cambiare. Se il provider chiede carta o billing, fermati. Online BM invia in un'unica chiamata domanda ed estratti locali pertinenti: il modello orienta e approfondisce, BM verifica e cita solo ciò che trova davvero nelle fonti locali. Mai moduli interi o appunti personali. A quota esaurita torna al locale.</small></span>
           <label class="bm-switch">
             <input type="checkbox" aria-label="Potenziamento online gratuito BM" ${bmSettings.bmOnlineEnabled === true ? 'checked' : ''} onchange="setBmOnlineEnabled(this.checked)">
             <span class="bm-slider"></span>
@@ -48563,7 +48563,7 @@ async function bmOnlineOrient(query, localSources, opts = {}) {
     const salvage = key => {
       const m = String(res.text || "").match(new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)`));
       if (!m) return "";
-      try { return JSON.parse(`"${m[1]}"`).trim(); } catch (_e) { return m[1].replace(/\\\\n/g, "\n").trim(); }
+      try { return JSON.parse(`"${m[1]}"`).trim(); } catch (_e) { return m[1].replace(/\\n/g, "\n").trim(); }
     };
     const localSection = salvage("dalle_fonti_locali");
     const generalSection = salvage("approfondimento");
@@ -48987,7 +48987,6 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     });
   }
   if (!realSourcesCount) {
-    if (!options.localOnly && bmOnlineReady()) bmAssistantSetMode("thinking", `BM chiede a ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label}…`);
     const onlineOnly = options.localOnly ? null : orientationRes;
     if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
     if (onlineOnly && onlineOnly.aborted) onlineOnly.error = true;
@@ -49053,7 +49052,6 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const extractive = bmAssistantExtractiveSynthesis(thematicQuery || cleanQuery, uniqueSources, { intent, bi12Bridges: (bridgeUsed || intent === "lexical_strong" || intent === "edition_compare") ? bi12Bridges : [] });
   const bi12ScopeNote = explicitEd.mode === "compare" ? " (confronto esplicito fra versioni)" : explicitEd.mode === "specific" ? " (edizione nominata espressamente)" : " (Bibbia esclusivamente TNM 1987 bi12 italiana)";
   const localHeader = `Ho trovato ${uniqueRealCount} ${uniqueRealCount === 1 ? "riscontro locale pertinente" : "riscontri locali pertinenti"}, deduplicati${bi12ScopeNote}.${suppressedWeak ? ` Ho scartato ${suppressedWeak} ${suppressedWeak === 1 ? "riscontro locale debole o non pertinente" : "riscontri locali deboli o non pertinenti"}.` : ""} ${orientation ? "Orientamento online verificato nelle fonti locali: cito solo ciò che ho trovato davvero. " : ""}${orientationDiscrepancies.length ? `Discrepanze dichiarate: ${orientationDiscrepancies.join("; ")}. ` : ""}Qui sotto separo citazioni ed estratti, così puoi verificare ogni fonte nella sua sezione nativa. ${sourcesDiag}${missing.length ? " Moduli assenti dichiarati: " + missing.join(", ") + "." : ""}`;
-  if (!options.localOnly && bmOnlineReady()) bmAssistantSetMode("thinking", `BM elabora risposta con ${BM_ONLINE_PROVIDERS[bmOnlineProvider()].label}…`);
   const online = options.localOnly ? null : orientationRes;
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
   if (online && online.aborted) online.error = true;
