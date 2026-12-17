@@ -7835,6 +7835,8 @@ body.oled-mode .pub-ref-badge {
     :is(.bm-assistant-source-text, .bm-assistant-synthesis) a { color: var(--primary-light); font-weight: 700; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
     :is(.bm-assistant-source-text, .bm-assistant-synthesis) a:focus-visible { outline: 2px solid var(--primary-light); outline-offset: 2px; border-radius: 3px; }
     .bm-assistant-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+    .bm-assistant-section-nav { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 9px; }
+    .bm-assistant-section-pill { min-height:38px; }
     .bm-assistant-action {
       border: 1px solid var(--border-color); background: var(--bg-card); color: var(--text-main);
       border-radius: 999px; padding: 7px 11px; font-size: 12.5px; font-weight: 800; cursor: pointer;
@@ -44558,8 +44560,8 @@ function bmAssistantActionButton(label, actionId, payload = {}, confirm = false)
       if (oldOrphan) bmAssistantState.actions.delete(key);
     }
   }
-  const stateful = actionId === "speak_last" || actionId === "study_source";
-  return `<button type="button" class="bm-assistant-action${confirm ? " is-confirm" : ""}" data-bm-action="${actionKey}" data-bm-kind="${escapeHtml(actionId)}"${payload && payload.confirmId ? ` data-bm-confirm-id="${escapeHtml(payload.confirmId)}"` : ""}${payload && payload.source ? ` data-bm-source="${escapeHtml(payload.source)}"` : ""}${stateful ? ` aria-pressed="false"` : ""}>${escapeHtml(label)}</button>`;
+  const stateful = actionId === "speak_last" || actionId === "study_source" || actionId === "scroll_section";
+  return `<button type="button" class="bm-assistant-action${confirm ? " is-confirm" : ""}" data-bm-action="${actionKey}" data-bm-kind="${escapeHtml(actionId)}"${payload && payload.confirmId ? ` data-bm-confirm-id="${escapeHtml(payload.confirmId)}"` : ""}${payload && payload.source ? ` data-bm-source="${escapeHtml(payload.source)}"` : ""}${payload && payload.section ? ` data-bm-section="${escapeHtml(payload.section)}"` : ""}${stateful ? ` aria-pressed="false"` : ""}>${escapeHtml(label)}</button>`;
 }
 function bmAssistantSourceCard(source) {
   if (!source) return "";
@@ -44606,6 +44608,26 @@ function bmAssistantAppendMessage(role, html, options = {}) {
   }
   return el;
 }
+function bmAssistantSectionNav(sources) {
+  const kindOf = source => source.kind || (/Perspicacia/i.test(source.label || "") ? "insight" : /Tutta la Scrittura/i.test(source.label || "") ? "si" : /online/i.test(source.label || "") ? "online" : /Cartine|Cronologia/i.test(source.label || "") ? "other" : "bi12");
+  const present = new Map();
+  (sources || []).filter(x => x && !x.isMissingModule && !x.isEmptyModule).forEach(source => {
+    const kind = kindOf(source);
+    if (!present.has(kind)) present.set(kind, source);
+  });
+  const onlineSource = present.get("online");
+  const provider = onlineSource && /Gemini/i.test(onlineSource.label || "") ? "Gemini" : "Groq";
+  const sections = [
+    ["bi12", "Riferimenti biblici"],
+    ["insight", "Perspicacia"],
+    ["si", "Tutta la Scrittura"],
+    ["online", `${provider} / Approfondimento online`]
+  ].filter(([kind]) => present.has(kind));
+  if (sections.length < 2) return "";
+  return `<nav class="bm-assistant-section-nav" aria-label="Sezioni della risposta BM">${sections.map(([kind, label]) =>
+    bmAssistantActionButton(label, "scroll_section", { section: kind }).replace('class="bm-assistant-action"', `class="bm-assistant-action bm-assistant-section-pill" aria-label="Vai alla sezione ${escapeHtml(label)}"`)
+  ).join("")}</nav>`;
+}
 function bmAssistantSay(text, sources = [], options = {}) {
   if (options.system && text && bmAssistantState.lastSystemText === text) return { message: text, sources, deduplicated: true };
   if (options.system && text) bmAssistantState.lastSystemText = text;
@@ -44621,22 +44643,23 @@ function bmAssistantSay(text, sources = [], options = {}) {
   const synthesis = text ? `<div class="bm-assistant-synthesis">${options.synthesisHtml || escapeHtml(text).split("\n").map(line => /^[\s\u00a0]*•/.test(line) ? `<span class="bm-assistant-synthesis-item">${line.replace(/^[\s\u00a0]+/, "")}</span>` : line).join("\n")}</div>` : "";
   const cards = (sources || []).map(bmAssistantSourceCard).join("");
   const actions = Array.isArray(options.actions) && options.actions.length ? `<div class="bm-assistant-actions">${options.actions.join("")}</div>` : "";
-  const element = bmAssistantAppendMessage(options.system ? "system" : "bm", origin + synthesis + cards + actions, { scrollToStart: !options.system && !options.focusSource, scrollToSource: options.focusSource || "" });
+  const sectionNav = options.system ? "" : bmAssistantSectionNav(sources);
+  const element = bmAssistantAppendMessage(options.system ? "system" : "bm", origin + sectionNav + synthesis + cards + actions, { scrollToStart: !options.system && !options.focusSource, scrollToSource: options.focusSource || "" });
   if (!bmAssistantState.returnPending && (options.speakForce || (options.speak && bmVoiceRepliesEnabled()))) speakBmAssistantText(options.speakText || text);
   return { message: text, sources, element };
 }
 function bmAssistantMarkCurrentSection(msgEl, kind) {
   if (!msgEl) return null;
   document.querySelectorAll("#bmAssistantMessages .is-current-section").forEach(card => card.classList.remove("is-current-section"));
-  document.querySelectorAll('#bmAssistantMessages [data-bm-kind="study_source"].is-active').forEach(btn => { btn.classList.remove("is-active"); btn.setAttribute("aria-pressed", "false"); });
+  document.querySelectorAll('#bmAssistantMessages [data-bm-kind="study_source"].is-active, #bmAssistantMessages [data-bm-kind="scroll_section"].is-active').forEach(btn => { btn.classList.remove("is-active"); btn.setAttribute("aria-pressed", "false"); });
   let first = null;
   msgEl.querySelectorAll("[data-bm-source-kind]").forEach(card => {
     const current = card.getAttribute("data-bm-source-kind") === kind;
     card.classList.toggle("is-current-section", current);
     if (current && !first) first = card;
   });
-  msgEl.querySelectorAll('[data-bm-kind="study_source"]').forEach(btn => {
-    const current = btn.getAttribute("data-bm-source") === kind;
+  msgEl.querySelectorAll('[data-bm-kind="study_source"], [data-bm-kind="scroll_section"]').forEach(btn => {
+    const current = (btn.getAttribute("data-bm-source") || btn.getAttribute("data-bm-section")) === kind;
     btn.classList.toggle("is-active", current);
     btn.setAttribute("aria-pressed", current ? "true" : "false");
   });
@@ -44850,7 +44873,7 @@ function ensureBmAssistantDom() {
       const kind = btn.getAttribute("data-bm-kind") || "";
       // Lampo breve solo azioni istantanee; stati persistenti gestiti da sync/scroll;
       // conferma/annulla nessuna illuminazione fuorviante oltre :active.
-      if (!["speak_last","study_source","cancel_confirm"].includes(kind) && !btn.classList.contains("is-confirm")) {
+      if (!["speak_last","study_source","scroll_section","cancel_confirm"].includes(kind) && !btn.classList.contains("is-confirm")) {
         btn.classList.add("is-flash"); setTimeout(() => btn.classList.remove("is-flash"), 450);
       }
       Promise.resolve(action.run(btn)).catch(err => bmAssistantHandleError(err));
@@ -46320,6 +46343,9 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
       syncBmAssistantVoiceControls();
       return null;
     }
+    case "scroll_section":
+      if (btn) bmAssistantScrollToSection(btn, payload.section);
+      return null;
     case "study_source":
       // Se la sezione è già in questa risposta, scorri lì nel modale (niente
       // rigenerazione, niente salto alla Sintesi): da lì Apri in Perspicacia /
