@@ -11838,15 +11838,16 @@ function getOfflineBibleFastIndex(bibleObj) {
   const bookMap = new Map();
   let hasAnyFootnotes = false;
   let hasAnyOutlines = false;
-  for (let i = 0; i < bibleObj.books.length; i++) {
-    const b = bibleObj.books[i];
+  const books = (typeof bmAssistantBibleCollection === "function") ? bmAssistantBibleCollection(bibleObj.books) : bibleObj.books;
+  for (let i = 0; i < books.length; i++) {
+    const b = books[i];
     if (!b) continue;
     const chMap = new Map();
-    const chs = Array.isArray(b.chapters) ? b.chapters : [];
+    const chs = (typeof bmAssistantBibleCollection === "function") ? bmAssistantBibleCollection(b.chapters) : (Array.isArray(b.chapters) ? b.chapters : []);
     for (let j = 0; j < chs.length; j++) {
       const c = chs[j];
       if (!c) continue;
-      chMap.set(Number(c.chapter), c);
+      chMap.set(Number(c.chapter || c.ch || c.number || c.id || c.__bmKey), c);
       if (!hasAnyFootnotes && c.footnotes && typeof c.footnotes === "object" && Object.keys(c.footnotes).length > 0) {
         hasAnyFootnotes = true;
       }
@@ -11854,7 +11855,7 @@ function getOfflineBibleFastIndex(bibleObj) {
         hasAnyOutlines = true;
       }
     }
-    bookMap.set(Number(b.nr), { book: b, chMap });
+    bookMap.set(Number(b.nr || b.id || b.bookId || b.bookNumber || b.number || b.__bmKey), { book: b, chMap });
   }
   idx = { bookMap, hasAnyFootnotes, hasAnyOutlines };
   bmBibleFastIndex.set(bibleObj, idx);
@@ -45599,7 +45600,7 @@ function bmAssistantResultRelevant(result, query) {
   if (properTokens.length && !properTokens.every(t => matched.includes(t))) return false;
   if (groups.length === 1) return matchedGroups === 1;
   if (groups.length === 2) return matchedGroups === 2;
-  return coverage >= 0.5;
+  return coverage > 0.5;
 }
 function bmAssistantFilterRelevant(results, query) {
   const list = Array.isArray(results) ? results : [];
@@ -45651,56 +45652,117 @@ function bmAssistantExcerptAround(text, tokens, max = 520) {
   }
   return (start > 0 ? "…" : "") + clean.slice(start, end).trim() + (end < clean.length ? "…" : "");
 }
-const bmBi12SearchIndexCache = new WeakMap();
+const bmBibleSearchIndexCache = new Map();
 const bmSiSearchIndexCache = new WeakMap();
-const bmBi12SearchIndexPromise = new WeakMap();
+const bmBibleSearchIndexPromise = new Map();
 const bmSiSearchIndexPromise = new WeakMap();
 const bmPersonalNormCache = new WeakMap();
 
-async function ensureBi12SearchIndex(bible, token) {
-  const cached = bmBi12SearchIndexCache.get(bible);
-  if (cached) return cached;
-  const pending = bmBi12SearchIndexPromise.get(bible);
-  if (pending) {
-    const shared = await pending;
+function bmAssistantBibleTextValue(value, depth = 0) {
+  if (value === null || value === undefined || depth > 4) return "";
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  if (Array.isArray(value)) return value.map(x => bmAssistantBibleTextValue(x, depth + 1)).filter(Boolean).join(" ");
+  if (typeof value === "object") {
+    for (const key of ["text", "t", "content", "html", "body", "value"]) {
+      if (value[key] !== undefined) {
+        const out = bmAssistantBibleTextValue(value[key], depth + 1);
+        if (out) return out;
+      }
+    }
+  }
+  return "";
+}
+function bmAssistantBiblePlainText(value, max = 6000) {
+  const raw = bmAssistantBibleTextValue(value)
+    .replace(/<sup\b[^>]*>[\s\S]*?<\/sup>/gi, " ")
+    .replace(/<(?:a|span)\b[^>]*class="[^"]*(?:footnote|marginal|xref|fn\b|b\b)[^"]*"[^>]*>[\s\S]*?<\/(?:a|span)>/gi, " ")
+    .replace(/[\u00AD\u200B-\u200D\uFEFF]/g, "")
+    .replace(/>\s*</g, "> <");
+  return bmAssistantPlain(raw, max);
+}
+function bmAssistantBibleCollection(value) {
+  if (Array.isArray(value)) return value;
+  if (value && typeof value === "object") {
+    return Object.entries(value).sort(([a], [b]) => {
+      const na = Number(a), nb = Number(b);
+      return Number.isFinite(na) && Number.isFinite(nb) ? na - nb : String(a).localeCompare(String(b));
+    }).map(([key, item]) => (item && typeof item === "object" && !Array.isArray(item)) ? { __bmKey: key, ...item } : item);
+  }
+  return [];
+}
+function bmAssistantBibleNumber(item, keys) {
+  for (const key of keys) {
+    const raw = item && item[key];
+    const n = typeof raw === "string" ? parseInt(raw, 10) : Number(raw);
+    if (Number.isInteger(n) && n > 0 && n <= 999) return n;
+  }
+  const keyNum = Number(item && item.__bmKey);
+  return Number.isInteger(keyNum) && keyNum > 0 ? keyNum : 0;
+}
+async function ensureBibleSearchIndex(bible, token, editionId = "gb:bi12") {
+  const ver = bmBibleDataVersion.get(editionId) || 0;
+  const cached = bmBibleSearchIndexCache.get(editionId);
+  if (cached && cached.bible === bible && cached.ver === ver) {
+    bmBibleSearchIndexCache.delete(editionId);
+    bmBibleSearchIndexCache.set(editionId, cached);
+    return cached.rows;
+  }
+  const pending = bmBibleSearchIndexPromise.get(editionId);
+  if (pending && pending.bible === bible && pending.ver === ver) {
+    const shared = await pending.task;
     if (shared) return shared;
     if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
-    return ensureBi12SearchIndex(bible, token);
+    return ensureBibleSearchIndex(bible, token, editionId);
   }
-  const task = buildBi12SearchIndex(bible, token).finally(() => {
-    if (bmBi12SearchIndexPromise.get(bible) === task) bmBi12SearchIndexPromise.delete(bible);
+  const entry = { bible, ver, task: null };
+  entry.task = buildBibleSearchIndex(bible, token).then(rows => {
+    if (rows && (bmBibleDataVersion.get(editionId) || 0) === ver) {
+      bmBibleSearchIndexCache.set(editionId, { bible, ver, rows });
+      while (bmBibleSearchIndexCache.size > 3) bmBibleSearchIndexCache.delete(bmBibleSearchIndexCache.keys().next().value);
+    }
+    return rows;
+  }).finally(() => {
+    if (bmBibleSearchIndexPromise.get(editionId) === entry) bmBibleSearchIndexPromise.delete(editionId);
   });
-  bmBi12SearchIndexPromise.set(bible, task);
-  return task;
+  bmBibleSearchIndexPromise.set(editionId, entry);
+  return entry.task;
 }
-async function buildBi12SearchIndex(bible, token) {
+async function buildBibleSearchIndex(bible, token) {
   const rows = [];
   let scanned = 0;
-  for (const book of bible.books) {
-    const bookId = Number(book.nr);
-    if (!bookId || !Array.isArray(book.chapters)) continue;
+  const bookList = bmAssistantBibleCollection(bible && bible.books);
+  for (let bi = 0; bi < bookList.length; bi++) {
+    const book = bookList[bi];
+    let bookId = bmAssistantBibleNumber(book, ["nr", "bookId", "bookNumber", "number", "id"]);
+    if (!bookId && book && (book.name || book.title)) {
+      const wanted = bmAssistantNorm(book.name || book.title);
+      const found = BIBLE_BOOKS.findIndex(b => bmAssistantNorm(b.name) === wanted);
+      if (found >= 0) bookId = found + 1;
+    }
+    if (!bookId && bookList.length > 40) bookId = bi + 1;
+    if (!bookId || bookId > 66) continue;
     const bookName = getBook(bookId).name;
-    for (const chapter of book.chapters) {
-      const chNum = Number(chapter.chapter);
-      const verses = Array.isArray(chapter.verses) ? chapter.verses : Object.values(chapter.verses || {});
-      for (const verse of verses) {
+    const chapterList = bmAssistantBibleCollection(book && book.chapters);
+    for (let ci = 0; ci < chapterList.length; ci++) {
+      const chapter = chapterList[ci];
+      const chNum = bmAssistantBibleNumber(chapter, ["chapter", "ch", "number", "id"]) || (ci + 1);
+      const verseList = bmAssistantBibleCollection(chapter && chapter.verses);
+      for (let vi = 0; vi < verseList.length; vi++) {
+        const verse = verseList[vi];
         scanned++;
         if (scanned % 3500 === 0) {
           await new Promise(r => setTimeout(r, 0));
           if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
         }
-        const fullText = bmAssistantPlain(verse && verse.text, 6000);
+        const vNum = bmAssistantBibleNumber(verse, ["verse", "v", "number", "id"]) || (vi + 1);
+        const fullText = bmAssistantBiblePlainText(verse, 6000);
         if (!fullText) continue;
-        const text = bmAssistantPlain(fullText, 1200);
-        const vNum = Number(verse.verse);
-        rows.push({ bookId, chapter: chNum, verse: vNum, ref: `${bookName} ${chNum}:${vNum}`, text, norm: bmAssistantNorm(fullText) });
+        rows.push({ bookId, chapter: chNum, verse: vNum, ref: `${bookName} ${chNum}:${vNum}`, text: bmAssistantPlain(fullText, 1200), norm: bmAssistantNorm(fullText) });
       }
     }
   }
-  bmBi12SearchIndexCache.set(bible, rows);
   return rows;
 }
-
 async function ensureSiSearchIndex(data, token) {
   const cached = bmSiSearchIndexCache.get(data);
   if (cached) return cached;
@@ -45794,45 +45856,94 @@ function bmAssistantDiverseTop(results, limit, groupOf, cap = 2) {
   });
   return picked.concat(deferred).slice(0, limit);
 }
-async function bmRetrieveBi12Phrase(query, token) {
-  const bible = await getOfflineBible("gb:bi12").catch(() => null);
-  if (!bible || !Array.isArray(bible.books)) return { available: false, results: [] };
+function bmAssistantBibleEditionLabel(id) {
+  if (id === "gb:bi12") return "TNM 1987 (bi12) locale";
+  const meta = typeof getCatalogBibleEntryMeta === "function" ? getCatalogBibleEntryMeta(id) : null;
+  return `${(meta && meta.name) || id} (locale)`;
+}
+function bmAssistantBibleCandidateIds() {
+  const knownItalian = ["gb:bi12", "gb:nwtsty", "gb:nwt", "epub:nr", "epub:nd", "epub:cei", "epub:tilc", "gb:riveduta", "gb:giovanni"];
+  const searchSel = typeof document !== "undefined" ? document.getElementById("searchBibleSelect") : null;
+  const ordered = ["gb:bi12", searchSel && searchSel.value, state.trans1, state.trans2, state.trans3,
+    ...(Array.isArray(state.downloadedBibles) ? state.downloadedBibles : []), ...knownItalian];
+  const seen = new Set();
+  return ordered.filter(id => {
+    if (!id || typeof id !== "string" || seen.has(id) || id.startsWith("helloao:")) return false;
+    seen.add(id);
+    if (knownItalian.includes(id) || id.startsWith("epub:")) return true;
+    const meta = typeof getCatalogBibleEntryMeta === "function" ? getCatalogBibleEntryMeta(id) : null;
+    return Boolean(meta && /italian|italiano/i.test(String(meta.lang || meta.name || "")));
+  });
+}
+function bmAssistantSearchBibleRows(rows, query, phraseNorm, tokens, expandedTokens, editionId, editionOrder) {
+  const nativeResults = [];
+  const thematicResults = [];
+  const editionLabel = bmAssistantBibleEditionLabel(editionId);
+  for (const row of rows || []) {
+    if (!expandedTokens.some(t => row.norm.includes(t) || (bmAssistantStem(t).length >= 4 && row.norm.includes(bmAssistantStem(t).slice(0, 4))))) continue;
+    let nativeHit = bmAssistantNativePhraseHit(row.norm, phraseNorm, tokens);
+    const corruptedExact = !nativeHit && tokens.length > 1 && new RegExp(`(?:^| )${tokens.map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "[a-z]{0,2}").join(" ")}(?: |$)`).test(row.norm);
+    if (corruptedExact) nativeHit = 2;
+    let score = bmAssistantScoreNorm(row.norm, tokens, phraseNorm) + (row.bookId === state.bookId ? 2 : 0) - editionOrder * 3;
+    if (nativeHit === 2) {
+      score += corruptedExact ? 430 : 500;
+      if (new RegExp(`(?:^| )(?:miei|suoi|loro) ${phraseNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`).test(row.norm)) score += 90;
+    } else if (nativeHit === 1) score += 260;
+    if (score <= 18) continue;
+    const result = { bookId: row.bookId, chapter: row.chapter, verse: row.verse, ref: row.ref, text: row.text, score, nativeHit, nativeTier: nativeHit * 2, editionId, editionLabel, matchedTokens: corruptedExact ? [...tokens] : bmAssistantMatchedQueryTokens(row.norm, tokens, true) };
+    const bucket = nativeHit ? nativeResults : thematicResults;
+    bucket.push(result);
+    if (bucket.length > 240) {
+      bucket.sort((a, b) => (b.nativeHit || 0) - (a.nativeHit || 0) || b.score - a.score);
+      bucket.length = 160;
+    }
+  }
+  return { nativeResults, thematicResults };
+}
+async function bmRetrieveBi12Phrase(query, token, retriedKeys = false) {
   const phraseNorm = bmAssistantNorm(query);
   let tokens = bmAssistantTokens(query);
   if (!tokens.length) tokens = bmAssistantTokens(query, true).filter(t => t.length >= 2);
   if (!tokens.length) return { available: true, results: [] };
   const expandedTokens = [...new Set(tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]))];
-  const rows = await ensureBi12SearchIndex(bible, token);
-  if (!rows) return { available: true, results: [], cancelled: true };
-  const results = [];
-  const nativeResults = [];
-  for (let i = 0; i < rows.length; i++) {
-    if (i > 0 && i % 8000 === 0) {
-      await new Promise(r => setTimeout(r, 0));
-      if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true };
-    }
-    const row = rows[i];
-    if (!expandedTokens.some(t => row.norm.includes(t) || (bmAssistantStem(t).length >= 4 && row.norm.includes(bmAssistantStem(t).slice(0, 4))))) continue;
-    const nativeHit = bmAssistantNativePhraseHit(row.norm, phraseNorm, tokens);
-    let score = bmAssistantScoreNorm(row.norm, tokens, phraseNorm) + (row.bookId === state.bookId ? 2 : 0);
-    if (nativeHit === 2) {
-      score += 500;
-      // «i miei due testimoni»: frase come soggetto determinato in evidenza,
-      // senza nascondere gli altri versetti con la stessa frase esatta.
-      if (new RegExp(`(?:^| )(?:miei|suoi|loro) ${phraseNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: |$)`).test(row.norm)) score += 90;
-    } else if (nativeHit === 1) score += 260;
-    if (score <= 18) continue;
-    const result = { bookId: row.bookId, chapter: row.chapter, verse: row.verse, ref: row.ref, text: row.text, score, nativeHit, matchedTokens: bmAssistantMatchedQueryTokens(row.norm, tokens, true) };
-    if (nativeHit) {
-      nativeResults.push(result);
-      if (nativeResults.length > 240) { nativeResults.sort((a, b) => b.nativeHit - a.nativeHit || b.score - a.score); nativeResults.length = 160; }
-    } else {
-      results.push(result);
-      if (results.length > 240) { results.sort((a, b) => b.score - a.score); results.length = 160; }
-    }
+  if (typeof refreshOfflineBibleKeysCache === "function") await refreshOfflineBibleKeysCache().catch(() => null);
+  const candidateIds = bmAssistantBibleCandidateIds();
+  const nativeAll = [];
+  const thematicAll = [];
+  let available = false;
+  let searched = 0;
+  for (let order = 0; order < candidateIds.length && searched < 4; order++) {
+    const editionId = candidateIds[order];
+    const declared = editionId === "gb:bi12" || editionId === state.trans1 || editionId === state.trans2 || editionId === state.trans3
+      || (Array.isArray(state.downloadedBibles) && state.downloadedBibles.includes(editionId))
+      || memoryBibleCache.has(editionId) || bmCachedOfflineBibleKeys.has(editionId);
+    if (!declared) continue;
+    // Strict bypassa una cache chiavi IndexedDB eventualmente stantia: come la
+    // ricerca comune, BM deve consultare l'edizione italiana realmente presente.
+    const bible = await getOfflineBibleStrict(editionId).catch(() => null);
+    if (!bible || !bmAssistantBibleCollection(bible.books).length) continue;
+    const rows = await ensureBibleSearchIndex(bible, token, editionId);
+    if (!rows) return { available: true, results: [], cancelled: true };
+    if (!rows.length) continue;
+    available = true;
+    searched++;
+    const found = bmAssistantSearchBibleRows(rows, query, phraseNorm, tokens, expandedTokens, editionId, order);
+    nativeAll.push(...found.nativeResults);
+    thematicAll.push(...found.thematicResults);
+    // La frase esatta chiude la ricerca solo in un'edizione completa: una
+    // bi12 parziale con Deuteronomio esatto non deve nascondere Rivelazione
+    // presente nell'edizione attiva completa.
+    const completeEdition = rows.length >= 25000 && new Set(rows.map(r => r.bookId)).size >= 60;
+    if (completeEdition && found.nativeResults.some(r => r.nativeHit === 2)) break;
+    if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true };
   }
-  const relevantNative = bmAssistantFilterRelevant(nativeResults, query).kept;
-  const relevantThematic = bmAssistantFilterRelevant(results, query).kept;
+  if (!available && !retriedKeys && typeof refreshOfflineBibleKeysCache === "function") {
+    await refreshOfflineBibleKeysCache().catch(() => null);
+    if (candidateIds.some(id => bmCachedOfflineBibleKeys.has(id))) return bmRetrieveBi12Phrase(query, token, true);
+  }
+  if (!available) return { available: false, results: [] };
+  const relevantNative = bmAssistantFilterRelevant(nativeAll, query).kept;
+  const relevantThematic = bmAssistantFilterRelevant(thematicAll, query).kept;
   const merged = bmAssistantMergeNativeThematic(relevantNative, relevantThematic, 24, (a, b) => (b.nativeHit || 0) - (a.nativeHit || 0) || b.score - a.score, r => r.ref);
   return { available: true, results: bmAssistantDiverseTop(merged, 8, r => r.bookId, 3) };
 }
@@ -45979,7 +46090,8 @@ async function bmRetrieveMaps(query) {
     const shortHit = tokens.some(t => ` ${titleNorm} ${aliasNorm} `.includes(` ${t} `));
     const score = shortOnly && !shortHit ? 0
       : bmAssistantScoreNorm(titleNorm, tokens, phraseNorm) * 3 + bmAssistantScoreNorm(aliasNorm, tokens, phraseNorm) * 2.5 + bmAssistantScoreNorm(bmAssistantNorm(text), tokens, phraseNorm);
-    return { pi: openPi, hasMap, title, text, score, matchedTokens: bmAssistantMatchedQueryTokens(titleNorm + " " + aliasNorm + " " + bmAssistantNorm(text), tokens, true) };
+    const nativeTier = titleNorm === phraseNorm ? 5 : ` ${titleNorm} ${aliasNorm} `.includes(` ${phraseNorm} `) ? 3 : 0;
+    return { pi: openPi, hasMap, title, text, score: score + nativeTier * 120, nativeTier, matchedTokens: bmAssistantMatchedQueryTokens(titleNorm + " " + aliasNorm + " " + bmAssistantNorm(text), tokens, true) };
   }).filter(r => r.score > 0).sort((a, b) => b.score - a.score).filter((r, i, arr) => arr.findIndex(x => x.pi === r.pi) === i).slice(0, 5) };
 }
 function bmRetrieveChrono(bookId = state.bookId, chapter = state.chapter) {
@@ -46019,22 +46131,20 @@ function bmRetrieveChronoEvents(query) {
 async function bmRetrieveCrossRefs(bookId, chapter, verse, token) {
   let rawText = "";
   const extractVerseFromBible = (bibleObj) => {
-    if (!bibleObj || !Array.isArray(bibleObj.books)) return "";
+    if (!bibleObj || !bmAssistantBibleCollection(bibleObj.books).length) return "";
     const ch = getOfflineChapterObjFast(bibleObj, bookId, chapter);
-    const verses = ch ? (Array.isArray(ch.verses) ? ch.verses : Object.values(ch.verses || {})) : [];
-    const v = verses.find(x => Number(x.verse) === Number(verse));
-    return v ? bmAssistantPlain(v.text, 900) : "";
+    const verses = ch ? bmAssistantBibleCollection(ch.verses) : [];
+    const v = verses.find(x => Number(x.verse || x.v || x.number || x.id || x.__bmKey) === Number(verse));
+    return v ? bmAssistantBiblePlainText(v, 900) : "";
   };
-  const bi12 = await getOfflineBible("gb:bi12").catch(() => null);
-  rawText = extractVerseFromBible(bi12);
-  if (!rawText && state.trans1 && state.trans1 !== "gb:bi12") {
-    const activeOffline = await getOfflineBible(state.trans1).catch(() => null);
-    rawText = extractVerseFromBible(activeOffline);
-    if (!rawText) {
+  for (const tid of bmAssistantBibleCandidateIds().slice(0, 5)) {
+    rawText = extractVerseFromBible(await getOfflineBibleStrict(tid).catch(() => null));
+    if (rawText) break;
+  }
+  if (!rawText && state.trans1) {
       const chData = await fetchChapterData(state.trans1, bookId, chapter).catch(() => []);
       const vObj = Array.isArray(chData) ? chData.find(x => Number(x.verse) === Number(verse)) : null;
       if (vObj && vObj.text) rawText = bmAssistantPlain(vObj.text, 900);
-    }
   }
   const [fnMap, insRefs] = await Promise.all([
     fetchChapterFootnotes(state.trans1, bookId, chapter).catch(() => ({})),
@@ -46075,6 +46185,7 @@ function bmRetrievePersonal(query) {
   return [...notes, ...bookmarks].sort((a, b) => b.score - a.score).slice(0, 6).map(x => {
     const item = {
       kind: x.kind, title: x.title, bookId: x.bookId, chapter: x.chapter, verse: x.verse, vSpec: x.vSpec || "", isFreeNote: Boolean(x.isFreeNote),
+      nativeTier: phraseNorm && ` ${x.fullNorm} `.includes(` ${phraseNorm} `) ? 3 : 0,
       text: bmAssistantExcerptAround(x.excerptSource, tokens, 420), score: x.score,
       matchedTokens: bmAssistantMatchedQueryTokens(x.fullNorm, tokens, true)
     };
@@ -46663,7 +46774,7 @@ function bmAssistantExtractiveSynthesis(query, sources) {
   const picks = [];
   const orderedSources = [...(sources || []).filter(x => !x.isMissingModule && !x.isEmptyModule)].sort((a, b) => {
     const rank = x => ({ bi12: 0, insight: 1, si: 2, maps: 3, chrono: 4, personal: 5 }[x.kind] ?? 6);
-    return rank(a) - rank(b);
+    return ((b.nativeTier || 0) - (a.nativeTier || 0)) || rank(a) - rank(b);
   });
   const diverseSources = [];
   const seenKinds = new Set();
@@ -46857,7 +46968,7 @@ async function bmOnlineAsk(query, localSources, opts = {}) {
   if (!opts.forceTest && Date.now() < (bmAssistantState.onlineCooldownUntil[providerId] || 0)) {
     return { quota: true, provider: provider.label, cooldown: true };
   }
-  const extractPool = (localSources || []).filter(x => !x.isMissingModule && !x.isEmptyModule && x.kind !== "personal" && !/appunto|preferito/i.test(x.label || ""));
+  const extractPool = (localSources || []).filter(x => !x.isMissingModule && !x.isEmptyModule && x.kind !== "personal" && !/appunto|preferito/i.test(x.label || "")).sort((a, b) => (b.nativeTier || 0) - (a.nativeTier || 0));
   const extractKind = x => x.kind || (/Perspicacia/i.test(x.label || "") ? "insight" : /Tutta la Scrittura/i.test(x.label || "") ? "si" : /Cartine/i.test(x.label || "") ? "maps" : /Cronologia/i.test(x.label || "") ? "chrono" : "bi12");
   const selectedExtracts = [];
   if (opts.priorityKind) extractPool.filter(x => extractKind(x) === opts.priorityKind).slice(0, 3).forEach(x => selectedExtracts.push(x));
@@ -46957,22 +47068,22 @@ async function bmRetrieveRefVerseText(refObj) {
   const vSpec = String(refObj.vSpec || refObj.verse || "").trim();
   const vNums = vSpec ? parseVerseSpecToArray(vSpec) : [];
   const firstV = vNums[0] || Number(refObj.verse) || 1;
-  const tryOrder = ["gb:bi12"];
-  if (state.trans1 && !tryOrder.includes(state.trans1)) tryOrder.push(state.trans1);
+  const tryOrder = bmAssistantBibleCandidateIds().slice(0, 5);
   for (const tid of tryOrder) {
-    const bible = await getOfflineBible(tid).catch(() => null);
-    if (!bible || !Array.isArray(bible.books)) continue;
+    const bible = await getOfflineBibleStrict(tid).catch(() => null);
+    if (!bible || !bmAssistantBibleCollection(bible.books).length) continue;
     const ch = getOfflineChapterObjFast(bible, bId, chNum);
     const verses = ch ? (Array.isArray(ch.verses) ? ch.verses : Object.values(ch.verses || {})) : [];
     if (!verses.length) continue;
+    const verseNumOf = v => Number(v && (v.verse || v.v || v.number || v.id || v.__bmKey));
     const picked = vNums.length
-      ? verses.filter(v => vNums.includes(Number(v.verse))).slice(0, 6)
-      : verses.filter(v => Number(v.verse) === firstV);
+      ? verses.filter(v => vNums.includes(verseNumOf(v))).slice(0, 6)
+      : verses.filter(v => verseNumOf(v) === firstV);
     if (!picked.length) {
       if (vNums.length) return { missing: true, bookId: bId, chapter: chNum, verse: firstV, vSpec, ref: `${getBook(bId).name} ${chNum}:${vSpec}` };
       continue;
     }
-    const joined = picked.map(v => `${picked.length > 1 ? Number(v.verse) + " " : ""}${bmAssistantPlain(v.text, 700)}`).join(" ").trim();
+    const joined = picked.map(v => `${picked.length > 1 ? verseNumOf(v) + " " : ""}${bmAssistantBiblePlainText(v, 700)}`).join(" ").trim();
     if (joined) {
       const labelEd = tid === "gb:bi12" ? "TNM 1987 (bi12) locale" : `${getCatalogBibleEntryMeta(tid).name || tid} (locale)`;
       const refTitle = `${getBook(bId).name} ${chNum}:${vSpec || firstV}`;
@@ -47042,12 +47153,12 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += bi12Relevant.suppressed;
   if (bi12 && bi12.available && bi12Relevant.kept.length) {
     bi12Relevant.kept.slice(0, refVerse ? 2 : (wantsInsight || wantsSi ? 3 : 8)).forEach(r => sources.push({
-      kind: "bi12", label: r.nativeHit === 2 ? "Frase esatta · TNM 1987 (bi12) locale" : "Citazione · TNM 1987 (bi12) locale", title: r.ref, text: r.text,
+      kind: "bi12", nativeTier: r.nativeTier || (r.nativeHit || 0) * 2, label: `${r.nativeHit === 2 ? "Frase esatta" : "Citazione"} · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
     }));
     bmAssistantState.lastCandidates = bi12Relevant.kept.slice(0, refVerse ? 2 : (wantsInsight || wantsSi ? 3 : 8));
     if (!refVerse) bmAssistantState.lastRef = bi12Relevant.kept[0];
-  } else if (bi12 && !bi12.available && !refVerse) missing.push("TNM 1987 (bi12)");
+  } else if (bi12 && !bi12.available && !refVerse) missing.push("Bibbia italiana locale");
   const insight = settled.insight;
   const seenInsIdx = new Set();
   const refInsightArr = Array.isArray(settled.refInsight) ? settled.refInsight : [];
@@ -47070,7 +47181,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += insightRelevant.suppressed;
   if (insight && insight.available && insightRelevant.kept.length) {
     insightRelevant.kept.filter(r => !seenInsIdx.has(r.idx)).slice(0, wantsInsight ? 5 : 2).forEach(r => sources.push({
-      kind: "insight", label: "Estratto · Perspicacia locale", title: r.title, text: r.text,
+      kind: "insight", nativeTier: r.nativeTier || 0, label: "Estratto · Perspicacia locale", title: r.title, text: r.text,
       actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })]
     }));
   } else if (insight && !insight.available && !refInsightArr.length) missing.push("Perspicacia");
@@ -47079,7 +47190,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += siRelevant.suppressed;
   if (si && si.available && siRelevant.kept.length) {
     siRelevant.kept.slice(0, wantsSi ? 5 : 2).forEach(r => sources.push({
-      kind: "si", label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
+      kind: "si", nativeTier: r.nativeTier || 0, label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
       actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", r.kind === "b" ? "open_si" : "open_si_reader", r)]
     }));
   } else if (si && !si.available) missing.push("Tutta la Scrittura");
@@ -47088,7 +47199,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += mapsRelevant.suppressed;
   if (maps && maps.available && mapsRelevant.kept.length) {
     mapsRelevant.kept.slice(0, 4).forEach(r => sources.push({
-      kind: "maps", label: "Cartine locali", title: r.title, text: r.text, pi: r.pi,
+      kind: "maps", nativeTier: r.nativeTier || 0, label: "Cartine locali", title: r.title, text: r.text, pi: r.pi,
       actions: [r.hasMap ? bmAssistantActionButton("Apri cartina", "open_map_place", { pi: r.pi }) : bmAssistantActionButton("Apri Cartine", "open_maps", {})]
     }));
   } else if (maps && !maps.available) missing.push("Cartine");
@@ -47104,7 +47215,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const personalRelevant = bmAssistantFilterRelevant(thematicQuery ? bmRetrievePersonal(thematicQuery) : [], thematicQuery);
   suppressedWeak += personalRelevant.suppressed;
   personalRelevant.kept.slice(0, 2).forEach(r => sources.push({
-    kind: "personal", label: r.kind === "note" ? "Tuo appunto locale" : "Tuo preferito locale", title: r.title, text: r.text,
+    kind: "personal", nativeTier: r.nativeTier || 0, label: r.kind === "note" ? "Tuo appunto locale" : "Tuo preferito locale", title: r.title, text: r.text,
     actions: r.isFreeNote && r.id ? [bmAssistantActionButton("Apri appunto", "open_note", { id: r.id })] : r.bookId ? [bmAssistantActionButton("Apri", "open_ref", r)] : [bmAssistantActionButton("Apri Appunti", "open_notes", {})]
   }));
   for (let i = missing.length - 1; i > 0; i--) if (missing.indexOf(missing[i]) < i) missing.splice(i, 1);
@@ -47257,14 +47368,14 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
 }
 async function bmAssistantPhraseSearch(query, token, speak = false) {
   if (!bmAssistantState.modalOpen) openBmAssistantModal({ focusInput: false });
-  bmAssistantSetMode("thinking", "BM cerca la frase nella bi12 locale…");
+  bmAssistantSetMode("thinking", "BM cerca la frase nella Bibbia locale…");
   const found = await bmRetrieveBi12Phrase(query, token);
   if (token !== bmAssistantState.token || !bmAssistantEnabled()) return null;
   if ((!found.available || !found.results.length) && bmOnlineReady()) {
-    return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true, missingModules: found.available ? [] : ["TNM 1987 (bi12)"] });
+    return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true, missingModules: found.available ? [] : ["Bibbia italiana locale"] });
   }
   if (!found.available) {
-    return bmAssistantSay("La TNM 1987 (bi12) non risulta importata sul dispositivo, quindi non posso citare quella versione né fingere di averla cercata. Importala dai Moduli oppure chiedimi una ricerca in concordanza sulla versione attiva.", [bmAssistantModuleMissing("TNM 1987 (bi12)")], {
+    return bmAssistantSay("Nessuna Bibbia italiana locale risulta importata o scaricata sul dispositivo, quindi non posso citare un testo locale né fingere di averlo cercato. Importa la bi12 o scarica un'edizione italiana dal Catalogo.", [bmAssistantModuleMissing("Bibbia italiana locale")], {
       actions: [bmAssistantActionButton("Apri Moduli", "open_modules", {}), bmAssistantActionButton("Apri Ricerca", "open_search", {})]
     });
   }
@@ -47281,7 +47392,7 @@ async function bmAssistantPhraseSearch(query, token, speak = false) {
     ];
     if (localSources.length) {
       bmAssistantRemember(query); bmAssistantState.lastStudyQuery = query; bmAssistantState.lastStudyRef = null;
-      return bmAssistantSay(localSources.some(x => /Frase in/.test(x.label)) && (ins.results.concat(si.results).some(r => (r.nativeTier || 0) > 0)) ? "Nella bi12 locale non ho trovato candidati convincenti per questa frase, ma l'ho ritrovata nelle altre fonti locali:" : "Nella bi12 locale non ho trovato candidati convincenti per questa frase; nelle altre fonti locali ho trovato questi candidati tematici pertinenti:", localSources, { speak });
+      return bmAssistantSay(localSources.some(x => /Frase in/.test(x.label)) && (ins.results.concat(si.results).some(r => (r.nativeTier || 0) > 0)) ? "Nella Bibbia locale non ho trovato candidati convincenti per questa frase, ma l'ho ritrovata nelle altre fonti locali:" : "Nella Bibbia locale non ho trovato candidati convincenti per questa frase; nelle altre fonti locali ho trovato questi candidati tematici pertinenti:", localSources, { speak });
     }
     if (bmOnlineReady()) return bmAssistantStudyAnswer(query, token, { speak, all: true, localQuery: query, aiQuery: `Ritrova la frase che dice: ${query}`, skipBi12Phrase: true });
     return bmAssistantSay("Non ho trovato candidati convincenti nelle fonti locali per questa frase: i riscontri deboli su singole parole li ho scartati. Prova con le parole più distintive che ricordi, oppure apri la concordanza nativa.", [], { actions: [bmAssistantActionButton("Apri Ricerca", "open_search", {})] });
@@ -47293,10 +47404,10 @@ async function bmAssistantPhraseSearch(query, token, speak = false) {
   bmAssistantState.lastStudyQuery = query;
   bmAssistantRemember(query);
   const sources = found.results.map(r => ({
-    kind: "bi12", label: "Candidato · TNM 1987 (bi12) locale", title: r.ref, text: r.text,
+    kind: "bi12", nativeTier: r.nativeTier || (r.nativeHit || 0) * 2, label: `Candidato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text,
     actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
   }));
-  return bmAssistantSay(found.results.length === 1 ? "Ho trovato un candidato nella bi12 locale." : `Ho trovato ${found.results.length} candidati nella bi12 locale, dal più pertinente.`, sources, { speak, speakText: `Ho trovato ${found.results.length} candidati. Il primo è ${found.results[0].ref}.` });
+  return bmAssistantSay(found.results.length === 1 ? "Ho trovato un candidato nella Bibbia locale." : `Ho trovato ${found.results.length} candidati nella Bibbia locale, dal più pertinente.`, sources, { speak, speakText: `Ho trovato ${found.results.length} candidati. Il primo è ${found.results[0].ref}.` });
 }
 
 async function submitBmAssistantText(rawText, source = "text") {
@@ -47431,7 +47542,7 @@ async function submitBmAssistantText(rawText, source = "text") {
       const personal = bmAssistantFilterRelevant(bmRetrievePersonal(q), q).kept;
       bmAssistantRemember(q); bmAssistantState.lastStudyQuery = q; bmAssistantState.lastStudyRef = null;
       if (!personal.length) return bmAssistantSay("Non ho trovato nulla nei tuoi appunti o preferiti locali per questa ricerca.", [], { speak, actions: [bmAssistantActionButton("Apri Appunti", "open_notes", {}), bmAssistantActionButton("Apri Preferiti", "open_saved", {})] });
-      return bmAssistantSay("Dai tuoi dati locali (mai inviati online):", personal.map(r => ({ kind: "personal", label: r.kind === "note" ? "Tuo appunto locale" : "Tuo preferito locale", title: r.title, text: r.text, actions: r.isFreeNote && r.id ? [bmAssistantActionButton("Apri appunto", "open_note", { id: r.id })] : r.bookId ? [bmAssistantActionButton("Apri passo", "open_ref", r)] : [bmAssistantActionButton("Apri Appunti", "open_notes", {})] })), { speak });
+      return bmAssistantSay("Dai tuoi dati locali (mai inviati online):", personal.map(r => ({ kind: "personal", nativeTier: r.nativeTier || 0, label: r.kind === "note" ? "Tuo appunto locale" : "Tuo preferito locale", title: r.title, text: r.text, actions: r.isFreeNote && r.id ? [bmAssistantActionButton("Apri appunto", "open_note", { id: r.id })] : r.bookId ? [bmAssistantActionButton("Apri passo", "open_ref", r)] : [bmAssistantActionButton("Apri Appunti", "open_notes", {})] })), { speak });
     }
     if (/^(che cosa sai fare|cosa sai fare|aiuto|comandi|help)\??$/.test(norm)) return executeBmAction("help", { speak });
     if (!isStudyQuestion && (/^(elimina|cancella|rimuovi|reset|ripristina|formatta)\b/.test(norm) || /^(importa|sovrascrivi)\b.*backup/.test(norm))) {
@@ -47594,7 +47705,7 @@ async function submitBmAssistantText(rawText, source = "text") {
       bmAssistantState.lastPlace = maps.results[0].title; bmAssistantRemember(placeQuery);
       bmAssistantState.lastStudyQuery = placeQuery; bmAssistantState.lastStudyRef = null;
       return bmAssistantSay("Luoghi trovati nelle Cartine locali:", maps.results.map(r => ({
-        kind: "maps", label: "Cartine locali", title: r.title, text: r.text, pi: r.pi,
+        kind: "maps", nativeTier: r.nativeTier || 0, label: "Cartine locali", title: r.title, text: r.text, pi: r.pi,
         actions: [r.hasMap ? bmAssistantActionButton("Apri cartina", "open_map_place", { pi: r.pi }) : bmAssistantActionButton("Apri Cartine", "open_maps", {})]
       })), { speak });
     }
