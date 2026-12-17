@@ -1,5 +1,5 @@
 // Service Worker — Bibbia Multilingue PRO (23.7.78 v48 — App Shell 100% Atomica pre-commit, Navigazione Redirect-Safe, AbortSignal propagato, Anti-Captive-Portal JSON & Pruning Serializzato)
-const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r118-bm46";
+const BM_SW_VERSION = "bm-pro-shell-v23-7-78-r119-bm47";
 const BM_SW_DISPLAY_VERSION = "23.7.78 v48";
 const BM_API_CACHE = "bm-pro-api-v1";
 const BM_API_CACHE_MAX = 150;
@@ -262,15 +262,17 @@ self.addEventListener("message", (event) => {
         ]);
         const shellCache = hasShell ? await caches.open(BM_SW_VERSION) : null;
         const apiCache = hasApi ? await caches.open(BM_API_CACHE) : null;
-        const [shellReqs, apiReqs, criticalChecks, manualMatch] = await Promise.all([
+        const [shellReqs, apiReqs, criticalChecks, optionalChecks, manualMatch] = await Promise.all([
           shellCache ? shellCache.keys() : Promise.resolve([]),
           apiCache ? apiCache.keys() : Promise.resolve([]),
           shellCache
             ? Promise.all(BM_CRITICAL_SHELL.map((u) => shellCache.match(getCanonicalUrl(u))))
             : Promise.resolve([]),
+          shellCache ? Promise.all(BM_OPTIONAL_SHELL.map((u) => shellCache.match(getCanonicalUrl(u)))) : Promise.resolve([]),
           shellCache ? shellCache.match(getCanonicalManualUrl()) : Promise.resolve(null)
         ]);
         const hasCoreShell = criticalChecks.length === BM_CRITICAL_SHELL.length && criticalChecks.every(Boolean);
+        const hasFullShell = hasCoreShell && optionalChecks.length === BM_OPTIONAL_SHELL.length && optionalChecks.every(Boolean);
         const hasJszip = Boolean(criticalChecks[BM_CRITICAL_SHELL.indexOf("./jszip.min.js")]);
         const hasManual = Boolean(manualMatch);
         port.postMessage({
@@ -278,6 +280,7 @@ self.addEventListener("message", (event) => {
           cachedCount: shellReqs.length,
           apiCachedCount: apiReqs.length,
           hasCoreShell,
+          hasFullShell,
           hasJszip,
           hasManual
         });
@@ -287,6 +290,7 @@ self.addEventListener("message", (event) => {
           cachedCount: 0,
           apiCachedCount: 0,
           hasCoreShell: false,
+          hasFullShell: false,
           hasJszip: false,
           hasManual: false
         });
