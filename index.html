@@ -50562,9 +50562,9 @@ function bmDialogueAnalysis(a, b) {
   return { common, bridges, crossRefs, diffA: selectDiff(onlyA, diffCappedA), diffB: selectDiff(onlyB, diffCappedB), diffCappedA, diffCappedB };
 }
 function bmDialogueMarkPlainSegments(html, mark) {
-  // Mai sottolineare dentro badge cliccabili (versetti, rinvii, pubblicazioni):
-  // i link devono restare nettamente distinti dalle evidenziazioni.
-  return html.replace(/(<span\b[^>]*\bclass="[^"]*\b(?:tag-badge|bm-ins-ref-badge|pub-ref-badge)\b[^"]*"[^>]*>[^<]*<\/span>|<[^>]+>)|([^<]+)/g,
+  // Mai sottolineare dentro badge cliccabili (versetti, rinvii, pubblicazioni)
+  // né dentro entità HTML (&quot; con quota/quote): link ed entità intatti.
+  return html.replace(/(<span\b[^>]*\bclass="[^"]*\b(?:tag-badge|bm-ins-ref-badge|pub-ref-badge)\b[^"]*"[^>]*>[^<]*<\/span>|<[^>]+>|&(?:#\d+|#x[\da-f]+|[a-z][a-z0-9]*);)|([^<&]+)/gi,
     (_m, protectedHtml, seg) => protectedHtml || mark(seg));
 }
 function bmDialogueTextHtml(side, other, analysis, idx) {
@@ -51326,7 +51326,7 @@ function bmDialogueBindDivider() {
       bmDialogueState().split = drag.next;
       const top = view.querySelector(".bm-dialogue-side-wrap.is-top");
       const bottom = view.querySelector(".bm-dialogue-side-wrap.is-bottom");
-      if (top) top.style.flex = drag.next + " 1 0";
+      if (top) top.style.flex = document.getElementById("bmAssistantModal")?.classList.contains("dialogue-kb-bottom") ? "0 0 auto" : drag.next + " 1 0";
       if (bottom) bottom.style.flex = (100 - drag.next) + " 1 0";
       divider.setAttribute("aria-valuenow", String(Math.round(drag.next)));
     });
@@ -51335,6 +51335,11 @@ function bmDialogueBindDivider() {
     if (!drag || ev.pointerId !== drag.id) return;
     if (drag.raf) cancelAnimationFrame(drag.raf);
     bmDialogueState().split = drag.next;
+    // Ultimo frame anche su rilascio rapido: DOM allineato allo stato salvato.
+    const top = view.querySelector(".bm-dialogue-side-wrap.is-top");
+    const bottom = view.querySelector(".bm-dialogue-side-wrap.is-bottom");
+    if (top) top.style.flex = document.getElementById("bmAssistantModal")?.classList.contains("dialogue-kb-bottom") ? "0 0 auto" : drag.next + " 1 0";
+    if (bottom) bottom.style.flex = (100 - drag.next) + " 1 0";
     divider.setAttribute("aria-valuenow", String(Math.round(drag.next)));
     drag = null;
   };
