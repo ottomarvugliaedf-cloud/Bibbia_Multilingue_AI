@@ -21784,7 +21784,23 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
                 ? Number(rangeEndNoColonWithBook.replace(/\D/g, "")) : 0;
               const recCross = vListWithBook
                 ? vListWithBook.match(/[–-]\s*(\d{1,3}):\d{1,3}/) : null;
-              const recValid = recBook.ch === 1
+              // Versetti in vListWithBook speculari a validNext (1..176,
+              // nessuno zero iniziale): "Vedi 1 Pietro 1:180" e
+              // "Vedi 1 Giovanni 1:1, 180" non duplicano l'ordinale.
+              const recVersesOk = !vListWithBook || vListWithBook.split(",").every(seg => {
+                const m = seg.trim().match(/^(\d{1,3})[a-z]?(?:\s*[–-]\s*(\d{1,3})[a-z]?(?::(\d{1,3})[a-z]?)?)?$/i);
+                if (!m) return false;
+                const nums = [m[1], m[2], m[3]].filter(Boolean);
+                if (nums.some(n => n.length > 1 && n.startsWith("0"))) return false;
+                const v1 = Number(m[1]), rEnd = m[2] !== undefined ? Number(m[2]) : 0, cVerse = m[3] !== undefined ? Number(m[3]) : 0;
+                if (v1 < 1 || v1 > 176) return false;
+                if (m[2] === undefined) return true;
+                return m[3] !== undefined
+                  ? rEnd >= recCh && rEnd <= recBook.ch && cVerse >= 1 && cVerse <= 176
+                    && (rEnd > recCh || cVerse >= v1)
+                  : rEnd >= v1 && rEnd <= 176;
+              });
+              const recValid = recVersesOk && (recBook.ch === 1
                 ? (vListWithBook
                     ? recCh === 1 && !/:/.test(vListWithBook)
                       && isValidSingleChVerseSpec(recoveredId, vListWithBook)
@@ -21792,10 +21808,13 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
                         recRangeEnd ? `${recCh}-${recRangeEnd}` : String(recCh)))
                 : recCh >= 1 && recCh <= recBook.ch
                   && (!recRangeEnd || recRangeEnd <= recBook.ch)
-                  && (!recCross || Number(recCross[1]) <= recBook.ch);
+                  && (!recCross || Number(recCross[1]) <= recBook.ch));
               const recCommaTailValid = bmRefCommaTailValid(recoveredId, Boolean(vListWithBook), tailPart || "");
-              if (recValid && recCommaTailValid) { bId = recoveredId; recoveredOrdinal = preceding[2]; }
+              const recTrailingInvalid = /^\s*[-–,;]\s*0\d/.test(wholeStr.slice(coreOffset + coreMatch.length));
+              if (!recTrailingInvalid && recValid && recCommaTailValid) { bId = recoveredId; recoveredOrdinal = preceding[2]; }
               else if ((recValid && !recCommaTailValid)
+                || (!recVersesOk && recCh <= recBook.ch)
+                || recTrailingInvalid
                 || (recBook.ch === 1 && !recValid && (!vListWithBook || recCh === 1))) {
                 // Specifica del libro numerato a 1 capitolo fuori range
                 // ("Vedi 2 Giovanni 1:5, 14") o lista virgola invalida:
@@ -21822,7 +21841,7 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
         if (!numPrefix && /^[1-3]$/.test(chWithBook || "") && !vListWithBook && !rangeEndNoColonWithBook && !tailPart
           && !/[\p{L}]/u.test(wholeStr[coreOffset + coreMatch.length] || "")) {
           const next = wholeStr.slice(coreOffset + coreMatch.length)
-            .match(/^\s*([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+(\d{1,3})(?::(\d{1,3}))?(?:\s*[–-]\s*(\d{1,3})(?::(\d{1,3}))?)?((?:\s*,\s*[1-9]\d{0,2}[a-z]?(?:\s*:\s*[1-9]\d{0,2}[a-z]?)?(?:\s*[–-]\s*[1-9]\d{0,2}[a-z]?(?:\s*:\s*[1-9]\d{0,2}[a-z]?)?)?)*)/);
+            .match(/^\s*([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+(\d{1,3})(?::(\d{1,3})[a-z]?(?![A-Za-zÀ-ÖØ-öø-ÿ]))?(?:\s*[–-]\s*(\d{1,3})[a-z]?(?![A-Za-zÀ-ÖØ-öø-ÿ])(?::(\d{1,3})[a-z]?(?![A-Za-zÀ-ÖØ-öø-ÿ]))?)?((?:\s*,\s*[1-9]\d{0,2}[a-z]?(?:\s*:\s*[1-9]\d{0,2}[a-z]?)?(?:\s*[–-]\s*[1-9]\d{0,2}[a-z]?(?:\s*:\s*[1-9]\d{0,2}[a-z]?)?)?)*)/);
           if (next) {
             const nextKey = normalizeForSearch(chWithBook + next[1]).replace(/\s+/g, "");
             const nextId = SI_ABBR_MAP[nextKey] || BM_BOOK_BY_NORM_NAME.get(nextKey);
@@ -21839,14 +21858,18 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
               // più migliaia, zero iniziale e fine-range invalida, che
               // altrimenti cancellerebbero l'ordinale in silenzio.
               const validNext = !/^0\d/.test(next[2]) && !(next[3] && /^0\d/.test(next[3]))
+                && !(next[4] && /^0\d/.test(next[4])) && !(next[5] && /^0\d/.test(next[5]))
                 && (nextBook.ch === 1
                   ? (nextVerse ? nextCh === 1 && nextVerse <= nextCap
                                : nextCh >= 1 && nextCh <= nextCap)
                   : nextCh >= 1 && nextCh <= nextBook.ch && nextVerse <= 176)
                 && (!nextRangeEnd || (nextBook.ch === 1
-                      ? !next[5] && nextRangeEnd <= nextCap
-                      : next[5] ? nextRangeEnd <= nextBook.ch
-                                : Boolean(nextVerse) || nextRangeEnd <= nextBook.ch))
+                      ? !next[5] && nextRangeEnd >= (nextVerse || nextCh) && nextRangeEnd <= nextCap
+                      : next[5] ? nextRangeEnd >= nextCh && nextRangeEnd <= nextBook.ch
+                                  && Number(next[5]) >= 1 && Number(next[5]) <= 176
+                                  && (nextRangeEnd > nextCh || Number(next[5]) >= nextVerse)
+                                : nextVerse ? nextRangeEnd >= nextVerse && nextRangeEnd <= 176
+                                            : nextRangeEnd <= nextBook.ch))
                 && (nextVerse || !(nextBook.ch === 1
                       ? isFollowedByNonVerseUnit(wholeStr, nextEndIdx)
                       : isFollowedByHistoricalEra(wholeStr, nextEndIdx)))
@@ -45709,12 +45732,12 @@ function abortBmOnlineRequest() {
 // Non dentro abortBmOnlineRequest(): bmOnlineAsk lo chiama prima di
 // avviare la nuova richiesta, dopo che bmDialogueGroq ha impostato
 // busy/token, e azzerare lì invaliderebbe la richiesta appena partita.
-function resetBmDialogueGroqBusy() {
+function resetBmDialogueGroqBusy(render = true) {
   const d = bmAssistantState.dialogue;
   if (!d) return;
   d.groqToken = (d.groqToken || 0) + 1;
   d.busy = false;
-  if (d.synthesisOpen && typeof renderBmDialogue === "function") renderBmDialogue();
+  if (render && d.synthesisOpen && typeof renderBmDialogue === "function") renderBmDialogue();
 }
 function removeBmAssistantDom() {
   clearBmAssistantKbTimers();
@@ -45733,7 +45756,7 @@ function bmDialogueLive() {
 function syncBmAssistantUi() {
   if (!bmAssistantEnabled() && bmDialogueLive()) {
     // Dialogo locale resta aperto anche spegnendo BM: niente chat/Groq/microfono.
-    abortBmOnlineRequest(); stopBmRecognition(); bmAssistantRestoreMicDraft();
+    abortBmOnlineRequest(); resetBmDialogueGroqBusy(false); stopBmRecognition(); bmAssistantRestoreMicDraft();
     bmDialogueState().only = true; bmDialogueState().view = "dialogue";
     document.getElementById("bmAssistantHeaderBtn")?.remove();
     document.getElementById("bmAssistantFab")?.remove();
@@ -48822,7 +48845,7 @@ function bmOnlineKeyStatusText() {
   const sw = bmSettings.bmOnlineEnabled === true ? "Interruttore online ACCESO" : "Interruttore online SPENTO (BM locale)";
   return has ? `${sw} · Chiave ${label} presente su questo telefono (mascherata).` : `${sw} · Nessuna chiave ${label} salvata: BM resta locale.`;
 }
-function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; if (!bmSettings.bmOnlineEnabled) { abortBmOnlineRequest(); resetBmDialogueGroqBusy(); bmAssistantState.conversationHistory = []; } saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
+function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; if (!bmSettings.bmOnlineEnabled) { abortBmOnlineRequest(); resetBmDialogueGroqBusy(); bmAssistantState.conversationHistory = []; } saveBmSettings(); renderSettingsDrawerContent(); if (bmSettings.bmOnlineEnabled && bmAssistantState.dialogue && bmAssistantState.dialogue.open && bmAssistantState.dialogue.view === "dialogue" && bmAssistantState.modalOpen && bmAssistantState.dialogue.synthesisOpen) renderBmDialogue(); syncBmAssistantOriginStatus(true); }
 function setBmOnlineProvider(v) { abortBmOnlineRequest(); bmAssistantState.conversationHistory = []; bmSettings.bmOnlineProvider = BM_ONLINE_PROVIDERS[v] ? v : "groq"; resetBmDialogueGroqBusy(); saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
 function saveBmOnlineKeyFromSettings() {
   const input = document.getElementById("bmOnlineKeyInput");
@@ -48892,7 +48915,7 @@ function syncBmAssistantOriginStatus(syncHeader = false) {
     el.classList.toggle("is-online", st.kind === "online");
     el.classList.toggle("is-fallback", st.kind === "fallback");
   }
-  if (syncHeader && !bmAssistantState.ttsActive && !["thinking", "listening", "speaking"].includes(bmAssistantState.mode)) {
+  if (syncHeader && (!bmAssistantState.dialogue || bmAssistantState.dialogue.view !== "dialogue") && !bmAssistantState.ttsActive && !["thinking", "listening", "speaking"].includes(bmAssistantState.mode)) {
     const statusEl = document.getElementById("bmAssistantStatus");
     if (statusEl) statusEl.textContent = bmAssistantReadyStatusText(bmAssistantState.modalOpen ? "scrivi o parla" : "pronto");
   }
@@ -49807,7 +49830,20 @@ async function submitBmAssistantText(rawText, source = "text") {
           if (n < 1 || n > getBook(other.bookId).ch) return null;
           return { kind: "bi12", title: "", text: "", bookId: other.bookId, chapter: n, verse: 1, vSpec: "", wholeChapter: true };
         }
-        const r = bmAssistantExtractReference(clean);
+        let r = bmAssistantExtractReference(clean);
+        if (r && r.invalid) {
+          // Stesso fallback Dialogo/picker: intervallo tra capitoli
+          // (Matteo 24:45-25:13) supportato anche da Chat BM confronta.
+          const liveParsed = parseRefStringToTarget(clean, true, "it");
+          const crossM = liveParsed && String(liveParsed.vSpec || "").replace(/–/g, "-")
+            .match(/^(\d{1,3})[a-z]?\s*-\s*(\d{1,3})\s*:\s*(\d{1,3})[a-z]?$/i);
+          if (crossM) {
+            const startV = Number(crossM[1]), endCh = Number(crossM[2]), endV = Number(crossM[3]);
+            if (endCh >= liveParsed.chapter && endCh <= getBook(liveParsed.bookId).ch
+              && startV >= 1 && startV <= 176 && endV >= 1 && endV <= 176
+              && (endCh > liveParsed.chapter || endV >= startV)) r = liveParsed;
+          }
+        }
         if (!r || !r.bookId || r.invalid) return null;
         return { kind: "bi12", title: clean, text: "", ...r, wholeChapter: !r.vSpec };
       };
@@ -49815,7 +49851,9 @@ async function submitBmAssistantText(rawText, source = "text") {
       const secondSide = parseSide(dialogueCompare[2], firstSide);
       if (firstSide && secondSide) {
         await openBmDialogue({ top: firstSide, bottom: secondSide });
-        bmAssistantState.lastRef = { bookId: firstSide.bookId, chapter: firstSide.chapter, verse: firstSide.verse || 1, vSpec: firstSide.vSpec || "" };
+        const firstVerseNum = Number(String(firstSide.vSpec || "").match(/^\d{1,3}/)?.[0]) || firstSide.verse || 1;
+        const firstIsCross = /^\d{1,3}[a-z]?\s*[-–]\s*\d{1,3}\s*:/i.test(String(firstSide.vSpec || ""));
+        bmAssistantState.lastRef = { bookId: firstSide.bookId, chapter: firstSide.chapter, verse: firstVerseNum, vSpec: firstIsCross ? String(firstVerseNum) : (firstSide.vSpec || "") };
         return null;
       }
     }
@@ -50681,6 +50719,7 @@ function renderBmDialogue() {
   bmDialogueSaveScrolls();
   const [a, b] = d.sides;
   if (d.synthesisOpen) {
+    const prevSynthesisScroll = box.querySelector(".bm-dialogue-synthesis")?.scrollTop || 0;
     const providerShort = bmOnlineProvider() === "gemini" ? "Gemini" : "Groq";
     const groqBtn = (bmAssistantEnabled() && typeof bmOnlineReady === "function" && bmOnlineReady())
       ? `<button type="button" class="bm-assistant-action" data-dialogue-act="groq" ${d.busy ? "disabled" : ""}>${d.busy ? providerShort + " sta orientando…" : "Approfondisci con " + providerShort}</button>`
@@ -50690,6 +50729,8 @@ function renderBmDialogue() {
       </div>
       ${d.notice ? `<div class="bm-dialogue-notice" role="status">${escapeHtml(d.notice)}</div>` : ""}
       <div class="bm-dialogue-synthesis" aria-live="polite">${escapeHtml(d.synthesis || "")}${d.online ? "\n\n" + bmAssistantOnlineMarkdownHtml(d.online) : ""}</div>`;
+    const synthesisEl = box.querySelector(".bm-dialogue-synthesis");
+    if (synthesisEl) synthesisEl.scrollTop = prevSynthesisScroll;
     return;
   }
   const analysis = bmDialogueAnalysis(a, b);
