@@ -7916,7 +7916,14 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-chips { padding-top:5px; }
     .bm-dialogue-toolbar::-webkit-scrollbar,.bm-dialogue-legend::-webkit-scrollbar,.bm-dialogue-chips::-webkit-scrollbar { display:none; }
     #bmDialogueView .bm-assistant-action { min-height:32px; padding:4px 10px; font-size:12px; white-space:nowrap; flex:0 0 auto; }
-    #bmDialogueView .bm-dialogue-chip { min-height:28px; padding:3px 9px; font-size:11.5px; }
+    /* Parole chiave, non funzioni: targhette piatte e piccole, fuori
+       dall'architettura Liquid Glass delle pillole azione. */
+    #bmDialogueView .bm-dialogue-chip { flex:0 0 auto; min-height:22px; padding:1px 7px; border:1px dashed rgba(132,255,255,0.45); border-radius:6px; background:transparent; color:var(--text-muted); font:inherit; font-size:10.5px; font-weight:650; line-height:1.35; white-space:nowrap; cursor:pointer; box-shadow:none; }
+    #bmDialogueView .bm-dialogue-chip .bm-dialogue-chip-side { font-weight:900; color:var(--primary-light); }
+    #bmDialogueView .bm-dialogue-chip:is(:hover,:focus-visible) { color:var(--text-main); border-color:rgba(255,213,79,0.85); outline:none; }
+    #bmDialogueView .bm-dialogue-chip.is-active { color:var(--text-main); border-style:solid; border-color:rgba(255,213,79,0.95); background:rgba(255,213,79,0.18); }
+    body.bm-paper-on #bmDialogueView .bm-dialogue-chip { border-color:rgba(21,101,192,0.5); }
+    .bm-dialogue-missing { font-size:12px; line-height:1.4; color:var(--text-muted); white-space:normal; overflow-wrap:anywhere; margin-top:2px; }
     #bmDialogueView .bm-dialogue-divider .bm-assistant-action { min-height:28px; padding:3px 12px; }
     .bm-dialogue-sides { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:0; padding:7px 8px 8px; }
     .bm-dialogue-side { flex:1 1 auto; min-width:0; min-height:0; display:flex; flex-direction:column; border:1px solid var(--border-color); border-radius:14px; background:var(--bg-main); overflow:hidden; }
@@ -22978,6 +22985,7 @@ let bmPendingDeleteFn = null;
 function closeMyReadModal() {
   peekReqId++;
   bmPendingDeleteFn = null;
+  if (typeof bmDialogueSettleConfirm === "function") bmDialogueSettleConfirm(false);
   const hadPendingUnsavedNote = Boolean(bmPendingUnsavedNoteAction);
   bmPendingUnsavedNoteAction = null;
   pendingBackupRawText = null;
@@ -49384,6 +49392,31 @@ function bmDialogueKindOf(side) {
 function bmDialogueOnlineAllowed(a, b) {
   return Boolean(a && b && bmDialogueKindOf(a) !== "personal" && bmDialogueKindOf(b) !== "personal");
 }
+function bmDialogueTitleVariants(title) {
+  const norm = bmAssistantNorm(title);
+  const out = new Set(norm ? [norm] : []);
+  const words = norm.split(" ").filter(Boolean);
+  if (words.length) {
+    const last = words[words.length - 1];
+    const endings = last.endsWith("i") ? ["e", "o", "a"] : last.endsWith("e") ? ["i"] : /[oa]$/.test(last) ? ["i", "e"] : [];
+    endings.forEach(end => out.add([...words.slice(0, -1), last.slice(0, -1) + end].join(" ")));
+  }
+  return [...out];
+}
+function bmDialogueTitleMatches(candidateTitle, wantedTitle) {
+  const cand = bmAssistantNorm(candidateTitle);
+  if (!cand) return false;
+  if (bmDialogueTitleVariants(wantedTitle).includes(cand)) return true;
+  const a = cand.split(" ").filter(Boolean), b = bmAssistantNorm(wantedTitle).split(" ").filter(Boolean);
+  return a.length === b.length && a.length > 0 && a.every((w, i) => bmDialogueStem(w) === bmDialogueStem(b[i]));
+}
+function bmDialogueFindInsightIndex(entries, title) {
+  const exact = entries.findIndex(e => bmAssistantNorm(e.title) === bmAssistantNorm(title));
+  if (exact >= 0) return exact;
+  const variant = entries.findIndex(e => bmDialogueTitleVariants(title).includes(bmAssistantNorm(e.title)));
+  if (variant >= 0) return variant;
+  return entries.findIndex(e => bmDialogueTitleMatches(e.title, title));
+}
 async function bmDialogueResolveSide(side) {
   if (!side) return null;
   const out = { ...side, kind: bmDialogueKindOf(side) };
@@ -49391,9 +49424,32 @@ async function bmDialogueResolveSide(side) {
     if (out.kind === "insight") {
       const data = await getInsightData().catch(() => null);
       const entries = data && Array.isArray(data.entries) ? data.entries : [];
-      let i = Number.isInteger(out.idx) ? out.idx : entries.findIndex(e => bmAssistantNorm(e.title) === bmAssistantNorm(out.title));
-      if (i >= 0 && entries[i]) { out.idx = i; out.title = entries[i].title || out.title; if (entries[i].body) out.text = String(entries[i].body); }
-      if (!entries.length) out.missingModule = "Perspicacia non importata su questo telefono.";
+      let i = Number.isInteger(out.idx) && entries[out.idx] ? out.idx : bmDialogueFindInsightIndex(entries, out.title);
+      const visited = new Set();
+      let redirectFrom = "";
+      // Segui i rinvii Perspicacia («TESTIMONE — Vedi CAUSA.») fino alla
+      // voce vera, con guardia anti-ciclo: mai fermarsi al solo rinvio.
+      while (i >= 0 && entries[i] && !visited.has(i)) {
+        visited.add(i);
+        const entry = entries[i];
+        const body = String(entry.body || "");
+        const redirect = body.trim().length <= 160
+          ? body.trim().match(/^(?:vedi|ved\.?|cfr\.?|confronta)\s+(.+?)\s*\.?$/is)
+          : null;
+        if (!redirect) break;
+        const targetTitle = redirect[1].replace(/^[«"“']|[»"”'.]+$/g, "").trim();
+        const targetIdx = bmDialogueFindInsightIndex(entries, targetTitle);
+        if (targetIdx < 0 || visited.has(targetIdx)) break;
+        redirectFrom = entry.title || out.title;
+        i = targetIdx;
+      }
+      if (i >= 0 && entries[i]) {
+        out.idx = i; out.title = entries[i].title || out.title;
+        if (entries[i].body) out.text = String(entries[i].body);
+        out.label = redirectFrom ? "Perspicacia · rinvio da " + redirectFrom : "Perspicacia";
+        delete out.missingModule;
+      } else if (!entries.length) out.missingModule = "Perspicacia non importata su questo telefono.";
+      else if (!out.text) out.missingModule = "Nessuna voce Perspicacia trovata con questo titolo. Prova il singolare o un altro esponente.";
     } else if (out.kind === "si") {
       const data = await getSiData().catch(() => null);
       if (!data || !Array.isArray(data.books) || !data.books.length) out.missingModule = "Tutta la Scrittura non importata su questo telefono.";
@@ -49402,7 +49458,7 @@ async function bmDialogueResolveSide(side) {
         const scan = (chapters, kind, bi, label) => { (chapters || []).forEach((ch, ci) => {
           if (found) return;
           const title = ch.title || label || out.title;
-          if ((out.bi === bi && out.ci === ci && (!out.siKind || out.siKind === kind)) || bmAssistantNorm(title) === bmAssistantNorm(out.title)) found = { kind, bi, ci, title, content: ch.content || "" };
+          if ((out.bi === bi && out.ci === ci && (!out.siKind || out.siKind === kind)) || bmDialogueTitleMatches(title, out.title)) found = { kind, bi, ci, title, content: ch.content || "" };
         }); };
         data.books.forEach((book, bi) => scan(book.chapters, "b", bi, siBookLabel(book)));
         if (!found && typeof siExtraItems === "function") siExtraItems(data).forEach((item, bi) => scan(item.chapters, "x", bi, item.title));
@@ -49428,10 +49484,11 @@ function bmDialogueTermMap(text) {
   const map = new Map();
   String(text || "").split(/\s+/).forEach(raw => {
     const n = bmAssistantNorm(raw);
-    if (!n || n.length < 3 || BM_ASSISTANT_STOPWORDS.has(n) || /^\d+$/.test(n)) return;
+    if (!n || n.length < 3 || BM_ASSISTANT_STOPWORDS.has(n) || /^(miei|tuoi|suoi|nostri|vostri|loro|questi|queste|quelli|quelle)$/.test(n) || /^\d+$/.test(n)) return;
     const stem = bmDialogueStem(n);
     if (stem.length < 3) return;
-    const cur = map.get(stem) || { stem, word: n, tf: 0 };
+    const shown = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’]+$/gu, "").toLowerCase() || n;
+    const cur = map.get(stem) || { stem, word: shown, tf: 0 };
     cur.tf++; map.set(stem, cur);
   });
   return map;
@@ -49451,7 +49508,8 @@ function bmDialogueAnalysis(a, b) {
     if (kind === "insight" && typeof bmInsightBmNormCache !== "undefined") return bmInsightBmNormCache.dfStats;
     return null;
   };
-  const chipsFor = (mine, other, kind) => [...mine.values()]
+  const bothHaveText = Boolean(String(a.text || "").trim() && String(b.text || "").trim() && !a.missingModule && !b.missingModule);
+  const chipsFor = (mine, other, kind) => !bothHaveText ? [] : [...mine.values()]
     .filter(x => !other.has(x.stem) && !commonStems.has(x.stem))
     .map(x => ({ ...x, score: bmAssistantComputeIdf(x.stem, dfFor(kind)) * (1 + Math.log(x.tf)) }))
     .sort((x, y) => y.score - x.score).slice(0, 5);
@@ -49497,7 +49555,7 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
   const hist = bmDialogueState().history[idx], hi = bmDialogueState().histIdx[idx];
   return '<section class="bm-dialogue-side" aria-label="Lato ' + letter + ': ' + escapeHtml(side.title) + '"><div class="bm-dialogue-side-head">'
     + '<div class="bm-dialogue-side-heading"><span class="bm-dialogue-side-title">' + letter + ' · ' + escapeHtml(side.title) + '</span><span class="bm-dialogue-side-label">' + escapeHtml(side.label || side.kind) + '</span></div>'
-    + (side.missingModule ? '<div class="bm-dialogue-side-label">' + escapeHtml(side.missingModule) + '</div>' : "")
+    + (side.missingModule ? '<div class="bm-dialogue-missing">' + escapeHtml(side.missingModule) + '</div>' : "")
     + '<div class="bm-assistant-actions">'
     + '<button type="button" class="bm-assistant-action" data-dialogue-act="expand" data-side="' + idx + '" aria-label="Espandi o comprimi lato ' + letter + '">⤢</button>'
     + '<button type="button" class="bm-assistant-action" data-dialogue-act="hist-prev" data-side="' + idx + '" ' + (hi <= 0 ? "disabled" : "") + ' aria-label="Passo precedente lato ' + letter + '">◂</button>'
@@ -49517,7 +49575,7 @@ function renderBmDialogue() {
   const analysis = bmDialogueAnalysis(a, b);
   const personal = a && b && !bmDialogueOnlineAllowed(a, b);
   const onlineReady = a && b && !personal && bmAssistantEnabled() && typeof bmOnlineReady === "function" && bmOnlineReady();
-  const chips = analysis.chips.map((list, side) => list.map(c => '<button type="button" class="bm-assistant-action bm-dialogue-chip" data-dialogue-act="chip" data-side="' + side + '" data-stem="' + escapeHtml(c.stem) + '" aria-label="Termine distintivo lato ' + (side ? "B" : "A") + ': ' + escapeHtml(c.word) + '">' + (side ? "B" : "A") + " · " + escapeHtml(c.word) + "</button>").join("")).join("");
+  const chips = analysis.chips.map((list, side) => list.map(c => '<button type="button" class="bm-dialogue-chip" data-dialogue-act="chip" data-side="' + side + '" data-stem="' + escapeHtml(c.stem) + '" data-label="' + escapeHtml(c.word) + '" aria-pressed="false" aria-label="Parola chiave lato ' + (side ? "B" : "A") + ': ' + escapeHtml(c.word) + '. Tocca per evidenziarla nel testo"><span class="bm-dialogue-chip-side" aria-hidden="true">' + (side ? "B" : "A") + '</span> ' + escapeHtml(c.word) + "</button>").join("")).join("");
   const scrolls = [0, 1].map(i => { const el = box.querySelector('[data-dialogue-text="' + i + '"]'); return el ? el.scrollTop : 0; });
   box.innerHTML =
     '<div class="bm-dialogue-toolbar" role="group" aria-label="Azioni confronto in dialogo">'
@@ -49529,7 +49587,7 @@ function renderBmDialogue() {
     + (personal ? '<span role="status">Coppia con appunto personale: solo analisi locale</span>' : "")
     + (d.pending ? '<span role="alert">Terzo testo: sostituisci <button type="button" class="bm-assistant-action" data-dialogue-act="pending" data-side="0">lato A</button> <button type="button" class="bm-assistant-action" data-dialogue-act="pending" data-side="1">lato B</button> <button type="button" class="bm-assistant-action" data-dialogue-act="pending-cancel">Annulla</button></span>' : "")
     + '</div>'
-    + '<div class="bm-dialogue-legend"><span><mark class="bm-dialogue-common">comune</mark></span><span><mark class="bm-dialogue-bridge">ponte bi12</mark></span><span>chip IDF · tocca una citazione = Citazione viva</span></div>'
+    + '<div class="bm-dialogue-legend"><span><mark class="bm-dialogue-common">comune</mark></span><span><mark class="bm-dialogue-bridge">ponte bi12</mark></span><span>parole chiave A/B · tocca una parola per evidenziarla · citazione = Citazione viva</span></div>'
     + (chips ? '<div class="bm-dialogue-chips" aria-label="Termini distintivi">' + chips + '</div>' : "")
     + '<div class="bm-dialogue-sides">'
     + '<div style="flex:' + d.split + ' 1 0; min-height:0; display:flex;">' + bmDialogueSideHtml(a, 0, b, analysis) + '</div>'
@@ -49589,6 +49647,46 @@ async function openBmDialogue(side = null, options = {}) {
   } else renderBmDialogue();
   return true;
 }
+function bmDialogueSettleConfirm(value) {
+  let d;
+  try { d = bmDialogueState(); } catch (_e) { return; }
+  const resolve = d.confirmResolve;
+  d.confirmResolve = null;
+  if (typeof resolve === "function") resolve(Boolean(value));
+}
+function bmDialogueConfirmReplace(message, confirmLabel) {
+  const d = bmDialogueState();
+  bmDialogueSettleConfirm(false);
+  return new Promise(resolve => {
+    const opened = openDialogModal(
+      '<div style="text-align:center; padding:4px 0 14px 0;">'
+      + '<div style="font-size:30px; margin-bottom:8px;" aria-hidden="true">🪞</div>'
+      + '<div style="font-size:16px; font-weight:800; color:var(--text-main); margin-bottom:8px;">Confronto in dialogo</div>'
+      + '<div id="bmDialogueConfirmMsg" style="font-size:14px; color:var(--text-main); line-height:1.5;">' + escapeHtml(message) + '</div></div>'
+      + '<div style="display:flex; gap:10px;">'
+      + '<button type="button" id="bmDialogueConfirmCancel" class="myread-action-btn btn-color-anim" style="--btn-bg:#062356; --btn-glow:rgba(41,182,246,0.6); --bm-bg:var(--bg-main); flex:1;">Annulla</button>'
+      + '<button type="button" id="bmDialogueConfirmOk" class="myread-action-btn btn-color-anim" style="--btn-bg:#1565c0; --btn-glow:rgba(41,182,246,0.75); --bm-bg:#0d47a1; flex:1.2;">' + escapeHtml(confirmLabel || "Sostituisci") + '</button></div>'
+    );
+    if (!opened) { resolve(false); return; }
+    d.confirmResolve = resolve;
+    const title = document.getElementById("myReadModalTitle");
+    if (title) title.textContent = "🪞 Confronto in dialogo";
+    const modal = document.getElementById("myReadModal");
+    if (modal) modal.setAttribute("aria-describedby", "bmDialogueConfirmMsg");
+    const cancelBtn = document.getElementById("bmDialogueConfirmCancel");
+    const okBtn = document.getElementById("bmDialogueConfirmOk");
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", () => closeMyReadModal());
+      if (typeof bmFocusOverlayElement === "function" && modal) bmFocusOverlayElement(modal, cancelBtn);
+    }
+    if (okBtn) okBtn.addEventListener("click", () => {
+      const settle = d.confirmResolve;
+      d.confirmResolve = null;
+      closeMyReadModal();
+      if (typeof settle === "function") settle(true);
+    });
+  });
+}
 async function bmDialogueSearchSide(idx, query) {
   const q = String(query || "").trim();
   if (!q) return;
@@ -49616,7 +49714,7 @@ async function bmDialogueSearchSide(idx, query) {
   }
   const target = d.sides[idx];
   if (target && (target.kind === "personal" || target.kind === "insight" || target.kind === "si") && side && bmAssistantNorm(target.title) !== bmAssistantNorm(side.title)) {
-    if (!window.confirm("Sostituire il lato " + (idx ? "B" : "A") + " («" + target.title + "») con «" + side.title + "»?")) return;
+    if (!await bmDialogueConfirmReplace("Sostituire il lato " + (idx ? "B" : "A") + " («" + target.title + "») con «" + side.title + "»?", "Sostituisci")) return;
   }
   await bmDialogueSetSide(idx, side);
 }
@@ -49698,7 +49796,7 @@ async function bmDialogueHandleClick(ev) {
     const target = d.sides[targetIdx];
     const refText = live.getAttribute("data-bm-live-ref");
     if (target && (target.kind === "personal" || target.kind === "insight" || target.kind === "si")) {
-      if (!window.confirm("Caricare «" + refText + "» nel lato " + (targetIdx ? "B" : "A") + ", sostituendo «" + target.title + "»?")) return;
+      if (!await bmDialogueConfirmReplace("Caricare «" + refText + "» nel lato " + (targetIdx ? "B" : "A") + ", sostituendo «" + target.title + "»?", "Carica")) return;
     }
     const ref = typeof parseRefStringToTarget === "function" ? parseRefStringToTarget(refText, false, "it") : bmAssistantExtractReference(refText);
     if (ref && ref.bookId) await bmDialogueSetSide(targetIdx, { kind: "bi12", title: refText, text: "", ...ref });
@@ -49729,23 +49827,44 @@ async function bmDialogueHandleClick(ev) {
     const stem = btn.getAttribute("data-stem");
     const box = document.querySelector('[data-dialogue-text="' + idx + '"]');
     if (!box) return;
+    document.querySelectorAll(".bm-dialogue-chip.is-active").forEach(c => { c.classList.remove("is-active"); c.setAttribute("aria-pressed", "false"); });
     box.querySelectorAll("mark.bm-dialogue-chip-hit").forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
+    box.normalize();
+    // Occorrenze parola per parola: mai l'intero nodo di testo (che in un
+    // versetto breve è l'intero versetto).
+    const textNodes = [];
     const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-    const hits = [];
     let node;
     while ((node = walker.nextNode())) {
-      if (node.parentElement && node.parentElement.closest("mark,.tag-badge,.pub-ref-badge")) continue;
-      const words = node.textContent.split(/(\s+)/);
-      if (words.some(w => bmDialogueStem(w) === stem)) hits.push(node);
+      if (node.parentElement && node.parentElement.closest("a,.tag-badge,.pub-ref-badge,[data-bm-live-ref]")) continue;
+      textNodes.push(node);
     }
+    const hits = [];
+    textNodes.forEach(textNode => {
+      const re = /[\p{L}][\p{L}\p{N}'’]*/gu;
+      let m;
+      while ((m = re.exec(textNode.textContent))) {
+        if (bmDialogueStem(m[0]) === stem) hits.push({ node: textNode, start: m.index, end: m.index + m[0].length });
+      }
+    });
     const key = idx + ":" + stem;
-    d.chipCursor[key] = ((d.chipCursor[key] || 0) % Math.max(1, hits.length)) + 1;
-    const target = hits[d.chipCursor[key] - 1];
-    if (target) {
-      const mark = document.createElement("mark"); mark.className = "bm-dialogue-chip-hit"; mark.textContent = target.textContent;
-      target.replaceWith(mark); mark.scrollIntoView({ block: "center", behavior: "smooth" });
-      btn.textContent = btn.textContent.replace(/\s*\(\d+\/\d+\)$/, "") + " (" + d.chipCursor[key] + "/" + hits.length + ")";
+    const baseLabel = btn.getAttribute("data-label") || stem;
+    if (!hits.length) {
+      btn.innerHTML = '<span class="bm-dialogue-chip-side" aria-hidden="true">' + (idx ? "B" : "A") + '</span> ' + escapeHtml(baseLabel) + " (0/0)";
+      return;
     }
+    d.chipCursor[key] = ((d.chipCursor[key] || 0) % hits.length) + 1;
+    const target = hits[d.chipCursor[key] - 1];
+    target.node.splitText(target.end);
+    const wordNode = target.node.splitText(target.start);
+    const mark = document.createElement("mark");
+    mark.className = "bm-dialogue-chip-hit";
+    mark.textContent = wordNode.textContent;
+    wordNode.replaceWith(mark);
+    mark.scrollIntoView({ block: "center", behavior: "smooth" });
+    btn.classList.add("is-active");
+    btn.setAttribute("aria-pressed", "true");
+    btn.innerHTML = '<span class="bm-dialogue-chip-side" aria-hidden="true">' + (idx ? "B" : "A") + '</span> ' + escapeHtml(baseLabel) + " (" + d.chipCursor[key] + "/" + hits.length + ")";
   } else if (act === "open" && side) {
     if (!bmAssistantEnabled()) { d.synthesis = "Con BM spento il Dialogo resta locale: chiudi con × per tornare alla schermata precedente."; renderBmDialogue(); return; }
     if (side.kind === "insight") await executeBmAction("open_insight", { idx: side.idx });
