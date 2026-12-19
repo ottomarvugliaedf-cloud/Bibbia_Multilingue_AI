@@ -21518,6 +21518,18 @@ const SI_ABBR_MAP = {
 const BM_REQUIRE_COLON_SHORT_BOOKS = new Set(["es", "ex", "ca", "la", "le", "da", "de", "ne", "re", "am", "ho", "is", "he", "je", "jo", "at", "os", "na", "ed", "et"]);
 
 const BM_SINGLE_CH_MAX_VERSE = { 31: 21, 57: 25, 63: 13, 64: 15, 65: 25 };
+// 16 versetti del Textus Receptus omessi nella TNM 1987 (bi12): unica
+// tabella condivisa da Citazione viva/Dialogo e step ◂ ▸. Gap legittimo,
+// non bi12 parziale; eventuali righe segnaposto vuote/trattino nell'EPUB
+// importato vanno trattate come omesse, mai come versetti da aprire.
+const BM_BI12_OMITTED_VERSES = {
+  40: { 17: [21], 18: [11], 23: [14] },
+  41: { 7: [16], 9: [44, 46], 11: [26], 15: [28] },
+  42: { 17: [36], 23: [17] },
+  43: { 5: [4] },
+  44: { 8: [37], 15: [34], 24: [7], 28: [29] },
+  45: { 16: [24] }
+};
 
 const BM_BIBLE_REF_REGEXES = (() => {
   const NUM = String.raw`[1-9]\d{0,2}(?!\d|\.\d|[°ªº])`;
@@ -21624,6 +21636,34 @@ function resolveAmbiguousEsBookId(langHint = "") {
   return resolvedLang === "en" ? 17 : 2;
 }
 
+// Lista virgola che continua la stessa specifica (", 14", ", 7-9", ", 2:3"):
+// valida per intero rispetto al libro numerato, mai solo il primo numero.
+// Il segmento dopo ";" è una specifica nuova e non entra qui.
+function bmRefCommaTailValid(bookId, hasColonVerse, tailStr) {
+  const commaPart = String(tailStr || "").split(";")[0];
+  if (!/^\s*,/.test(commaPart)) return true;
+  const book = getBook(bookId);
+  if (book.ch > 1 && !hasColonVerse) return true;
+  const cap = book.ch === 1 ? (BM_SINGLE_CH_MAX_VERSE[bookId] || 25) : 176;
+  return commaPart.split(",").slice(1).every(seg => {
+    const m = seg.trim().match(/^(\d{1,3})[a-z]?(?:\s*:\s*(\d{1,3})[a-z]?)?(?:\s*[–-]\s*(\d{1,3})[a-z]?(?:\s*:\s*(\d{1,3})[a-z]?)?)?$/i);
+    if (!m) return false;
+    const nums = [m[1], m[2], m[3], m[4]].filter(Boolean);
+    if (nums.some(n => n.length > 1 && n.startsWith("0"))) return false;
+    const n1 = Number(m[1]), colonVerse = m[2] ? Number(m[2]) : 0;
+    const rangeEnd = m[3] ? Number(m[3]) : 0, crossVerse = m[4] ? Number(m[4]) : 0;
+    if (colonVerse) {
+      if (book.ch === 1 ? (n1 !== 1 || colonVerse > cap) : (n1 < 1 || n1 > book.ch || colonVerse > 176)) return false;
+      if (!rangeEnd) return true;
+      return crossVerse
+        ? book.ch > 1 && rangeEnd >= n1 && rangeEnd <= book.ch && crossVerse <= 176
+        : rangeEnd >= colonVerse && rangeEnd <= (book.ch === 1 ? cap : 176);
+    }
+    if (crossVerse) return book.ch > 1 && n1 <= 176 && rangeEnd >= 1 && rangeEnd <= book.ch && crossVerse <= 176;
+    return n1 >= 1 && n1 <= cap && (!rangeEnd || (rangeEnd >= n1 && rangeEnd <= cap));
+  });
+}
+
 // Parser puro di citazioni bibliche (condiviso tra formatNoteLinks() e bpCitedRefs() senza overhead HTML)
 function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, langHint = "") {
   if (!plainSegment) return "";
@@ -21632,17 +21672,60 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
   // e il recupero qui sotto possono riconoscerli. Cornice-libro noto intatta.
   const segment = String(plainSegment).replace(
     /(^|[^\p{L}\p{N}])([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?)\s+([1-3])(?=([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+\d{1,3}(?::|\b))/gu,
-    (match, prefix, frame, ordinal, compactWord) => {
+    (match, prefix, frame, ordinal, compactWord, matchOffset, wholeStr) => {
       // Solo compatti di libri numerati reali ("1Pt", "2Cor."): sigle non
       // bibliche ("2Beta", "1Pro") restano intatte, senza spazio inserito.
       const compactKey = normalizeForSearch(ordinal + compactWord).replace(/[^a-z0-9]/g, "");
-      if (!(SI_ABBR_MAP[compactKey] || BM_BOOK_BY_NORM_NAME.get(compactKey))) return match;
+      const compactId = SI_ABBR_MAP[compactKey] || BM_BOOK_BY_NORM_NAME.get(compactKey);
+      if (!compactId) return match;
       const frameKey = normalizeForSearch(frame).replace(/[^a-z0-9]/g, "");
       // Sigla breve ambigua senza ":" ("Es. 1Pt", "Da 2Cor.") non è un libro
       // qui: è cornice, l'ordinale appartiene al libro numerato compatto.
       const frameKnown = (SI_ABBR_MAP[frameKey] || BM_BOOK_BY_NORM_NAME.get(frameKey))
         && !BM_REQUIRE_COLON_SHORT_BOOKS.has(frameKey);
-      return frameKnown ? match : `${prefix}${frame} ${ordinal} `;
+      if (frameKnown) return match;
+      // Separa solo se il risultato sarà un riferimento davvero valido:
+      // "Vedi 2Gv 15" e "Vedi 1Re 50 a.E.V." restano byte-intatti, senza
+      // spazio inserito in un testo che non diventerà badge corretto.
+      const specM = wholeStr.slice(matchOffset + match.length).match(
+        /^[A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?\s+(\d{1,3})(?::(\d{1,3}[a-z]?(?:\s*[–-]\s*\d{1,3}[a-z]?(?::\d{1,3}[a-z]?)?)?(?:\s*,\s*\d{1,3}[a-z]?(?:\s*[–-]\s*\d{1,3}[a-z]?)?)*))?(?:\s*[–-]\s*(\d{1,3}[a-z]?)(?::(\d{1,3}[a-z]?))?)?((?:\s*,\s*\d{1,3}[a-z]?(?:\s*:\s*\d{1,3}[a-z]?)?(?:\s*[–-]\s*\d{1,3}[a-z]?(?:\s*:\s*\d{1,3}[a-z]?)?)?)*)/u);
+      if (!specM) return match;
+      const compactBook = getBook(compactId);
+      const compactCh = Number(specM[1]);
+      const compactVerseSpec = specM[2] || "";
+      const compactRangeEnd = specM[3] ? Number(specM[3]) : 0;
+      const compactCrossVerse = specM[4] ? Number(specM[4]) : 0;
+      const compactEndIdx = matchOffset + match.length + specM[0].length;
+      const compactCap = compactBook.ch === 1 ? (BM_SINGLE_CH_MAX_VERSE[compactId] || 25) : compactBook.ch;
+      const compactNumsOk = [specM[1], specM[3], specM[4]].filter(Boolean)
+        .every(n => !(n.length > 1 && n.startsWith("0")))
+        && (compactVerseSpec.match(/\d+/g) || []).every(n => !(n.length > 1 && n.startsWith("0")));
+      const compactVerseSegsOk = !compactVerseSpec || compactVerseSpec.split(",").every(seg => {
+        const m = seg.trim().match(/^(\d{1,3})[a-z]?(?:\s*[–-]\s*(\d{1,3})[a-z]?(?::(\d{1,3})[a-z]?)?)?$/i);
+        if (!m) return false;
+        const v1 = Number(m[1]), rEnd = m[2] ? Number(m[2]) : 0, cVerse = m[3] ? Number(m[3]) : 0;
+        if (compactBook.ch === 1) return !cVerse && v1 >= 1 && v1 <= compactCap && (!rEnd || (rEnd >= v1 && rEnd <= compactCap));
+        return v1 >= 1 && v1 <= 176 && (!rEnd || (cVerse
+          ? rEnd >= compactCh && rEnd <= compactBook.ch && cVerse <= 176
+          : rEnd >= v1 && rEnd <= 176));
+      });
+      const compactValid = compactNumsOk && compactVerseSegsOk
+        && !/[:\d]/.test(wholeStr[compactEndIdx] || "")
+        && bmRefCommaTailValid(compactId, Boolean(compactVerseSpec), specM[5] || "")
+        && (compactBook.ch === 1
+          ? (compactVerseSpec
+              ? compactCh === 1 && !compactRangeEnd && isValidSingleChVerseSpec(compactId, compactVerseSpec)
+              : !compactCrossVerse && isValidSingleChVerseSpec(compactId,
+                  compactRangeEnd ? `${compactCh}-${compactRangeEnd}` : String(compactCh))
+                && !isFollowedByNonVerseUnit(wholeStr, compactEndIdx)
+                && !isFollowedByThousandsContinuation(wholeStr, compactEndIdx, compactCap))
+          : compactCh >= 1 && compactCh <= compactBook.ch
+            && (compactVerseSpec
+              ? !compactRangeEnd
+              : !compactCrossVerse && (!compactRangeEnd || (compactRangeEnd >= compactCh && compactRangeEnd <= compactBook.ch))
+                && !isFollowedByHistoricalEra(wholeStr, compactEndIdx)
+                && !isFollowedByThousandsContinuation(wholeStr, compactEndIdx, compactCap)));
+      return compactValid ? `${prefix}${frame} ${ordinal} ` : match;
     }
   );
   BM_BIBLE_CHAIN_RE.lastIndex = 0;
@@ -21653,6 +21736,7 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
 
     let bId = null;
     let recoveredOrdinal = "";
+    let suppressRecovered = false;
     let firstCh = "";
     let firstVList = "";
     let firstRangeEndNoColon = "";
@@ -21705,11 +21789,21 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
                 : recCh >= 1 && recCh <= recBook.ch
                   && (!recRangeEnd || recRangeEnd <= recBook.ch)
                   && (!recCross || Number(recCross[1]) <= recBook.ch);
-              if (recValid) { bId = recoveredId; recoveredOrdinal = preceding[2]; }
+              const recCommaTailValid = bmRefCommaTailValid(recoveredId, Boolean(vListWithBook), tailPart || "");
+              if (recValid && recCommaTailValid) { bId = recoveredId; recoveredOrdinal = preceding[2]; }
+              else if ((recValid && !recCommaTailValid)
+                || (recBook.ch === 1 && !recValid && (!vListWithBook || recCh === 1))) {
+                // Specifica del libro numerato a 1 capitolo fuori range
+                // ("Vedi 2 Giovanni 1:5, 14") o lista virgola invalida:
+                // testo intatto, mai badge del libro senza ordinale
+                // (Giovanni 43) né ordinale cancellato in silenzio.
+                suppressRecovered = true;
+              }
             }
           }
         }
       }
+      if (suppressRecovered) return fullMatch;
       // Evita falsi positivi in prosa IT/EN/ES/PT (es. "La 2", "Le 12", "Da 20", "Os 12", "Na 1ª", "He 10"): per le sigle brevi ambigue richiede ":versetto" esplicito.
       // Senza ":" non è un libro: bId null lascia che il ramo sotto rilasci
       // l'ordinale 1-3 al libro numerato seguente ("Es. 1 Giovanni 4:8" =
@@ -21719,9 +21813,12 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
         // Parola di cornice ignota + ordinale di un libro numerato valido che
         // segue: restituisci solo la cornice, l'ordinale rientra nell'etichetta
         // del riferimento successivo tramite recoveredOrdinal.
-        if (!numPrefix && /^[1-3]$/.test(chWithBook || "") && !vListWithBook && !rangeEndNoColonWithBook && !tailPart) {
+        // Forma compatta adiacente rifiutata dal pre-split ("Vedi 2Gv 5, 000"):
+        // mai rilasciare l'ordinale, incollerebbe cornice e libro ("VediGv").
+        if (!numPrefix && /^[1-3]$/.test(chWithBook || "") && !vListWithBook && !rangeEndNoColonWithBook && !tailPart
+          && !/[\p{L}]/u.test(wholeStr[coreOffset + coreMatch.length] || "")) {
           const next = wholeStr.slice(coreOffset + coreMatch.length)
-            .match(/^\s*([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+(\d{1,3})(?::(\d{1,3}))?(?:\s*[–-]\s*(\d{1,3})(?::(\d{1,3}))?)?/);
+            .match(/^\s*([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+(\d{1,3})(?::(\d{1,3}))?(?:\s*[–-]\s*(\d{1,3})(?::(\d{1,3}))?)?((?:\s*,\s*[1-9]\d{0,2}[a-z]?(?:\s*:\s*[1-9]\d{0,2}[a-z]?)?(?:\s*[–-]\s*[1-9]\d{0,2}[a-z]?(?:\s*:\s*[1-9]\d{0,2}[a-z]?)?)?)*)/);
           if (next) {
             const nextKey = normalizeForSearch(chWithBook + next[1]).replace(/\s+/g, "");
             const nextId = SI_ABBR_MAP[nextKey] || BM_BOOK_BY_NORM_NAME.get(nextKey);
@@ -21730,7 +21827,7 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
               const nextCh = Number(next[2]);
               const nextVerse = next[3] ? Number(next[3]) : 0;
               const nextRangeEnd = next[4] ? Number(next[4]) : 0;
-              const nextEndIdx = coreOffset + coreMatch.length + next[0].length;
+              const nextEndIdx = coreOffset + coreMatch.length + next[0].length - (next[6] ? next[6].length : 0);
               const nextCap = nextBook.ch === 1 ? (BM_SINGLE_CH_MAX_VERSE[nextId] || 25) : nextBook.ch;
               // Rilascia l'ordinale solo se il riferimento seguente renderà
               // davvero: stesse guardie unità/ere del ramo principale
@@ -21750,7 +21847,11 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
                       ? isFollowedByNonVerseUnit(wholeStr, nextEndIdx)
                       : isFollowedByHistoricalEra(wholeStr, nextEndIdx)))
                 && (nextVerse
-                      || !isFollowedByThousandsContinuation(wholeStr, nextEndIdx, nextCap));
+                      || !isFollowedByThousandsContinuation(wholeStr, nextEndIdx, nextCap))
+                // Lista virgola intera ("1:5, 14" in 2 Giovanni): se un
+                // elemento è fuori range il riferimento seguente non è
+                // valido come libro numerato e l'ordinale non si rilascia.
+                && bmRefCommaTailValid(nextId, Boolean(nextVerse), next[6] || "");
               if (validNext) return pfx + coreMatch.replace(/\s+[1-3]$/, "");
             }
           }
@@ -45598,6 +45699,19 @@ function abortBmOnlineRequest() {
     try { ctrl.abort(); } catch (_e) {}
   }
 }
+// Reset sincrono dello stato Groq Dialogo quando le impostazioni online
+// cambiano sotto una richiesta in corso: senza, d.busy restava vero e il
+// tasto Approfondisci disabilitato ("sta orientando…") fino al finally.
+// Non dentro abortBmOnlineRequest(): bmOnlineAsk lo chiama prima di
+// avviare la nuova richiesta, dopo che bmDialogueGroq ha impostato
+// busy/token, e azzerare lì invaliderebbe la richiesta appena partita.
+function resetBmDialogueGroqBusy() {
+  const d = bmAssistantState.dialogue;
+  if (!d) return;
+  d.groqToken = (d.groqToken || 0) + 1;
+  d.busy = false;
+  if (d.synthesisOpen && typeof renderBmDialogue === "function") renderBmDialogue();
+}
 function removeBmAssistantDom() {
   clearBmAssistantKbTimers();
   abortBmOnlineRequest();
@@ -45644,6 +45758,7 @@ function setBmAssistantEnabled(on) {
   bmAssistantState.token++;
   bmAssistantState.compoundRunId++;
   abortBmOnlineRequest();
+  if (!next) resetBmDialogueGroqBusy();
   if (!next) {
     resetBmVoiceRepliesSession();
     stopBmRecognition();
@@ -48576,7 +48691,11 @@ function bmAssistantDedupeSources(sources) {
 function bmAssistantSentenceParts(text) {
   const protectedText = String(text || "")
     .replace(/\b(a\.E\.V\.|E\.V\.|a\.C\.|d\.C\.)/gi, m => m.replace(/\./g, "\uE000"))
-    .replace(/\b(Cor|Rom|Gal|Efes|Fil|Col|Tess|Tim|Piet|Giov|Matt|Mar|Luc|Gen|Eso|Lev|Num|Deut|Gios|Giud|Sam|Cron|Esd|Nee|Est|Giob|Sal|Prov|Eccl|Cant|Isa|Ger|Lam|Ezec|Dan|Osea|Gioe|Amos|Abd|Giona|Mic|Naum|Abac|Sof|Agg|Zacc|Mal|Atti|Tit|Filem|Ebr|Giac|Giuda|Riv|Lett|Mt|Mr|Lu|Gv|At|Ro|cfr|es|ecc|p|pp|pag|pagg|par|cap|vers|vol)\./gi, "$1\uE000");
+    // Sigle bibliche vere: protette solo se segue una cifra (Riv. 11:3,
+    // Dan. 7:25). Nomi completi (Atti, Giona, Amos, Naum, Osea, Giuda)
+    // non sono abbreviazioni: il punto chiude la frase.
+    .replace(/\b(Cor|Rom|Gal|Efes|Fil|Col|Tess|Tim|Piet|Giov|Matt|Mar|Luc|Gen|Eso|Lev|Num|Deut|Gios|Giud|Sam|Cron|Esd|Nee|Est|Giob|Sal|Prov|Eccl|Cant|Isa|Ger|Lam|Ezec|Dan|Gioe|Abd|Mic|Abac|Sof|Agg|Zacc|Mal|Tit|Filem|Ebr|Giac|Riv|Lett|Mt|Mr|Lu|Gv|At|Ro)\.(?=\s*\d)/gi, "$1\uE000")
+    .replace(/\b(cfr|es|ecc|p|pp|pag|pagg|par|cap|vers|vol)\./gi, "$1\uE000");
   return (protectedText.match(/[^.!?]+[.!?]*/g) || [])
     .map(x => x.replace(/\uE000/g, ".").trim())
     .filter(Boolean);
@@ -48699,8 +48818,8 @@ function bmOnlineKeyStatusText() {
   const sw = bmSettings.bmOnlineEnabled === true ? "Interruttore online ACCESO" : "Interruttore online SPENTO (BM locale)";
   return has ? `${sw} · Chiave ${label} presente su questo telefono (mascherata).` : `${sw} · Nessuna chiave ${label} salvata: BM resta locale.`;
 }
-function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; if (!bmSettings.bmOnlineEnabled) { abortBmOnlineRequest(); bmAssistantState.conversationHistory = []; } saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
-function setBmOnlineProvider(v) { abortBmOnlineRequest(); bmAssistantState.conversationHistory = []; bmSettings.bmOnlineProvider = BM_ONLINE_PROVIDERS[v] ? v : "groq"; saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
+function setBmOnlineEnabled(on) { bmSettings.bmOnlineEnabled = on === true; if (!bmSettings.bmOnlineEnabled) { abortBmOnlineRequest(); resetBmDialogueGroqBusy(); bmAssistantState.conversationHistory = []; } saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
+function setBmOnlineProvider(v) { abortBmOnlineRequest(); bmAssistantState.conversationHistory = []; bmSettings.bmOnlineProvider = BM_ONLINE_PROVIDERS[v] ? v : "groq"; resetBmDialogueGroqBusy(); saveBmSettings(); renderSettingsDrawerContent(); syncBmAssistantOriginStatus(true); }
 function saveBmOnlineKeyFromSettings() {
   const input = document.getElementById("bmOnlineKeyInput");
   const key = input ? input.value.trim() : "";
@@ -48708,7 +48827,8 @@ function saveBmOnlineKeyFromSettings() {
   if (key.length > 512 || /\s/.test(key)) { showBlueInfoModal("🤖 Chiave API Gratuita", "La chiave incollata contiene spazi o è troppo lunga: ricopiala per intero, senza testo aggiuntivo."); return; }
   abortBmOnlineRequest();
   bmAssistantState.conversationHistory = [];
-  try { localStorage.setItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName, key); } catch (_e) { showBlueInfoModal("⚠️ Salvataggio Chiave", "Non riesco a salvare la chiave nella memoria di questo telefono."); return; }
+  try { localStorage.setItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName, key); } catch (_e) { resetBmDialogueGroqBusy(); showBlueInfoModal("⚠️ Salvataggio Chiave", "Non riesco a salvare la chiave nella memoria di questo telefono."); return; }
+  resetBmDialogueGroqBusy();
   if (input) input.value = "";
   bmAssistantState.onlineCooldownUntil[bmOnlineProvider()] = 0;
   bmAssistantState.onlineKeyDrafts[bmOnlineProvider()] = "";
@@ -48720,6 +48840,7 @@ function confirmDeleteBmOnlineKey() {
   abortBmOnlineRequest();
   bmAssistantState.conversationHistory = [];
   try { localStorage.removeItem(BM_ONLINE_PROVIDERS[bmOnlineProvider()].keyName); } catch (_e) {}
+  resetBmDialogueGroqBusy();
   bmAssistantState.onlineCooldownUntil[bmOnlineProvider()] = 0;
   bmAssistantState.onlineKeyDrafts[bmOnlineProvider()] = "";
   const keyInput = document.getElementById("bmOnlineKeyInput");
@@ -50096,27 +50217,89 @@ async function bmDialogueResolveSide(side) {
       out.label = "Tutta la Scrittura";
       delete out.missing;
     } else {
-      const ref = (out.bookId && out.chapter) ? out : bmAssistantExtractReference(out.title || out.ref || "");
+      let ref = (out.bookId && out.chapter) ? out : bmAssistantExtractReference(out.title || out.ref || "");
+      if (ref && ref.invalid) {
+        // Dialogo supporta l'intervallo tra capitoli (Citazione viva e
+        // picker): il parser canonico lo riconosce, la Chat BM resta col
+        // suo limite dichiarato in bmAssistantExtractReference.
+        const liveParsed = parseRefStringToTarget(out.title || out.ref || "", false, "it");
+        if (liveParsed && /^\d{1,3}[a-z]?\s*[-–]\s*\d{1,3}\s*:\s*\d{1,3}[a-z]?$/i.test(String(liveParsed.vSpec || ""))) ref = liveParsed;
+      }
       if (!ref || !ref.bookId || ref.invalid) {
         out.text = ""; out.missing = (ref && ref.invalid && ref.message) || "Riferimento non riconosciuto. Esempio: Rivelazione 11:3."; return out;
       }
       const wholeChapter = out.wholeChapter === true || !String(ref.vSpec || "").trim();
       const passageSpec = String(ref.vSpec || "").trim();
-      // 16 versetti del Textus Receptus omessi nella TNM 1987 (bi12):
-      // gap legittimo, non bi12 parziale. Buchi reali restano bloccati.
-      const omittedVerses = new Set(({
-        40: { 17: [21], 18: [11], 23: [14] },
-        41: { 7: [16], 9: [44, 46], 11: [26], 15: [28] },
-        42: { 17: [36], 23: [17] },
-        43: { 5: [4] },
-        44: { 8: [37], 15: [34], 24: [7], 28: [29] },
-        45: { 16: [24] }
-      }[Number(ref.bookId)] || {})[Number(ref.chapter)] || []);
+      const omittedFor = chNum => new Set(((BM_BI12_OMITTED_VERSES[Number(ref.bookId)] || {})[Number(chNum)]) || []);
+      const omittedVerses = omittedFor(ref.chapter);
+      const isOmittedPlaceholder = (chNum, v) => {
+        const n = bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]);
+        if (!omittedFor(chNum).has(n)) return false;
+        const t = bmAssistantBiblePlainText(v, 4000).trim();
+        return !t || /^[-–—]+$/.test(t);
+      };
       const gapOnlyOmitted = (a, b) => {
         if (!(b > a)) return false;
         for (let n = a + 1; n < b; n++) if (!omittedVerses.has(n)) return false;
         return true;
       };
+      const crossM = wholeChapter ? null
+        : passageSpec.replace(/–/g, "-").match(/^(\d{1,3})[a-z]?\s*-\s*(\d{1,3})\s*:\s*(\d{1,3})[a-z]?$/i);
+      if (crossM) {
+        // Intervallo tra capitoli da Citazione viva ("Genesi 1:26-2:3",
+        // "Matteo 24:45-25:13"): carica entrambi i capitoli coinvolti
+        // (e gli intermedi), mai falso "bi12 assente o parziale".
+        const bookName = getBook(Number(ref.bookId)).name;
+        const startCh = Number(ref.chapter), startV = Number(crossM[1]);
+        const endCh = Number(crossM[2]), endV = Number(crossM[3]);
+        const crossSpec = endCh === startCh ? `${startV}-${endV}` : `${startV}-${endCh}:${endV}`;
+        if (!(startCh >= 1 && endCh >= startCh && endCh <= getBook(Number(ref.bookId)).ch
+          && startV >= 1 && startV <= 176 && endV >= 1 && endV <= 176
+          && (endCh > startCh || endV >= startV))) {
+          Object.assign(out, ref, { wholeChapter: false });
+          out.text = "";
+          out.missing = `«${bookName} ${startCh}:${passageSpec}» non esiste: controlla capitolo e versetti e riprova.`;
+          return out;
+        }
+        const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
+        const rows = [];
+        let crossComplete = Boolean(bible);
+        for (let chNum = startCh; chNum <= endCh && crossComplete; chNum++) {
+          const chObj = bible ? getOfflineChapterObjFast(bible, Number(ref.bookId), chNum) : null;
+          const verses = chObj ? bibleCollection(chObj.verses) : [];
+          const byNum = new Map();
+          verses.forEach(v => {
+            const n = bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]);
+            if (n > 0 && !byNum.has(n)) byNum.set(n, v);
+          });
+          if (!byNum.size) { crossComplete = false; break; }
+          const lo = chNum === startCh ? startV : 1;
+          const hi = chNum === endCh ? endV : Math.max(...byNum.keys());
+          for (let n = lo; n <= hi; n++) {
+            if (omittedFor(chNum).has(n)) continue;
+            const v = byNum.get(n);
+            const text = v ? bmAssistantBiblePlainText(v, 4000).trim() : "";
+            if (!v || !text || /^[-–—]+$/.test(text)) { crossComplete = false; break; }
+            rows.push({ chNum, n, text });
+          }
+        }
+        if (crossComplete && rows.length) {
+          Object.assign(out, {
+            kind: "bi12", bookId: Number(ref.bookId), chapter: startCh,
+            verse: startV, vSpec: crossSpec, wholeChapter: false,
+            title: `${bookName} ${startCh}:${crossSpec}`,
+            label: "TNM 1987 (bi12) · passo",
+            text: rows.map(r => `${r.chNum}:${r.n} ${r.text}`).join("\n")
+          });
+          delete out.missing;
+          return out;
+        }
+        Object.assign(out, ref, { vSpec: crossSpec, wholeChapter: false });
+        out.text = "";
+        out.missing = rows.length ? "bi12 parziale su questo passo: non lo presento come completo."
+          : "bi12 italiana assente o parziale: nessuna citazione inventata.";
+        return out;
+      }
       if (wholeChapter || /[-,]/.test(passageSpec)) {
         // Capitolo intero (Salmo 14) o passo lungo: tutti i versetti bi12,
         // senza il taglio a 6 versetti/900 caratteri delle card BM.
@@ -50124,12 +50307,22 @@ async function bmDialogueResolveSide(side) {
         const chObj = bible ? getOfflineChapterObjFast(bible, Number(ref.bookId), Number(ref.chapter)) : null;
         const verses = chObj ? bibleCollection(chObj.verses) : [];
         const wanted = wholeChapter ? null : new Set(bmAssistantVerseSpecNumbers(passageSpec) || []);
+        const pickedSeen = new Set();
         const picked = verses.filter(v => {
           const n = bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]);
-          return n > 0 && (!wanted || wanted.has(n));
+          if (!(n > 0 && (!wanted || wanted.has(n))) || pickedSeen.has(n)) return false;
+          // Riga segnaposto vuota/trattino di un omesso TR: gap legittimo,
+          // non un versetto da mostrare né bi12 parziale.
+          if (isOmittedPlaceholder(ref.chapter, v)) return false;
+          pickedSeen.add(n);
+          return true;
         }).sort((a, b) => bmAssistantBibleNumber(a, ["verse", "v", "number", "id"]) - bmAssistantBibleNumber(b, ["verse", "v", "number", "id"]));
+        const pickedHasEmpty = picked.some(v => {
+          const t = bmAssistantBiblePlainText(v, 4000).trim();
+          return !t || /^[-–—]+$/.test(t);
+        });
         const pickedNums = picked.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]));
-        const complete = picked.length && (wholeChapter || wanted.size > 0) && (wholeChapter
+        const complete = picked.length && !pickedHasEmpty && (wholeChapter || wanted.size > 0) && (wholeChapter
           ? pickedNums[0] === 1 && pickedNums.every((n, i) => i === 0 || n === pickedNums[i - 1] + 1 || gapOnlyOmitted(pickedNums[i - 1], n))
           : [...wanted].every(n => pickedNums.includes(n) || omittedVerses.has(n)));
         if (picked.length && complete) {
@@ -50270,6 +50463,24 @@ function bmDialogueAnalysis(a, b) {
     const parsed = parseRefStringToTarget(String(r).replace(/–/g, "-"), true, "it");
     if (!parsed || Number(parsed.bookId) !== Number(side.bookId)) return false;
     const shown = bmAssistantVerseSpecNumbers(side.vSpec || String(side.verse || "")) || [];
+    const sideCross = String(side.vSpec || "").match(/^(\d{1,3})-(\d{1,3}):(\d{1,3})$/);
+    if (sideCross) {
+      // Lato passo tra capitoli: confronto per coordinate, non per lista
+      // versetti di un solo capitolo.
+      const sCh = Number(side.chapter), sV = Number(sideCross[1]);
+      const eCh = Number(sideCross[2]), eV = Number(sideCross[3]);
+      const inRange = (chNum, verse) => (chNum > sCh || (chNum === sCh && verse >= sV))
+        && (chNum < eCh || (chNum === eCh && verse <= eV));
+      const citedCross = String(parsed.vSpec || "").match(/^(\d{1,3})-(\d{1,3}):(\d{1,3})$/);
+      if (citedCross) {
+        return inRange(Number(parsed.chapter), Number(citedCross[1]))
+          || inRange(Number(citedCross[2]), Number(citedCross[3]))
+          || (Number(parsed.chapter) <= sCh && Number(citedCross[2]) >= eCh);
+      }
+      if (!parsed.vSpec) return Number(parsed.chapter) >= sCh && Number(parsed.chapter) <= eCh;
+      const citedNums = bmAssistantVerseSpecNumbers(parsed.vSpec) || [];
+      return citedNums.some(n => inRange(Number(parsed.chapter), n));
+    }
     const cross = String(parsed.vSpec || "").match(/^(\d{1,3})-(\d{1,3}):(\d{1,3})$/);
     if (cross) {
       const startV = Number(cross[1]), endCh = Number(cross[2]), endV = Number(cross[3]);
@@ -51075,21 +51286,19 @@ async function bmDialogueStep(idx, dir) {
   }
   const specNums = bmAssistantVerseSpecNumbers(side.vSpec || "") || [];
   const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
+  const omittedForStep = chNum => new Set(((BM_BI12_OMITTED_VERSES[Number(side.bookId)] || {})[Number(chNum)]) || []);
   const chapterNums = chNum => {
     if (!bible) return [];
     const ch = getOfflineChapterObjFast(bible, Number(side.bookId), chNum);
     if (!ch) return [];
-    return [...new Set(bibleCollection(ch.verses).map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0))].sort((a, b) => a - b);
+    // Omessi TR esclusi anche se l'EPUB bi12 mantiene una riga segnaposto
+    // vuota/trattino col numero: mai scegliere un versetto che ResolveSide
+    // rifiuterebbe, incastrando ◂ ▸ (Marco 9:43 ▸ = 9:45, non 9:44).
+    const omittedStep = omittedForStep(chNum);
+    return [...new Set(bibleCollection(ch.verses).map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0 && !omittedStep.has(n)))].sort((a, b) => a - b);
   };
   const nums = chapterNums(chapter);
-  const omittedStep = new Set(({
-    40: { 17: [21], 18: [11], 23: [14] },
-    41: { 7: [16], 9: [44, 46], 11: [26], 15: [28] },
-    42: { 17: [36], 23: [17] },
-    43: { 5: [4] },
-    44: { 8: [37], 15: [34], 24: [7], 28: [29] },
-    45: { 16: [24] }
-  }[Number(side.bookId)] || {})[chapter] || []);
+  const omittedStep = omittedForStep(chapter);
   const gapOnlyOmittedStep = (a, b) => {
     const lo = Math.min(a, b), hi = Math.max(a, b);
     for (let n = lo + 1; n < hi; n++) if (!omittedStep.has(n)) return false;
@@ -51099,6 +51308,41 @@ async function bmDialogueStep(idx, dir) {
     await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter: chNum, verse, vSpec }, true,
       { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
   };
+  const crossStepM = String(side.vSpec || "").replace(/–/g, "-")
+    .match(/^(\d{1,3})[a-z]?\s*-\s*(\d{1,3})\s*:\s*(\d{1,3})[a-z]?$/i);
+  if (crossStepM) {
+    // Passo tra capitoli: sposta inizio e fine di un versetto esistente,
+    // attraversando i confini dai dati reali bi12, senza collassare a
+    // singolo versetto né saltare buchi non omessi.
+    if (!bible) { d.notice = "bi12 italiana non disponibile: non sposto il passo a vuoto."; renderBmDialogue(); return; }
+    const shiftCoord = (chNum, verse) => {
+      const list = chapterNums(chNum);
+      const candidate = dir > 0 ? list.find(n => n > verse) : [...list].reverse().find(n => n < verse);
+      if (candidate) {
+        const omitted = omittedForStep(chNum);
+        const lo = Math.min(verse, candidate), hi = Math.max(verse, candidate);
+        for (let n = lo + 1; n < hi; n++) if (!omitted.has(n)) return null;
+        return { chNum, verse: candidate };
+      }
+      const nextCh = chNum + dir;
+      if (nextCh < 1 || nextCh > getBook(side.bookId).ch) return false;
+      const nextList = chapterNums(nextCh);
+      if (!nextList.length || (dir > 0 && nextList[0] !== 1)) return null;
+      return { chNum: nextCh, verse: dir > 0 ? nextList[0] : nextList[nextList.length - 1] };
+    };
+    const newStart = shiftCoord(chapter, Number(crossStepM[1]));
+    const newEnd = shiftCoord(Number(crossStepM[2]), Number(crossStepM[3]));
+    if (!newStart || !newEnd) {
+      d.notice = (newStart === false || newEnd === false)
+        ? (dir > 0 ? "Fine del libro." : "Inizio del libro.")
+        : "bi12 parziale su questo passo: versetto successivo non disponibile, non salto il buco.";
+      renderBmDialogue(); return;
+    }
+    await setStepSide(newStart.chNum, newStart.verse,
+      newEnd.chNum === newStart.chNum ? `${newStart.verse}-${newEnd.verse}`
+        : `${newStart.verse}-${newEnd.chNum}:${newEnd.verse}`);
+    return;
+  }
   if (specNums.length > 1) {
     // Intervallo: blocco successivo/precedente sui versetti realmente
     // esistenti in bi12 (salta gli omessi TNM, riduce a fine/inizio capitolo).
