@@ -45317,7 +45317,18 @@ function ensureBmAssistantDom() {
     modal.addEventListener("click", ev => {
       const cardBtn = ev.target.closest ? ev.target.closest("[data-bm-dialogue-card]") : null;
       if (cardBtn) { openBmDialogueFromCard(cardBtn).catch(err => bmAssistantHandleError(err)); return; }
-      if (bmDialogueState().view === "dialogue" && ev.target.closest && ev.target.closest("#bmDialogueView,.bm-dialogue-tabs")) {
+      const tab = ev.target.closest ? ev.target.closest("[data-dialogue-tab]") : null;
+      if (tab) {
+        // Il tab deve funzionare anche dalla Chat: prima era irraggiungibile
+        // perché il gestore richiedeva già view === "dialogue".
+        if (tab.getAttribute("data-dialogue-tab") === "dialogue" && !bmDialogueState().sides[0] && !bmDialogueState().sides[1]) {
+          openBmDialogueFromChapter().catch(err => bmAssistantHandleError(err));
+        } else {
+          setBmDialogueView(tab.getAttribute("data-dialogue-tab"));
+        }
+        return;
+      }
+      if (bmDialogueState().view === "dialogue" && ev.target.closest && ev.target.closest("#bmDialogueView")) {
         Promise.resolve(bmDialogueHandleClick(ev)).catch(err => bmAssistantHandleError(err));
       }
     });
