@@ -7753,11 +7753,11 @@ body.oled-mode .pub-ref-badge {
       /* Margine sicuro sopra barra/tastiera: inset visualViewport + 22px a riposo;
          con campo a fuoco (.is-kb-open) la scheda si solleva a +48px per compensare
          la sottostima del visualViewport su Pixel/Chrome Android. */
-      bottom: calc(var(--bm-assistant-kb-inset, 0px) + 22px);
+      bottom: calc(var(--bm-assistant-kb-inset, 0px) + max(22px, env(safe-area-inset-bottom, 0px) + 8px));
       transform: translate3d(calc(-50% + var(--bm-assistant-drag-x, 0px)), var(--bm-assistant-drag-y, 0px), 0);
       display:flex; flex-direction:column; overflow:hidden; padding:0;
       width:min(520px, calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); max-width:520px; height:auto;
-      max-height: max(0px, calc(var(--bm-assistant-vv-height, 100dvh) - 112px));
+      max-height: max(0px, calc(var(--bm-assistant-vv-height, 100dvh) - 112px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
       background: var(--surface-grad); border:1.5px solid var(--border-color);
       border-radius:18px;
       box-shadow:-7px 14px 28px rgba(0,4,16,0.84), -3px 6px 12px rgba(0,3,12,0.72), 0 0 16px rgba(0,229,255,0.24), inset 0 1px 0 rgba(255,255,255,0.28);
@@ -7978,12 +7978,15 @@ body.oled-mode .pub-ref-badge {
     #bmAssistantModal.is-dialogue :is(.bm-assistant-messages,.bm-assistant-voicebar,.bm-assistant-footer,.bm-assistant-origin-status) { display:none; }
     #bmAssistantModal.is-dialogue .bm-assistant-head { cursor:default; touch-action:auto; padding:9px 12px; }
     #bmAssistantModal.is-dialogue .bm-assistant-card {
+      /* Espanso ma mai sotto fotocamera frontale/notch né barra gesti:
+         la linea superiore resta sotto la safe-area, testata e X toccabili. */
       width:min(640px, calc(100vw - 16px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))); max-width:640px;
-      height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - 16px));
-      max-height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - 16px));
-      bottom:calc(var(--bm-assistant-kb-inset,0px) + 8px);
+      height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - 16px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
+      max-height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - 16px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
+      bottom:calc(var(--bm-assistant-kb-inset,0px) + max(8px, env(safe-area-inset-bottom,0px) + 4px));
       transform:translate3d(-50%,0,0);
     }
+    #bmAssistantModal.is-dialogue .bm-dialogue-divider:focus-visible { outline:2px solid var(--primary-light); outline-offset:2px; border-radius:10px; }
     .bm-dialogue-sides { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
     .bm-dialogue-side-wrap { min-height:0; display:flex; }
     .bm-dialogue-side { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; margin:8px 10px 0; border:1px solid var(--border-color); border-radius:14px; overflow:hidden; background:color-mix(in srgb, var(--bg-main) 72%, transparent); }
@@ -8007,7 +8010,7 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-source-pills .bm-assistant-action { min-height:32px; padding:4px 11px; font-size:12.5px; white-space:nowrap; flex:0 0 auto; }
     .bm-dialogue-picker-row { display:flex; gap:7px; margin-top:8px; }
     .bm-dialogue-picker input { flex:1; min-width:0; height:42px; border-radius:11px; border:1px solid var(--border-color); background:var(--bg-main); color:var(--text-main); padding:8px 11px; font:inherit; font-size:15px; }
-    .bm-dialogue-suggestions { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+    .bm-dialogue-suggestions { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; max-height:34dvh; overflow-y:auto; overscroll-behavior:contain; }
     .bm-dialogue-suggestions .bm-assistant-action { min-height:32px; padding:4px 10px; font-size:12px; max-width:100%; white-space:normal; text-align:left; }
     .bm-dialogue-message { margin-top:8px; font-size:13px; line-height:1.4; color:var(--text-muted); }
     .bm-dialogue-notice { flex-shrink:0; margin:6px 10px 0; padding:7px 10px; border:1px solid var(--border-color); border-radius:10px; font-size:13px; line-height:1.35; color:var(--text-main); background:color-mix(in srgb, var(--bg-main) 82%, transparent); }
@@ -21808,7 +21811,9 @@ function applyPubAndBibleLinksToEscapedHtml(escapedHtml, defaultBookId = null, l
         .replace(/(\b(?:[Pp][Pp]?|[Pp][AaÁá][Gg][Gg]?[Ss]?|[Pp][AaÁá][Rr][Rr]?[Ss]?)\.)(\d)/g, "$1 $2")
         .replace(/\s+/g, " ")
         .trim();
-      return `<span class="pub-ref-badge" role="button" tabindex="0" data-ref="${clean}" data-lang="${cleanLangHint}" onclick="onPubRefClick(event, this.getAttribute('data-ref'), this.getAttribute('data-lang'))">📙 ${clean}</span>`;
+      return options.livePub
+        ? `<span class="pub-ref-badge" role="button" tabindex="0" data-bm-live-pub="${clean}" data-lang="${cleanLangHint}">📙 ${clean}</span>`
+        : `<span class="pub-ref-badge" role="button" tabindex="0" data-ref="${clean}" data-lang="${cleanLangHint}" onclick="onPubRefClick(event, this.getAttribute('data-ref'), this.getAttribute('data-lang'))">📙 ${clean}</span>`;
     });
   });
 
@@ -25356,6 +25361,15 @@ const bmBackLP = createLongPressHandlers(
   () => { bmChimeHaptic(); openNavHistoryTrailModal(); },
   550
 );
+let bmSiSectionsPendingBook = -1;
+const bmSiSectionsLP = createLongPressHandlers(
+  () => { if (bmSiSectionsPendingBook >= 0) showSiBook(bmSiSectionsPendingBook, true); },
+  () => { bmChimeHaptic(); openNavHistoryTrailModal(); },
+  550
+);
+function onSiSectionsDown(ev, bookIdx) { bmSiSectionsPendingBook = Number(bookIdx); bmSiSectionsLP.down(ev); }
+function onSiSectionsUp() { bmSiSectionsLP.up(); }
+function onSiSectionsClick(ev, bookIdx) { bmSiSectionsPendingBook = Number(bookIdx); bmSiSectionsLP.click(ev); }
 function onBackBtnDown(ev) { bmBackLP.down(ev); }
 function onBackBtnUp() { bmBackLP.up(); }
 function onBackBtnClick(ev) { bmBackLP.click(ev); }
@@ -25368,10 +25382,10 @@ function confirmResetNavHistory() {
   }
 }
 
-function getBackBtnHtml(labelOverride = "") {
+function getBackBtnHtml() {
   if (!navHistory.length) return "";
   const lastNav = navHistory[navHistory.length - 1];
-  return `<button type="button" class="nav-btn bm-back-history-btn" onpointerdown="onBackBtnDown(event)" onpointerup="onBackBtnUp()" onpointerleave="onBackBtnUp()" onpointercancel="onBackBtnUp()" oncontextmenu="event.preventDefault()" onclick="onBackBtnClick(event)" title="Tocca per tornare indietro • Tieni premuto per il Filo di Arianna (cronologia studio)">⬅️ ${escapeHtml(labelOverride || lastNav.label)}</button>`;
+  return `<button type="button" class="nav-btn bm-back-history-btn" onpointerdown="onBackBtnDown(event)" onpointerup="onBackBtnUp()" onpointerleave="onBackBtnUp()" onpointercancel="onBackBtnUp()" oncontextmenu="event.preventDefault()" onclick="onBackBtnClick(event)" title="Tocca per tornare indietro • Tieni premuto per il Filo di Arianna (cronologia studio)">⬅️ ${escapeHtml(lastNav.label)}</button>`;
 }
 
 function buildCurrentHistorySnapshot(targetBookId = null, targetCh = null, explicitVerse = null) {
@@ -30677,8 +30691,8 @@ async function showSiReader(kind, i, ci, fromBack = false, scrollToSectionIdx = 
   else if (i > 0) prev = [i - 1, list[i - 1].chapters.length - 1];
   if (numCi < item.chapters.length - 1) next = [i, numCi + 1];
   else if (i < list.length - 1) next = [i + 1, 0];
-  const historyBackBtn = getBackBtnHtml(kind === "x" ? "" : "📘 Sezioni");
-  const backBtn = kind === "x" ? `<button type="button" class="nav-btn" onclick="showSiView()">← Indice</button>` : (historyBackBtn || `<button type="button" class="nav-btn" onclick="showSiBook(${i}, true)">📘 Sezioni</button>`);
+  const historyBackBtn = getBackBtnHtml();
+  const backBtn = kind === "x" ? `<button type="button" class="nav-btn" onclick="showSiView()">← Indice</button>` : `<button type="button" class="nav-btn" onpointerdown="onSiSectionsDown(event, ${i})" onpointerup="onSiSectionsUp()" onpointerleave="onSiSectionsUp()" onpointercancel="onSiSectionsUp()" oncontextmenu="event.preventDefault()" onclick="onSiSectionsClick(event, ${i})" title="Tocca per le Sezioni del libro • Tieni premuto per il Filo di Arianna">📘 Sezioni</button>`;
   const fullToggleBtn = (kind === "b" && item.chapters.length > 1)
     ? `<button type="button" class="nav-btn" onclick="showSiReader('b', ${i}, 'all', false, ${numCi})" title="Visualizza tutto il libro in una sola pagina continua">📄 Tutto il libro</button>`
     : "";
@@ -41636,7 +41650,18 @@ function renderMessianicCatalogModalBody() {
 }
 
 function getRootSafeAreaPx(varName) {
-  const v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(varName));
+  // getPropertyValue restituisce env(...) non risolto: misura con una sonda.
+  let probe = document.getElementById("bmSafeAreaProbe");
+  if (!probe) {
+    probe = document.createElement("div");
+    probe.id = "bmSafeAreaProbe";
+    probe.setAttribute("aria-hidden", "true");
+    probe.style.cssText = "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;";
+    document.body.appendChild(probe);
+  }
+  probe.style.paddingTop = `var(${varName}, 0px)`;
+  const v = parseFloat(getComputedStyle(probe).paddingTop);
+  probe.style.paddingTop = "0px";
   return Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
 }
 
@@ -44523,7 +44548,7 @@ function bmDialogueState() {
     sides: [null, null], split: 38, commonOn: false,
     synthesisOpen: false, synthesis: "", online: "", busy: false,
     history: [[], []], histIdx: [-1, -1], pointer: null,
-    changeSide: -1, changeKind: "insight", suggestions: [], message: "",
+    changeSide: -1, changeKind: "insight", suggestions: [], message: "", pickerQuery: "",
     scrolls: [0, 0], resetScrolls: [false, false], sideToken: [0, 0], notice: "", confirmResolve: null, token: 0,
     suggestionKey: "", suggestionItems: [], suggestionMessage: "", suggestionTimer: 0
   };
@@ -44949,6 +44974,7 @@ function bmAssistantSourceCard(source) {
     source.siKind ? ` data-dialogue-si-kind="${escapeHtml(source.siKind)}"` : "",
     Number.isInteger(source.bi) ? ` data-dialogue-bi="${source.bi}"` : "",
     Number.isInteger(source.ci) ? ` data-dialogue-ci="${source.ci}"` : "",
+    source.editionId ? ` data-dialogue-edition="${escapeHtml(source.editionId)}"` : "",
     source.bookId ? ` data-dialogue-book="${Number(source.bookId)}" data-dialogue-chapter="${Number(source.chapter) || 1}" data-dialogue-verse="${Number(source.verse) || 1}" data-dialogue-vspec="${escapeHtml(source.vSpec || "")}"` : ""
   ].join("");
   const dialogueBtn = (source.text && ["bi12", "insight", "si"].includes(kind) && !source.isMissingModule)
@@ -45142,11 +45168,12 @@ function bmAssistantClampDrag(card, height) {
   const baseBottom = rect.bottom - dy;
   const baseLeft = rect.left - dx;
   const baseRight = rect.right - dx;
-  const topSafe = 12;
-  const bottomSafe = 8;
-  const sideSafe = 8;
+  const topSafe = 8 + getRootSafeAreaPx("--bm-sat");
+  const bottomSafe = 8 + getRootSafeAreaPx("--bm-sab");
+  const leftSafe = 8 + getRootSafeAreaPx("--bm-sal");
+  const rightSafe = 8 + getRootSafeAreaPx("--bm-sar");
   return {
-    x: Math.max(sideSafe - baseLeft, Math.min(vw - sideSafe - baseRight, dx)),
+    x: Math.max(leftSafe - baseLeft, Math.min(vw - rightSafe - baseRight, dx)),
     y: Math.max(topSafe - baseTop, Math.min(vh - bottomSafe - baseBottom, dy))
   };
 }
@@ -45355,8 +45382,8 @@ function ensureBmAssistantDom() {
       d.suggestionTimer = setTimeout(() => bmDialogueRefreshSuggestions(value).catch(() => {}), value.trim() ? 80 : 0);
     });
     modal.addEventListener("keydown", ev => {
-      if ((ev.key === "Enter" || ev.key === " ") && ev.target && ev.target.closest && ev.target.closest("[data-bm-live-ref], .bm-ins-ref-badge") && bmDialogueState().view === "dialogue") {
-        ev.preventDefault();
+      if ((ev.key === "Enter" || ev.key === " ") && ev.target && ev.target.closest && ev.target.closest("[data-bm-live-ref], [data-bm-live-pub], .bm-ins-ref-badge") && bmDialogueState().view === "dialogue") {
+        ev.preventDefault(); ev.stopPropagation();
         Promise.resolve(bmDialogueHandleClick({ target: ev.target, clientX: 0, clientY: 0, detail: 0, preventDefault() {}, stopPropagation() {} })).catch(err => bmAssistantHandleError(err));
         return;
       }
@@ -45435,11 +45462,17 @@ function removeBmAssistantDom() {
   if (d) { d.open = false; d.returnPending = false; d.view = "chat"; d.only = false; d.synthesisOpen = false; d.changeSide = -1; }
   ["bmAssistantHeaderBtn", "bmAssistantFab", "bmAssistantModal", "bmAssistantReturnBar"].forEach(id => document.getElementById(id)?.remove());
 }
+function bmDialogueLive() {
+  const d = bmAssistantState.dialogue;
+  return Boolean(d && (d.returnPending || (d.open && d.view === "dialogue" && bmAssistantState.modalOpen)));
+}
 function syncBmAssistantUi() {
-  if (!bmAssistantEnabled() && bmShellActive()) {
+  if (!bmAssistantEnabled() && bmDialogueLive()) {
     // Dialogo locale resta aperto anche spegnendo BM: niente chat/Groq/microfono.
     abortBmOnlineRequest(); stopBmRecognition(); bmAssistantRestoreMicDraft();
     bmDialogueState().only = true; bmDialogueState().view = "dialogue";
+    document.getElementById("bmAssistantHeaderBtn")?.remove();
+    document.getElementById("bmAssistantFab")?.remove();
     ensureBmAssistantDom(); renderBmDialogue(); syncBmDialogueTabs();
     return;
   }
@@ -45469,8 +45502,10 @@ function setBmAssistantEnabled(on) {
     resetBmVoiceRepliesSession();
     stopBmRecognition();
     bmAssistantRestoreMicDraft();
-    if (bmShellActive()) {
+    if (bmDialogueLive()) {
       bmDialogueState().only = true; bmDialogueState().view = "dialogue";
+      document.getElementById("bmAssistantHeaderBtn")?.remove();
+      document.getElementById("bmAssistantFab")?.remove();
       ensureBmAssistantDom(); renderBmDialogue(); syncBmDialogueTabs();
     } else {
     stopBmAssistantTts(false);
@@ -45487,7 +45522,10 @@ function setBmAssistantEnabled(on) {
     ensureBmAssistantDom();
     bmAssistantState.fabVisible = false;
     bmAssistantState.userActivated = false;
-    bmAssistantSetMode("idle", bmAssistantReadyStatusText());
+    const d = bmDialogueState();
+    d.only = false;
+    if (bmAssistantState.modalOpen && d.view === "dialogue") { renderBmDialogue(); syncBmDialogueTabs(); }
+    bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", bmAssistantReadyStatusText(bmAssistantState.modalOpen ? "scrivi o parla" : "pronto"));
   }
   const drawerBody = document.getElementById("bmSettingsDrawerBody");
   if (drawerBody && document.getElementById("bmSettingsDrawer")?.classList.contains("open")) {
@@ -48067,7 +48105,7 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
   switch (actionId) {
     case "help":
       openBmAssistantModal();
-      return bmAssistantSay("Puoi chiedermi, a voce o per iscritto: riferimenti e intervalli, «versetto dopo», «aprilo», «confronta con Perspicacia», frasi ricordate nella bi12, concordanza, Perspicacia, Tutta la Scrittura, Cartine, Cronologia, riferimenti incrociati, parallelo/diff, audio, preferiti/appunti/evidenziazione con conferma, domande composte con «e poi», «secondo risultato», «ripeti», «approfondisci», ricerca nei tuoi appunti/preferiti. Ricordo ultimo passo, argomento e fonte nella sessione. Le eliminazioni, importazione backup e reset restano manuali nelle schermate native.", [], { speak: payload.speak });
+      return bmAssistantSay("Puoi chiedermi, a voce o per iscritto: riferimenti e intervalli, «versetto dopo», «aprilo», «confronta Salmo 14 con Salmo 53» (capitoli interi in Dialogo 🪞), «confronta con Perspicacia», frasi ricordate nella bi12, concordanza, Perspicacia, Tutta la Scrittura, Cartine, Cronologia, riferimenti incrociati, parallelo/diff, audio, preferiti/appunti/evidenziazione con conferma, domande composte con «e poi», «secondo risultato», «ripeti», «approfondisci», ricerca nei tuoi appunti/preferiti. Ricordo ultimo passo, argomento e fonte nella sessione. Le eliminazioni, importazione backup e reset restano manuali nelle schermate native.", [], { speak: payload.speak });
     case "insight_prompt": {
       openBmAssistantModal();
       const inp = document.getElementById("bmAssistantInput");
@@ -48939,7 +48977,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   }
   if (refVerse) {
     sources.push({
-      kind: "bi12", bookId: refVerse.bookId, chapter: refVerse.chapter, verse: refVerse.verse, vSpec: refVerse.vSpec, nativeTier: 6, label: `Passo richiesto · ${refVerse.editionLabel}`, title: refVerse.ref, text: refVerse.text,
+      kind: "bi12", editionId: refVerse.editionId, bookId: refVerse.bookId, chapter: refVerse.chapter, verse: refVerse.verse, vSpec: refVerse.vSpec, nativeTier: 6, label: `Passo richiesto · ${refVerse.editionLabel}`, title: refVerse.ref, text: refVerse.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", refVerse), bmAssistantActionButton("Leggi", "read_ref", refVerse)]
     });
     bmAssistantState.lastRef = refVerse;
@@ -48947,7 +48985,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const refVerseCmp = settled.refVerseCompare;
   if (refVerseCmp && !refVerseCmp.missing && (!refVerse || refVerseCmp.editionId !== refVerse.editionId)) {
     sources.push({
-      kind: "bi12", bookId: refVerseCmp.bookId, chapter: refVerseCmp.chapter, verse: refVerseCmp.verse, vSpec: refVerseCmp.vSpec, nativeTier: 5, label: `Confronto · ${refVerseCmp.editionLabel}`, title: refVerseCmp.ref, text: refVerseCmp.text,
+      kind: "bi12", editionId: refVerseCmp.editionId, bookId: refVerseCmp.bookId, chapter: refVerseCmp.chapter, verse: refVerseCmp.verse, vSpec: refVerseCmp.vSpec, nativeTier: 5, label: `Confronto · ${refVerseCmp.editionLabel}`, title: refVerseCmp.ref, text: refVerseCmp.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", refVerseCmp)]
     });
   }
@@ -48980,7 +49018,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     bi12Pick.forEach(r => {
       seenVerseRefs.add(r.ref);
       sources.push({
-        kind: "bi12", bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec, nativeTier: r.nativeTier || (r.nativeHit || 0) * 2,
+        kind: "bi12", editionId: r.editionId, bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec, nativeTier: r.nativeTier || (r.nativeHit || 0) * 2,
         label: `${r.bi12BridgeHit ? "Lessico bi12" : r.nativeHit === 2 ? "Frase esatta" : r.tightWindow ? "Espressione ravvicinata" : "Citazione"} · ${r.editionLabel || "TNM 1987 (bi12) locale"}`,
         title: r.ref, text: r.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
@@ -49450,6 +49488,29 @@ async function submitBmAssistantText(rawText, source = "text") {
       return bmAssistantStepVerse(base, delta);
     }
     if (/^(e\s+)?capitolo (dopo|successivo|prima|precedente)\??$/.test(norm)) return executeBmAction(/prima|precedente/.test(norm) ? "prev_chapter" : "next_chapter", {});
+    const dialogueCompare = text.match(/^(?:e\s+)?confronta\s+(?:i\s+capitoli\s+|i\s+passi\s+|il\s+capitolo\s+)?(.+?)\s+(?:con|e|vs\.?|contro)\s+(.+?)\s*[.?!]?$/i);
+    if (dialogueCompare && !/perspicacia|tutta la scrittura|version|traduzion|edizion/i.test(text)) {
+      const parseSide = (raw, other) => {
+        const clean = String(raw || "").replace(/^(?:il\s+)?capitolo\s+/i, "").trim();
+        const bare = bmAssistantSpokenNumbers(clean).match(/^(\d{1,3})$/);
+        if (bare && other && other.bookId) {
+          const n = Number(bare[1]);
+          if (other.vSpec) return { kind: "bi12", title: "", text: "", bookId: other.bookId, chapter: other.chapter, verse: n, vSpec: String(n), wholeChapter: false };
+          if (n < 1 || n > getBook(other.bookId).ch) return null;
+          return { kind: "bi12", title: "", text: "", bookId: other.bookId, chapter: n, verse: 1, vSpec: "", wholeChapter: true };
+        }
+        const r = bmAssistantExtractReference(clean);
+        if (!r || !r.bookId || r.invalid) return null;
+        return { kind: "bi12", title: clean, text: "", ...r, wholeChapter: !r.vSpec };
+      };
+      const firstSide = parseSide(dialogueCompare[1], null);
+      const secondSide = parseSide(dialogueCompare[2], firstSide);
+      if (firstSide && secondSide) {
+        await openBmDialogue({ top: firstSide, bottom: secondSide });
+        bmAssistantState.lastRef = { bookId: firstSide.bookId, chapter: firstSide.chapter, verse: firstSide.verse || 1, vSpec: firstSide.vSpec || "" };
+        return null;
+      }
+    }
     const confrontaMatch = text.match(/^(?:e\s+)?confronta(?:\s+con)?\s+(?:la\s+|il\s+libro\s+)?(perspicacia|tutta la scrittura)(?:\s+(?:(?:sull|dell)['’]\s*|(?:sulla|sullo|sulle|sugli|sul|sui|su|della|dello|delle|degli|del|dei|di)\s+))?\s*(.*)$/i)
       || text.match(/^(?:e\s+in|che cosa dice|cosa dice)\s+(perspicacia|tutta la scrittura)(?:\s+(?:(?:sull|dell)['’]\s*|(?:sulla|sullo|sulle|sugli|sul|sui|su|della|dello|delle|degli|del|dei|di)\s+))?\s*(.*)$/i);
     if (confrontaMatch || /perspicacia su questo|tutta la scrittura su questo/.test(norm)) {
@@ -49743,7 +49804,7 @@ function bmDialogueTitleVariants(title) {
   const words = norm.split(" ").filter(Boolean);
   if (words.length) {
     const last = words[words.length - 1];
-    const endings = last.endsWith("i") ? ["e", "o", "a"] : last.endsWith("e") ? ["i"] : /[oa]$/.test(last) ? ["i", "e"] : [];
+    const endings = last.endsWith("i") ? ["e", "o", "a"] : last.endsWith("e") ? ["i", "a"] : last.endsWith("a") ? ["e", "i"] : last.endsWith("o") ? ["i", "e"] : [];
     endings.forEach(end => out.add([...words.slice(0, -1), last.slice(0, -1) + end].join(" ")));
   }
   return [...out];
@@ -49751,7 +49812,9 @@ function bmDialogueTitleVariants(title) {
 function bmDialogueStem(word) {
   const n = bmAssistantNorm(word);
   if (BM_ASSISTANT_LEMMAS[n]) return BM_ASSISTANT_LEMMAS[n];
-  return n.length >= 6 ? bmAssistantStem(n) : n;
+  if (n.length >= 6) return bmAssistantStem(n);
+  // Plurali brevi: causa/cause, libro/libri, legge/leggi, casa/case.
+  return n.length >= 5 && /[aeio]$/.test(n) ? n.slice(0, -1) : n;
 }
 function bmDialogueTitleMatches(candidateTitle, wantedTitle) {
   const cand = bmAssistantNorm(candidateTitle);
@@ -49773,7 +49836,7 @@ function bmDialogueSiCatalog(data) {
   (data.books || []).forEach((book, bi) => {
     const label = siBookLabel(book);
     (book.chapters || []).forEach((ch, ci) => out.push({
-      siKind: "b", bi, ci, bookLabel: label,
+      siKind: "b", bi, ci, bookId: Number(book.bookNumber) || null, bookLabel: label,
       title: ch.title || label,
       display: (ch.title && bmAssistantNorm(ch.title) !== bmAssistantNorm(label)) ? `${label} — ${ch.title}` : label,
       content: ch.content || ""
@@ -49844,7 +49907,7 @@ async function bmDialogueResolveSide(side) {
         found = catalog.find(x => bmDialogueTitleMatches(x.title, wanted) || bmDialogueTitleMatches(x.display, wanted)) || null;
       }
       if (!found) { out.text = ""; out.missing = "Nessuna sezione di Tutta la Scrittura con questo titolo."; return out; }
-      out.siKind = found.siKind; out.bi = found.bi; out.ci = found.ci;
+      out.siKind = found.siKind; out.bi = found.bi; out.ci = found.ci; out.bookId = found.bookId || null;
       out.title = found.display || found.title;
       out.text = String(found.content || "").replace(/\[[a-z]{1,2}\]/gi, " ");
       out.label = "Tutta la Scrittura";
@@ -49854,9 +49917,44 @@ async function bmDialogueResolveSide(side) {
       if (!ref || !ref.bookId || ref.invalid) {
         out.text = ""; out.missing = "Riferimento non riconosciuto. Esempio: Rivelazione 11:3."; return out;
       }
+      const wholeChapter = out.wholeChapter === true || !String(ref.vSpec || "").trim();
+      const passageSpec = String(ref.vSpec || "").trim();
+      if (wholeChapter || /[-,]/.test(passageSpec)) {
+        // Capitolo intero (Salmo 14) o passo lungo: tutti i versetti bi12,
+        // senza il taglio a 6 versetti/900 caratteri delle card BM.
+        const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
+        const chObj = bible ? getOfflineChapterObjFast(bible, Number(ref.bookId), Number(ref.chapter)) : null;
+        const verses = chObj ? bibleCollection(chObj.verses) : [];
+        const wanted = wholeChapter ? null : new Set(bmAssistantVerseSpecNumbers(passageSpec));
+        const picked = verses.filter(v => {
+          const n = bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]);
+          return n > 0 && (!wanted || wanted.has(n));
+        }).sort((a, b) => bmAssistantBibleNumber(a, ["verse", "v", "number", "id"]) - bmAssistantBibleNumber(b, ["verse", "v", "number", "id"]));
+        const pickedNums = picked.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]));
+        const complete = picked.length && (wholeChapter
+          ? pickedNums[0] === 1 && pickedNums.every((n, i) => i === 0 || n === pickedNums[i - 1] + 1)
+          : [...wanted].every(n => pickedNums.includes(n)));
+        if (picked.length && complete) {
+          const bookName = getBook(Number(ref.bookId)).name;
+          Object.assign(out, {
+            kind: "bi12", bookId: Number(ref.bookId), chapter: Number(ref.chapter),
+            verse: bmAssistantBibleNumber(picked[0], ["verse", "v", "number", "id"]) || 1,
+            vSpec: wholeChapter ? "" : passageSpec, wholeChapter,
+            title: wholeChapter ? `${bookName} ${ref.chapter} · capitolo intero` : `${bookName} ${ref.chapter}:${passageSpec}`,
+            label: wholeChapter ? "TNM 1987 (bi12) · capitolo intero" : "TNM 1987 (bi12) · passo",
+            text: picked.map(v => `${bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])} ${bmAssistantBiblePlainText(v, 4000)}`).join("\n")
+          });
+          delete out.missing;
+          return out;
+        }
+        Object.assign(out, ref, { wholeChapter });
+        out.text = "";
+        out.missing = picked.length ? "bi12 parziale su questo passo: non lo presento come completo." : "bi12 italiana assente o parziale: nessuna citazione inventata.";
+        return out;
+      }
       const fetched = await bmRetrieveRefVerseText(ref, { onlyEdition: "gb:bi12" }).catch(() => null);
       if (fetched && fetched.text) {
-        Object.assign(out, fetched, { kind: "bi12", title: fetched.ref, label: "TNM 1987 (bi12)" });
+        Object.assign(out, fetched, { kind: "bi12", title: fetched.ref, label: "TNM 1987 (bi12)", wholeChapter: false });
         delete out.missing;
       } else {
         Object.assign(out, ref);
@@ -49907,9 +50005,9 @@ function bmDialogueTextHtml(side, other, analysis) {
   if (!side.text) return escapeHtml(side.missing || "Testo non disponibile.");
   let html;
   if (side.kind === "insight") {
-    html = linkInsightSeeRefs(applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), null, "it", { liveCitation: true }), (insightMemCache && insightMemCache.entries) || [], { liveSee: true });
+    html = linkInsightSeeRefs(applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), null, "it", { liveCitation: true, livePub: true }), (insightMemCache && insightMemCache.entries) || [], { liveSee: true });
   } else {
-    html = applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), side.bookId || null, "it", { liveCitation: true });
+    html = applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), side.bookId || null, "it", { liveCitation: true, livePub: true });
   }
   const d = bmDialogueState();
   if (!d.commonOn || !other || !other.text) return html;
@@ -49948,7 +50046,7 @@ function bmDialoguePickerHtml(idx) {
     <div class="bm-dialogue-source-pills" role="group" aria-label="Fonte">${kinds.map(([k, label]) =>
       `<button type="button" class="bm-assistant-action${d.changeKind === k ? " is-active" : ""}" data-dialogue-act="kind" data-kind="${k}" aria-pressed="${d.changeKind === k}">${label}</button>`).join("")}</div>
     <div class="bm-dialogue-picker-row">
-      <input id="bmDialoguePickerInput" type="search" autocomplete="off" aria-label="Cerca in ${bmDialogueKindLabel(d.changeKind)}" placeholder="${placeholder}">
+      <input id="bmDialoguePickerInput" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Cerca in ${bmDialogueKindLabel(d.changeKind)}" placeholder="${placeholder}">
       <button type="button" class="bm-assistant-action" data-dialogue-act="picker-submit">Apri</button>
     </div>
     <div class="bm-dialogue-suggestions" id="bmDialogueSuggestions"></div>
@@ -49970,8 +50068,8 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
   const hist = d.history[idx], hi = d.histIdx[idx];
   // ◂ ▸ = sempre versetto precedente/successivo (mai cronologia: il verso
   // non deve invertirsi). ↩ = passo/voce precedente, solo se esiste.
-  const canPrev = side.kind === "bi12" && Number(side.verse) > 1;
-  const canNext = side.kind === "bi12";
+  const canPrev = side.kind === "bi12" && (Number(side.verse) > 1 || Number(side.chapter) > 1);
+  const canNext = side.kind === "bi12" && !(side.wholeChapter && Number(side.chapter) >= getBook(side.bookId).ch);
   const canBack = hi > 0;
   const speakKey = "dialogue:" + idx;
   const speakingThis = Boolean(bmAssistantState.ttsActive && bmAudioMediaMeta.kind === "bm_assistant" && bmAudioMediaMeta.studyKey === speakKey);
@@ -49983,11 +50081,12 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
       </div>
       <div class="bm-dialogue-actions">
         ${canBack ? `<button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="history-back" data-side="${idx}" aria-label="Torna al testo precedente" title="Testo precedente">↩</button>` : ""}
-        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="prev" data-side="${idx}" ${canPrev ? "" : "disabled"} aria-label="Versetto precedente">◂</button>
-        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="next" data-side="${idx}" ${canNext ? "" : "disabled"} aria-label="Versetto successivo">▸</button>
-        <button type="button" class="bm-assistant-action" data-dialogue-act="open" data-side="${idx}">Apri</button>
+        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="prev" data-side="${idx}" ${canPrev ? "" : "disabled"} aria-label="${side.wholeChapter ? "Capitolo precedente" : "Versetto precedente"}">◂</button>
+        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="next" data-side="${idx}" ${canNext ? "" : "disabled"} aria-label="${side.wholeChapter ? "Capitolo successivo" : "Versetto successivo"}">▸</button>
+        <button type="button" class="bm-assistant-action" data-dialogue-act="open" data-side="${idx}" ${side.missing ? "disabled" : ""}>Apri</button>
         <button type="button" class="bm-assistant-action${d.changeSide === idx ? " is-active" : ""}" data-dialogue-act="change" data-side="${idx}" aria-pressed="${d.changeSide === idx}">Cambia</button>
         <button type="button" class="bm-assistant-action${speakingThis ? " is-active" : ""}" data-dialogue-act="speak" data-side="${idx}" data-dialogue-speak="${idx}" aria-pressed="${speakingThis}" ${side.text ? "" : "disabled"}>${speakingThis ? (bmAssistantState.ttsPaused ? "▶ Riprendi" : "⏸ Pausa") : "Ascolta"}</button>
+        ${speakingThis ? `<button type="button" class="bm-assistant-action" data-dialogue-act="speak-stop" data-side="${idx}" aria-label="Ferma lettura">⏹ Ferma</button>` : ""}
       </div>
       ${picker}
     </div>
@@ -50010,12 +50109,17 @@ function renderBmDialogue() {
   const box = document.getElementById("bmDialogueView");
   if (!box) return;
   const d = bmDialogueState();
+  const activePicker = document.getElementById("bmDialoguePickerInput");
+  d.pickerFocus = Boolean(activePicker && document.activeElement === activePicker);
+  d.pickerCaret = activePicker ? activePicker.selectionStart : null;
+  if (activePicker) d.pickerQuery = activePicker.value;
   bmDialogueSaveScrolls();
   const [a, b] = d.sides;
   if (d.synthesisOpen) {
+    const providerShort = bmOnlineProvider() === "gemini" ? "Gemini" : "Groq";
     const groqBtn = (bmAssistantEnabled() && typeof bmOnlineReady === "function" && bmOnlineReady())
-      ? `<button type="button" class="bm-assistant-action" data-dialogue-act="groq" ${d.busy ? "disabled" : ""}>${d.busy ? "Groq sta orientando…" : "Approfondisci con Groq"}</button>`
-      : (bmAssistantEnabled() ? `<span class="bm-dialogue-message">Groq non attivo: resta la sintesi locale.</span>` : "");
+      ? `<button type="button" class="bm-assistant-action" data-dialogue-act="groq" ${d.busy ? "disabled" : ""}>${d.busy ? providerShort + " sta orientando…" : "Approfondisci con " + providerShort}</button>`
+      : (bmAssistantEnabled() ? `<span class="bm-dialogue-message">${providerShort} non attivo: resta la sintesi locale.</span>` : "");
     box.innerHTML = `<div class="bm-dialogue-synthesis-head">
         <button type="button" class="bm-assistant-action" data-dialogue-act="back-texts">Torna ai testi</button>${groqBtn}
       </div>
@@ -50026,7 +50130,7 @@ function renderBmDialogue() {
   box.innerHTML = `<div class="bm-dialogue-sides">
     <div class="bm-dialogue-side-wrap is-top" style="flex:${document.getElementById("bmAssistantModal")?.classList.contains("dialogue-kb-bottom") ? "0 0 auto" : d.split + " 1 0"}">${bmDialogueSideHtml(a, 0, b, analysis)}</div>
     ${d.notice ? `<div class="bm-dialogue-notice" role="status">${escapeHtml(d.notice)}</div>` : ""}
-    <div class="bm-dialogue-divider" id="bmDialogueDivider" role="separator" aria-label="Divisore: trascina per dare più spazio sopra o sotto">
+    <div class="bm-dialogue-divider" id="bmDialogueDivider" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="18" aria-valuemax="82" aria-valuenow="${Math.round(d.split)}" aria-label="Divisore: trascina o usa frecce su e giù per dare più spazio sopra o sotto">
       <button type="button" class="bm-assistant-action" data-dialogue-act="synthesis" ${a && b && a.text && b.text ? "" : "disabled"}>Sintesi</button>
       <button type="button" class="bm-assistant-action${d.commonOn ? " is-active" : ""}" data-dialogue-act="common" aria-pressed="${d.commonOn}" title="Sottolineato = parola in comune">Parole comuni</button>
     </div>
@@ -50041,6 +50145,10 @@ function renderBmDialogue() {
   if (d.changeSide >= 0) {
     const input = document.getElementById("bmDialoguePickerInput");
     if (input && d.pickerQuery) input.value = d.pickerQuery;
+    if (input && d.pickerFocus) {
+      input.focus({ preventScroll: true });
+      try { input.setSelectionRange(d.pickerCaret ?? input.value.length, d.pickerCaret ?? input.value.length); } catch (_e) {}
+    }
     bmDialogueRefreshSuggestions(d.pickerQuery || "").catch(() => {});
   }
 }
@@ -50066,7 +50174,9 @@ function syncBmDialogueTabs() {
 function setBmDialogueView(view) {
   const d = bmDialogueState();
   d.view = (!bmAssistantEnabled() || view === "dialogue") ? "dialogue" : "chat";
+  if (d.view === "dialogue") { stopBmRecognition(); if (typeof bmAssistantRestoreMicDraft === "function") bmAssistantRestoreMicDraft(); }
   syncBmDialogueTabs();
+  if (d.view === "chat") { const st = document.getElementById("bmAssistantStatus"); if (st) st.textContent = bmAssistantState.mode === "thinking" ? st.textContent : "Pronto"; }
   if (d.view === "dialogue") {
     if (d.sides[0] && !d.sides[1] && d.changeSide < 0) { d.changeSide = 1; d.changeKind = "insight"; d.pickerQuery = ""; }
     else if (!d.sides[0] && d.sides[1] && d.changeSide < 0) { d.changeSide = 0; d.changeKind = "bi12"; d.pickerQuery = ""; }
@@ -50081,7 +50191,7 @@ function bmDialogueDefaultSplit(a, b) {
 }
 function bmDialogueSideKey(side) {
   if (!side) return "";
-  return [side.kind, side.bookId || "", side.chapter || "", side.verse || "", side.vSpec || "", side.idx ?? "", side.siKind || "", side.bi ?? "", side.ci ?? "", bmAssistantNorm(side.title || "")].join("|");
+  return [side.kind, side.bookId || "", side.chapter || "", side.verse || "", side.vSpec || "", side.wholeChapter ? "whole" : "", side.idx ?? "", side.siKind || "", side.bi ?? "", side.ci ?? "", bmAssistantNorm(side.title || "")].join("|");
 }
 async function bmDialogueSetSide(idx, side, pushHistory = true, opts = {}) {
   const d = bmDialogueState();
@@ -50126,7 +50236,7 @@ function bmDialogueCurrentRef() {
       if (r.bottom > mainTop + 90) { verse = Number(m[1]); break; }
     }
   }
-  if (!verse && bmAssistantState.lastRef) return { ...bmAssistantState.lastRef };
+  if (!verse && bmAssistantState.lastRef && Number(bmAssistantState.lastRef.bookId) === bookId && Number(bmAssistantState.lastRef.chapter) === chapter) return { ...bmAssistantState.lastRef };
   return { bookId, chapter, verse: verse || 1, vSpec: String(verse || 1) };
 }
 async function openBmDialogue(options = {}) {
@@ -50194,6 +50304,8 @@ async function openBmDialogueFromCard(btn) {
       if (ref && ref.bookId) Object.assign(side, ref);
     }
     await openBmDialogue({ top: side });
+    const ed = btn.getAttribute("data-dialogue-edition");
+    if (ed && ed !== "gb:bi12") { bmDialogueState().notice = "Dialogo usa la bi12 italiana: passo ricaricato in TNM 1987 (bi12)."; renderBmDialogue(); }
   } else {
     const d = bmDialogueState();
     if (!d.sides[0]) {
@@ -50317,7 +50429,7 @@ async function bmDialogueSuggestions(kind, query) {
   }
   const ref = q ? bmAssistantExtractReference(q) : null;
   if (ref && ref.bookId && !ref.invalid) {
-    return { items: [{ label: `📖 ${getBook(ref.bookId).name} ${ref.chapter}${ref.vSpec ? ":" + ref.vSpec : ""}`, side: { kind: "bi12", title: q, text: "", ...ref } }], message: "" };
+    return { items: [{ label: `📖 ${getBook(ref.bookId).name} ${ref.chapter}${ref.vSpec ? ":" + ref.vSpec : " · capitolo intero"}`, side: { kind: "bi12", title: q, text: "", ...ref, wholeChapter: !ref.vSpec } }], message: "" };
   }
   return { items: [], message: q ? "Scrivi libro, capitolo e versetto. Esempio: Rivelazione 11:3." : "" };
 }
@@ -50335,6 +50447,7 @@ async function bmDialogueRefreshSuggestions(query) {
       + items.map((it, i) => `<button type="button" class="bm-assistant-action" data-dialogue-act="suggestion" data-suggestion="${i}">${escapeHtml(it.label)}</button>`).join("");
   };
   if (key === d.suggestionKey && (d.suggestionItems.length || d.suggestionMessage)) {
+    d.token++;
     renderItems(d.suggestionItems, d.suggestionMessage);
     return;
   }
@@ -50342,7 +50455,7 @@ async function bmDialogueRefreshSuggestions(query) {
   const box = document.getElementById("bmDialogueSuggestions");
   if (box && !String(query || "").trim()) box.innerHTML = `<span class="bm-dialogue-message">Cerco voci collegate…</span>`;
   const { items, message } = await bmDialogueSuggestions(d.changeKind, query);
-  if (token !== d.token || d.changeSide < 0) return;
+  if (token !== d.token || d.changeSide < 0 || key !== [d.changeSide, d.changeKind, bmAssistantNorm(d.pickerQuery || ""), d.sides[0] ? bmDialogueSideKey(d.sides[0]) : ""].join("|")) return;
   d.suggestionKey = key; d.suggestionItems = items; d.suggestionMessage = message;
   renderItems(items, message);
 }
@@ -50498,12 +50611,12 @@ async function bmDialogueGroq() {
     if (!d.open || pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
     if (res && res.aborted) return;
     if (!res || !res.text) {
-      const why = res && res.quota ? "Quota gratuita Groq temporaneamente esaurita: BM resta locale, nessun costo."
-        : res && res.authError ? "Chiave Groq respinta: controlla provider e chiave in Funzioni Speciali."
-        : res && res.modelUnavailable ? "Modello Groq non più disponibile: cambia provider o resta in locale."
-        : res && res.timeout ? "Groq non ha risposto in tempo."
+      const why = res && res.quota ? `Quota gratuita ${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} temporaneamente esaurita: BM resta locale, nessun costo.`
+        : res && res.authError ? `Chiave ${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} respinta: controlla provider e chiave in Funzioni Speciali.`
+        : res && res.modelUnavailable ? `Modello ${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} non più disponibile: cambia provider o resta in locale.`
+        : res && res.timeout ? `${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} non ha risposto in tempo.`
         : "Approfondimento non disponibile in questo momento.";
-      d.online = "**Approfondimento Groq non disponibile**\n" + why + " Resta la sintesi locale qui sopra. Nessuna seconda chiamata.";
+      d.online = `**Approfondimento ${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} non disponibile**\n` + why + " Resta la sintesi locale qui sopra. Nessuna seconda chiamata.";
     } else {
       const parsed = bmDialogueParseOnline(res.text);
       let body = "";
@@ -50521,11 +50634,11 @@ async function bmDialogueGroq() {
             : `• ${r} — non confermato in bi12 locale, non citato come fonte.`);
         }
         body = [
-          parsed.confronto ? "**Confronto dai testi**\n" + parsed.confronto : "",
+          parsed.confronto ? `**Confronto ${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} sugli estratti [A]/[B] inviati**\n` + parsed.confronto : "",
           parsed.differenze ? "**Differenze testuali**\n" + parsed.differenze : "",
           parsed.approfondimento ? "**Approfondimento generale del modello — non dalle tue fonti locali**\n" + parsed.approfondimento : "",
           verified.length ? "**Riferimenti extra verificati da BM**\n" + verified.join("\n") : ""
-        ].filter(Boolean).join("\n\n") || "**Approfondimento Groq non disponibile**\nResta la sintesi locale qui sopra. Nessun costo, nessuna seconda chiamata.";
+        ].filter(Boolean).join("\n\n") || `**Approfondimento ${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} non disponibile**\nResta la sintesi locale qui sopra. Nessun costo, nessuna seconda chiamata.`;
       }
       // Avviso troncamento riapplicato anche dopo ricostruzione da JSON.
       if (res.truncated && !/risposta (?:interrotta|accorciata)/.test(body)) {
@@ -50574,20 +50687,71 @@ function bmDialogueBindDivider() {
   };
   divider.addEventListener("pointerup", end);
   divider.addEventListener("pointercancel", end);
+  divider.addEventListener("keydown", ev => {
+    if (ev.target !== divider) return;
+    if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
+    ev.preventDefault();
+    const d = bmDialogueState();
+    d.split = Math.max(18, Math.min(82, d.split + (ev.key === "ArrowDown" ? 4 : -4)));
+    renderBmDialogue();
+    document.getElementById("bmDialogueDivider")?.focus();
+  });
 }
 async function bmDialogueStep(idx, dir) {
-  // ◂ ▸ scorre solo di un versetto, sempre nello stesso verso.
+  // ◂ ▸ scorre solo di un versetto, sempre nello stesso verso,
+  // attraversando il confine di capitolo dai dati reali bi12.
   const d = bmDialogueState();
   const side = d.sides[idx];
   if (!side || side.kind !== "bi12" || !side.bookId) return;
-  const verse = (Number(side.verse) || 1) + dir;
-  if (verse < 1) return;
-  await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter: side.chapter, verse, vSpec: String(verse) }, true,
+  let chapter = Number(side.chapter) || 1;
+  if (side.wholeChapter) {
+    const nextChapter = chapter + dir;
+    if (nextChapter < 1 || nextChapter > getBook(side.bookId).ch) {
+      d.notice = dir > 0 ? "Ultimo capitolo del libro." : "Primo capitolo del libro.";
+      renderBmDialogue(); return;
+    }
+    await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter: nextChapter, verse: 1, vSpec: "", wholeChapter: true }, true,
+      { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+    return;
+  }
+  const specNums = bmAssistantVerseSpecNumbers(side.vSpec || "");
+  if (specNums.length > 1) {
+    const len = Math.max(...specNums) - Math.min(...specNums) + 1;
+    const start = Math.min(...specNums) + dir * len;
+    if (start < 1) { d.notice = "Inizio del capitolo."; renderBmDialogue(); return; }
+    await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter, verse: start, vSpec: `${start}-${start + len - 1}` }, true,
+      { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+    return;
+  }
+  let verse = (Number(side.verse) || 1) + dir;
+  const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
+  const chapterVerses = chNum => {
+    if (!bible) return [];
+    const ch = getOfflineChapterObjFast(bible, Number(side.bookId), chNum);
+    return ch ? bibleCollection(ch.verses) : [];
+  };
+  if (verse < 1) {
+    if (chapter <= 1) return;
+    const prevVerses = chapterVerses(chapter - 1);
+    if (!prevVerses.length) return;
+    const nums = prevVerses.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0);
+    if (!nums.length) return;
+    chapter -= 1; verse = Math.max(...nums);
+  } else if (dir > 0) {
+    const curVerses = chapterVerses(chapter);
+    const nums = curVerses.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0);
+    if (nums.length && verse > Math.max(...nums)) {
+      if (!chapterVerses(chapter + 1).length) return;
+      chapter += 1; verse = 1;
+    }
+  }
+  await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter, verse, vSpec: String(verse) }, true,
     { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
 }
 function bmDialogueHistoryBack(idx) {
   const d = bmDialogueState();
   if (d.histIdx[idx] <= 0) return;
+  d.sideToken[idx]++;
   bmDialogueSaveScrolls();
   d.histIdx[idx]--;
   d.sides[idx] = { ...d.history[idx][d.histIdx[idx]] };
@@ -50599,11 +50763,17 @@ function bmDialogueHistoryBack(idx) {
 async function bmDialogueOpenOriginal(idx) {
   const d = bmDialogueState();
   const side = d.sides[idx];
-  if (!side) return;
+  if (!side || side.missing) return;
+  const valid = (side.kind === "insight" && Number.isInteger(side.idx))
+    || (side.kind === "si" && Number.isInteger(side.bi) && Number.isInteger(side.ci))
+    || (side.kind === "bi12" && side.bookId && side.chapter);
+  if (!valid) { d.notice = "Fonte non apribile: coordinate locali assenti."; renderBmDialogue(); return; }
   suspendBmAssistantForNative();
-  if (side.kind === "insight" && Number.isInteger(side.idx)) showInsightView(side.idx);
-  else if (side.kind === "si") showSiReader(side.siKind || "b", side.bi, side.ci);
-  else if (side.bookId) await openRef(side.bookId, side.chapter, side.vSpec || String(side.verse || 1));
+  try {
+    if (side.kind === "insight") await showInsightView(side.idx);
+    else if (side.kind === "si") await showSiReader(side.siKind || "b", side.bi, side.ci);
+    else await openRef(side.bookId, side.chapter, side.vSpec || String(side.verse || 1));
+  } catch (_e) { /* vista nativa invariata, Dialogo resta in attesa */ }
 }
 function bmDialogueBackOrClose() {
   const d = bmDialogueState();
@@ -50626,6 +50796,14 @@ async function bmDialogueHandleClick(ev) {
   if (tab) { setBmDialogueView(tab.getAttribute("data-dialogue-tab")); return; }
   const fromWrap = ev.target.closest ? ev.target.closest("[data-dialogue-text]") : null;
   const fromIdx = fromWrap ? Number(fromWrap.getAttribute("data-dialogue-text")) : 1;
+  const livePub = ev.target.closest ? ev.target.closest("[data-bm-live-pub]") : null;
+  if (livePub) {
+    ev.preventDefault(); ev.stopPropagation();
+    if (ev.detail !== 0 && d.pointer && Date.now() - d.pointer.t < 1500 && Math.hypot(ev.clientX - d.pointer.x, ev.clientY - d.pointer.y) >= 8) return;
+    suspendBmAssistantForNative();
+    onPubRefClick(ev, livePub.getAttribute("data-bm-live-pub"), livePub.getAttribute("data-lang") || "");
+    return;
+  }
   const live = ev.target.closest ? ev.target.closest("[data-bm-live-ref]") : null;
   if (live) {
     ev.preventDefault(); ev.stopPropagation();
@@ -50707,6 +50885,7 @@ async function bmDialogueHandleClick(ev) {
   else if (act === "prev") await bmDialogueStep(idx, -1);
   else if (act === "next") await bmDialogueStep(idx, 1);
   else if (act === "open") await bmDialogueOpenOriginal(idx);
+  else if (act === "speak-stop") { stopBmAssistantTts(false); renderBmDialogue(); }
   else if (act === "speak" && side && side.text) {
     const speakKey = "dialogue:" + idx;
     if (bmAssistantState.ttsActive && bmAudioMediaMeta.kind === "bm_assistant" && bmAudioMediaMeta.studyKey === speakKey) {
