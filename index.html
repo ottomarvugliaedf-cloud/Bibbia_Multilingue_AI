@@ -8016,6 +8016,10 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-synthesis-head { flex-shrink:0; display:flex; gap:7px; align-items:center; padding:9px 10px 0; }
     .bm-dialogue-synthesis-head .bm-assistant-action { min-height:34px; }
     body.bm-paper-on .bm-dialogue-side { background:rgba(255,250,240,.72); border-color:#ccb996; }
+    body.bm-paper-on .bm-dialogue-picker input { background:#fffdf7; color:#2b2118; border-color:#bfa984; }
+    body.bm-paper-on .bm-dialogue-picker input::placeholder { color:#5c4a38; opacity:1; }
+    body.bm-paper-on .bm-dialogue-notice { background:#fff3cd; border-color:#c99a2e; color:#3a2a00; }
+    body.bm-paper-on .bm-dialogue-message { color:#5c4a38; }
     body.oled-mode:not(.bm-paper-on) .bm-dialogue-side { background:#060606; }
     /* Tastiera su Cambia lato sotto: sopra resta solo l'intestazione. */
     #bmAssistantModal.dialogue-kb-bottom .bm-dialogue-side-wrap.is-top :is(.bm-dialogue-text,.bm-dialogue-actions,.bm-dialogue-picker) { display:none; }
@@ -29798,7 +29802,7 @@ function openInsightCrossRefQuery(term) {
   showInsightView(null);
 }
 
-function linkInsightSeeRefs(htmlStr, entries) {
+function linkInsightSeeRefs(htmlStr, entries, options = {}) {
   if (!htmlStr || !Array.isArray(entries) || !entries.length) return htmlStr;
   const titleMap = getInsightTitleIndex(entries);
   const seeRe = /\b((?:Vedi|vedi)(?:[ \t]+anche)?[ \t]+)((?:[A-ZÀ-Ý](?:[A-ZÀ-Ý0-9 \t,'’-]|&#39;){0,85})(?:;[ \t]*[A-ZÀ-Ý](?:[A-ZÀ-Ý0-9 \t,'’-]|&#39;){0,85})*)/g;
@@ -29824,9 +29828,13 @@ function linkInsightSeeRefs(htmlStr, entries) {
         if (!hit) return restoredSeg;
         anyLinked = true;
         if (hit.multi) {
-          return `<span role="button" tabindex="0" class="bm-ins-ref-badge" data-insight-query="${escapeHtml(decodedTerm)}" onclick="event.stopPropagation(); openInsightCrossRefQuery('${escapeJsStr(decodedTerm)}')" title="Apri voci correlate in Perspicacia">📚 ${rawTermHtml}</span>${trail}`;
+          return options.liveSee
+            ? `<span role="button" tabindex="0" class="bm-ins-ref-badge" data-insight-query="${escapeHtml(decodedTerm)}" aria-label="Rinvio Perspicacia in Dialogo: ${escapeHtml(decodedTerm)}" title="Scegli la voce in Dialogo">📚 ${rawTermHtml}</span>${trail}`
+            : `<span role="button" tabindex="0" class="bm-ins-ref-badge" data-insight-query="${escapeHtml(decodedTerm)}" onclick="event.stopPropagation(); openInsightCrossRefQuery('${escapeJsStr(decodedTerm)}')" title="Apri voci correlate in Perspicacia">📚 ${rawTermHtml}</span>${trail}`;
         }
-        return `<span role="button" tabindex="0" class="bm-ins-ref-badge" data-insight-idx="${hit.idx}" onclick="event.stopPropagation(); openInsightCrossRef(${hit.idx})" title="Apri voce in Perspicacia">📚 ${rawTermHtml}</span>${trail}`;
+        return options.liveSee
+          ? `<span role="button" tabindex="0" class="bm-ins-ref-badge" data-insight-idx="${hit.idx}" aria-label="Rinvio Perspicacia in Dialogo: ${escapeHtml(decodedTerm)}" title="Carica la voce in Dialogo">📚 ${rawTermHtml}</span>${trail}`
+          : `<span role="button" tabindex="0" class="bm-ins-ref-badge" data-insight-idx="${hit.idx}" onclick="event.stopPropagation(); openInsightCrossRef(${hit.idx})" title="Apri voce in Perspicacia">📚 ${rawTermHtml}</span>${trail}`;
       }).join("");
       return anyLinked ? (prefix + rebuilt) : full;
     });
@@ -44936,8 +44944,15 @@ function bmAssistantSourceCard(source) {
   if (!source) return "";
   const actions = Array.isArray(source.actions) ? source.actions.map(a => a.replace(/>([^<]+)<\/button>$/, (_m, label) => ` aria-label="${escapeHtml(label + ": " + (source.title || source.label || "fonte locale"))}">${label}</button>`)).join("") : "";
   const kind = bmAssistantSourceKindOf(source);
+  const dialogueAttrs = [
+    Number.isInteger(source.idx) ? ` data-dialogue-idx="${source.idx}"` : "",
+    source.siKind ? ` data-dialogue-si-kind="${escapeHtml(source.siKind)}"` : "",
+    Number.isInteger(source.bi) ? ` data-dialogue-bi="${source.bi}"` : "",
+    Number.isInteger(source.ci) ? ` data-dialogue-ci="${source.ci}"` : "",
+    source.bookId ? ` data-dialogue-book="${Number(source.bookId)}" data-dialogue-chapter="${Number(source.chapter) || 1}" data-dialogue-verse="${Number(source.verse) || 1}" data-dialogue-vspec="${escapeHtml(source.vSpec || "")}"` : ""
+  ].join("");
   const dialogueBtn = (source.text && ["bi12", "insight", "si"].includes(kind) && !source.isMissingModule)
-    ? `<button type="button" class="bm-assistant-action" data-bm-dialogue-card="${escapeHtml(kind)}" aria-label="Metti in Dialogo: ${escapeHtml(source.title || source.label || "fonte")}">🪞 Dialogo</button>` : "";
+    ? `<button type="button" class="bm-assistant-action" data-bm-dialogue-card="${escapeHtml(kind)}"${dialogueAttrs} aria-label="Metti in Dialogo: ${escapeHtml(source.title || source.label || "fonte")}">🪞 Dialogo</button>` : "";
   const textHtml = source.text ? (kind === "online" ? bmAssistantOnlineMarkdownHtml(source.text) : escapeHtml(source.text)) : "";
   return `<div class="bm-assistant-source" tabindex="-1" data-bm-source-kind="${escapeHtml(kind)}"><div class="bm-assistant-source-label">${escapeHtml(source.label || "Fonte locale")}</div>${source.title ? `<div class="bm-assistant-source-title">${escapeHtml(source.title)}</div>` : ""}${source.text ? `<div class="bm-assistant-source-text">${textHtml}</div>` : ""}${(actions || dialogueBtn) ? `<div class="bm-assistant-actions">${actions}${dialogueBtn}</div>` : ""}</div>`;
 }
@@ -45895,6 +45910,13 @@ function syncBmAssistantVoiceControls() {
     btn.setAttribute("aria-pressed", isThis ? "true" : "false");
     btn.textContent = isThis ? (bmAssistantState.ttsPaused ? "▶ Riprendi lettura" : "⏸ In lettura") : "Leggi tutto";
   });
+  document.querySelectorAll("[data-dialogue-speak]").forEach(btn => {
+    const key = "dialogue:" + btn.getAttribute("data-dialogue-speak");
+    const isThis = active && bmAudioMediaMeta.kind === "bm_assistant" && bmAudioMediaMeta.studyKey === key;
+    btn.classList.toggle("is-active", isThis);
+    btn.setAttribute("aria-pressed", isThis ? "true" : "false");
+    btn.textContent = isThis ? (bmAssistantState.ttsPaused ? "▶ Riprendi" : "⏸ Pausa") : "Ascolta";
+  });
   // Barra inferiore sincronizzata col modale BM (stesso stato, scelta libera dei tasti).
   if (active && typeof syncTtsChapterBtnUI === "function") {
     syncTtsChapterBtnUI(bmAssistantState.ttsPaused ? "paused" : "playing");
@@ -45949,7 +45971,7 @@ function onBmAssistantTtsStateSync(phase) {
     bmAssistantState.fabVisible = true;
     if (bmAssistantEnabled()) {
       bmAssistantSetMode("speaking", "BM sta leggendo con voce nativa · ⏸ pausa, ⏹ ferma");
-    }
+    } else syncBmAssistantVoiceControls();
     return;
   }
   if (phase === "paused") {
@@ -45957,7 +45979,7 @@ function onBmAssistantTtsStateSync(phase) {
     bmAssistantState.ttsPaused = true;
     if (bmAssistantEnabled()) {
       bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Lettura BM in pausa · ▶ Riprendi o ⏹ Ferma");
-    }
+    } else syncBmAssistantVoiceControls();
     return;
   }
   const wasSpeaking = bmAssistantState.ttsActive || bmAssistantState.mode === "speaking";
@@ -48917,7 +48939,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   }
   if (refVerse) {
     sources.push({
-      kind: "bi12", nativeTier: 6, label: `Passo richiesto · ${refVerse.editionLabel}`, title: refVerse.ref, text: refVerse.text,
+      kind: "bi12", bookId: refVerse.bookId, chapter: refVerse.chapter, verse: refVerse.verse, vSpec: refVerse.vSpec, nativeTier: 6, label: `Passo richiesto · ${refVerse.editionLabel}`, title: refVerse.ref, text: refVerse.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", refVerse), bmAssistantActionButton("Leggi", "read_ref", refVerse)]
     });
     bmAssistantState.lastRef = refVerse;
@@ -48925,7 +48947,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const refVerseCmp = settled.refVerseCompare;
   if (refVerseCmp && !refVerseCmp.missing && (!refVerse || refVerseCmp.editionId !== refVerse.editionId)) {
     sources.push({
-      kind: "bi12", nativeTier: 5, label: `Confronto · ${refVerseCmp.editionLabel}`, title: refVerseCmp.ref, text: refVerseCmp.text,
+      kind: "bi12", bookId: refVerseCmp.bookId, chapter: refVerseCmp.chapter, verse: refVerseCmp.verse, vSpec: refVerseCmp.vSpec, nativeTier: 5, label: `Confronto · ${refVerseCmp.editionLabel}`, title: refVerseCmp.ref, text: refVerseCmp.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", refVerseCmp)]
     });
   }
@@ -48958,7 +48980,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     bi12Pick.forEach(r => {
       seenVerseRefs.add(r.ref);
       sources.push({
-        kind: "bi12", nativeTier: r.nativeTier || (r.nativeHit || 0) * 2,
+        kind: "bi12", bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec, nativeTier: r.nativeTier || (r.nativeHit || 0) * 2,
         label: `${r.bi12BridgeHit ? "Lessico bi12" : r.nativeHit === 2 ? "Frase esatta" : r.tightWindow ? "Espressione ravvicinata" : "Citazione"} · ${r.editionLabel || "TNM 1987 (bi12) locale"}`,
         title: r.ref, text: r.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
@@ -48989,7 +49011,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
         const entry = insData && Array.isArray(insData.entries) ? insData.entries[r.idx] : null;
         const excerpt = entry && entry.body ? bmAssistantExcerptAround(entry.body, bmAssistantTokens(r.title || cleanQuery), 520) : "";
         sources.push({
-          kind: "insight", nativeTier: 4, label: "Citato in Perspicacia locale", title: r.title || (entry && entry.title) || "Voce Perspicacia", text: excerpt,
+          kind: "insight", idx: r.idx, nativeTier: 4, label: "Citato in Perspicacia locale", title: r.title || (entry && entry.title) || "Voce Perspicacia", text: excerpt,
           actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })]
         });
       }
@@ -48999,7 +49021,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += insightRelevant.suppressed + ((insight && insight.diag && insight.diag.suppressed) || 0);
   if (insight && insight.available && insightRelevant.kept.length) {
     insightRelevant.kept.filter(r => !seenInsIdx.has(r.idx)).slice(0, wantsSi && !wantsInsight ? 3 : 6).forEach(r => sources.push({
-      kind: "insight", nativeTier: r.nativeTier || 0, label: "Estratto · Perspicacia locale", title: r.title, text: r.text,
+      kind: "insight", idx: r.idx, nativeTier: r.nativeTier || 0, label: "Estratto · Perspicacia locale", title: r.title, text: r.text,
       actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })]
     }));
   } else if (insight && !insight.available && !refInsightArr.length) missing.push("Perspicacia");
@@ -49010,7 +49032,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += siRelevant.suppressed + ((si && si.diag && si.diag.suppressed) || 0);
   if (si && si.available && siRelevant.kept.length) {
     siRelevant.kept.slice(0, wantsInsight && !wantsSi ? 3 : 5).forEach(r => sources.push({
-      kind: "si", nativeTier: r.nativeTier || 0, label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
+      kind: "si", siKind: r.kind, bi: r.bi, ci: r.ci, nativeTier: r.nativeTier || 0, label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
       actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", r.kind === "b" ? "open_si" : "open_si_reader", r)]
     }));
   } else if (si && !si.available) missing.push("Tutta la Scrittura");
@@ -49161,7 +49183,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       const orientNumeric = orientTokens.filter(t => /^\d{2,6}$/.test(t));
       if ((orientTokens.length >= 2 && !orientMatched.length) || (orientNumeric.length && !orientNumeric.some(t => orientMatched.includes(t)))) { orientationDiscrepancies.push(`${refText} esiste nella bi12 locale ma non è pertinente alla domanda`); continue; }
       if (sources.some(x => x.kind === "bi12" && x.title === fetched.ref)) continue;
-      verifiedRefs.push({ kind: "bi12", nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
+      verifiedRefs.push({ kind: "bi12", bookId: fetched.bookId, chapter: fetched.chapter, verse: fetched.verse, vSpec: fetched.vSpec, nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", fetched), bmAssistantActionButton("Leggi", "read_ref", fetched)] });
     }
     const insertAfterLocalBi12 = (items) => {
@@ -49185,10 +49207,10 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       });
       if (!hit) { orientationDiscrepancies.push(`voce suggerita non verificata: ${term}`); return; }
       if (kind === "insight") {
-        if (!sources.some(x => x.kind === "insight" && x.title === hit.title)) sources.push({ kind: "insight", nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Perspicacia locale`, title: hit.title, text: hit.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: hit.idx })] });
+        if (!sources.some(x => x.kind === "insight" && x.title === hit.title)) sources.push({ kind: "insight", idx: hit.idx, nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Perspicacia locale`, title: hit.title, text: hit.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: hit.idx })] });
       } else {
         const siTitle = `${hit.label}${hit.title && hit.title !== hit.label ? " — " + hit.title : ""}${hit.page ? " · p. " + hit.page : ""}`;
-        if (!sources.some(x => x.kind === "si" && x.title === siTitle)) sources.push({ kind: "si", nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: siTitle, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
+        if (!sources.some(x => x.kind === "si" && x.title === siTitle)) sources.push({ kind: "si", siKind: hit.kind, bi: hit.bi, ci: hit.ci, nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: siTitle, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
       }
     };
     const verifiedTermRefs = [];
@@ -49199,7 +49221,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       if (!kept.length) { orientationDiscrepancies.push(`termine bi12 suggerito non verificato: ${term}`); continue; }
       kept.slice(0, 2).forEach(r => {
         if (!sources.some(x => x.kind === "bi12" && x.title === r.ref) && !verifiedTermRefs.some(x => x.title === r.ref)) {
-          verifiedTermRefs.push({ kind: "bi12", nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
+          verifiedTermRefs.push({ kind: "bi12", bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec, nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
         }
       });
     }
@@ -49817,7 +49839,10 @@ async function bmDialogueResolveSide(side) {
       if (Number.isInteger(out.bi) && Number.isInteger(out.ci)) {
         found = catalog.find(x => x.siKind === (out.siKind || "b") && x.bi === out.bi && x.ci === out.ci) || null;
       }
-      if (!found) found = catalog.find(x => bmDialogueTitleMatches(x.title, out.title) || bmDialogueTitleMatches(x.display, out.title)) || null;
+      if (!found) {
+        const wanted = String(out.title || "").replace(/\s*·\s*p\.\s*\d+\s*$/i, "").trim();
+        found = catalog.find(x => bmDialogueTitleMatches(x.title, wanted) || bmDialogueTitleMatches(x.display, wanted)) || null;
+      }
       if (!found) { out.text = ""; out.missing = "Nessuna sezione di Tutta la Scrittura con questo titolo."; return out; }
       out.siKind = found.siKind; out.bi = found.bi; out.ci = found.ci;
       out.title = found.display || found.title;
@@ -49882,7 +49907,7 @@ function bmDialogueTextHtml(side, other, analysis) {
   if (!side.text) return escapeHtml(side.missing || "Testo non disponibile.");
   let html;
   if (side.kind === "insight") {
-    html = linkInsightSeeRefs(applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), null, "it", { liveCitation: true }), (insightMemCache && insightMemCache.entries) || []);
+    html = linkInsightSeeRefs(applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), null, "it", { liveCitation: true }), (insightMemCache && insightMemCache.entries) || [], { liveSee: true });
   } else {
     html = applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), side.bookId || null, "it", { liveCitation: true });
   }
@@ -49890,15 +49915,24 @@ function bmDialogueTextHtml(side, other, analysis) {
   if (!d.commonOn || !other || !other.text) return html;
   const commonStems = new Set((analysis ? analysis.common : []).map(x => x.stem));
   const normSide = bmAssistantNorm(side.text), normOther = bmAssistantNorm(other.text);
-  const bridgePhrases = BM_BI12_LEXICON_BRIDGES.flatMap(br => [...(br.triggers || []), ...(br.bi12Phrases || [])])
-    .filter(p => normSide.includes(bmAssistantNorm(p)) && normOther.includes(bmAssistantNorm(p)))
+  // Ponte = un lato può avere il trigger (croce) e l'altro la resa bi12
+  // (palo di tortura): filtrare per ponte intero, mai per frase identica.
+  const bridgePhrases = BM_BI12_LEXICON_BRIDGES.filter(br => {
+    const all = [...(br.triggers || []), ...(br.bi12Phrases || [])];
+    return all.some(p => normSide.includes(bmAssistantNorm(p))) && all.some(p => normOther.includes(bmAssistantNorm(p)));
+  }).flatMap(br => [...(br.triggers || []), ...(br.bi12Phrases || [])])
+    .filter(p => normSide.includes(bmAssistantNorm(p)))
     .sort((x, y) => y.length - x.length);
-  return html.replace(/(<[^>]+>)|([^<]+)/g, (_m, tag, seg) => {
-    if (tag) return tag;
+  // Mai sottolineare dentro badge cliccabili (versetti, rinvii, pubblicazioni):
+  // i link devono restare nettamente distinti dalle parole comuni.
+  return html.replace(/(<span\b[^>]*\bclass="[^"]*\b(?:tag-badge|bm-ins-ref-badge|pub-ref-badge)\b[^"]*"[^>]*>[^<]*<\/span>|<[^>]+>)|([^<]+)/g, (_m, protectedHtml, seg) => {
+    if (protectedHtml) return protectedHtml;
     let out = seg;
     bridgePhrases.forEach(p => {
-      const esc = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      out = out.replace(new RegExp("\\b(" + esc + ")\\b", "gi"), '<u class="bm-dialogue-bridge">$1</u>');
+      // Frasi ponte senza accenti (benignita, aldila): regex accent-insensitive
+      // nativa, così combacia con benignità/aldilà nel testo reale.
+      const rgx = buildAccentInsensitiveRegex(p);
+      out = out.replace(/(<u[^>]*>.*?<\/u>)|([^<]+)/g, (mm, marked, plain) => marked || plain.replace(rgx, '<u class="bm-dialogue-bridge">$1</u>'));
     });
     return out.replace(/(<u[^>]*>.*?<\/u>)|([\p{L}][\p{L}\p{N}'’]*)/gu, (mm, marked, word) => {
       if (marked) return marked;
@@ -49930,12 +49964,17 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
         <span class="bm-dialogue-side-title">${idx ? "Scegli Perspicacia o Tutta la Scrittura" : "Scegli un passo"}</span>
       </div></div>
       ${picker || `<div class="bm-dialogue-empty">Tocca Cambia e scegli prima la fonte, poi il testo.<div class="bm-dialogue-suggestions"><button type="button" class="bm-assistant-action" data-dialogue-act="example">Prova: Rivelazione 11:3 + Perspicacia TESTIMONE</button></div></div>`}
-      ${picker ? "" : `<div class="bm-dialogue-actions"><button type="button" class="bm-assistant-action" data-dialogue-act="change" data-side="${idx}">Cambia</button></div>`}
+      <div class="bm-dialogue-actions"><button type="button" class="bm-assistant-action${picker ? " is-active" : ""}" data-dialogue-act="change" data-side="${idx}" aria-pressed="${Boolean(picker)}">Cambia</button></div>
     </section>`;
   }
   const hist = d.history[idx], hi = d.histIdx[idx];
-  const canPrev = hi > 0 || (side.kind === "bi12" && Number(side.verse) > 1);
-  const canNext = hi < hist.length - 1 || side.kind === "bi12";
+  // ◂ ▸ = sempre versetto precedente/successivo (mai cronologia: il verso
+  // non deve invertirsi). ↩ = passo/voce precedente, solo se esiste.
+  const canPrev = side.kind === "bi12" && Number(side.verse) > 1;
+  const canNext = side.kind === "bi12";
+  const canBack = hi > 0;
+  const speakKey = "dialogue:" + idx;
+  const speakingThis = Boolean(bmAssistantState.ttsActive && bmAudioMediaMeta.kind === "bm_assistant" && bmAudioMediaMeta.studyKey === speakKey);
   return `<section class="bm-dialogue-side" aria-label="${escapeHtml(side.title)}">
     <div class="bm-dialogue-side-head">
       <div class="bm-dialogue-side-heading">
@@ -49943,11 +49982,12 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
         <span class="bm-dialogue-side-label">${escapeHtml(side.label || bmDialogueKindLabel(side.kind))}</span>
       </div>
       <div class="bm-dialogue-actions">
-        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="prev" data-side="${idx}" ${canPrev ? "" : "disabled"} aria-label="Indietro">◂</button>
-        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="next" data-side="${idx}" ${canNext ? "" : "disabled"} aria-label="Avanti">▸</button>
+        ${canBack ? `<button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="history-back" data-side="${idx}" aria-label="Torna al testo precedente" title="Testo precedente">↩</button>` : ""}
+        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="prev" data-side="${idx}" ${canPrev ? "" : "disabled"} aria-label="Versetto precedente">◂</button>
+        <button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="next" data-side="${idx}" ${canNext ? "" : "disabled"} aria-label="Versetto successivo">▸</button>
         <button type="button" class="bm-assistant-action" data-dialogue-act="open" data-side="${idx}">Apri</button>
-        <button type="button" class="bm-assistant-action" data-dialogue-act="change" data-side="${idx}">Cambia</button>
-        <button type="button" class="bm-assistant-action" data-dialogue-act="speak" data-side="${idx}" ${side.text ? "" : "disabled"}>Ascolta</button>
+        <button type="button" class="bm-assistant-action${d.changeSide === idx ? " is-active" : ""}" data-dialogue-act="change" data-side="${idx}" aria-pressed="${d.changeSide === idx}">Cambia</button>
+        <button type="button" class="bm-assistant-action${speakingThis ? " is-active" : ""}" data-dialogue-act="speak" data-side="${idx}" data-dialogue-speak="${idx}" aria-pressed="${speakingThis}" ${side.text ? "" : "disabled"}>${speakingThis ? (bmAssistantState.ttsPaused ? "▶ Riprendi" : "⏸ Pausa") : "Ascolta"}</button>
       </div>
       ${picker}
     </div>
@@ -50137,9 +50177,22 @@ async function openBmDialogueFromCard(btn) {
   const title = card.querySelector(".bm-assistant-source-title")?.textContent?.trim() || "";
   const text = card.querySelector(".bm-assistant-source-text")?.innerText?.trim() || "";
   const side = { kind, title, text };
+  if (kind === "insight" && btn.getAttribute("data-dialogue-idx") !== null) side.idx = Number(btn.getAttribute("data-dialogue-idx"));
+  if (kind === "si") {
+    if (btn.getAttribute("data-dialogue-si-kind")) side.siKind = btn.getAttribute("data-dialogue-si-kind");
+    if (btn.getAttribute("data-dialogue-bi") !== null) side.bi = Number(btn.getAttribute("data-dialogue-bi"));
+    if (btn.getAttribute("data-dialogue-ci") !== null) side.ci = Number(btn.getAttribute("data-dialogue-ci"));
+  }
   if (kind === "bi12") {
-    const ref = bmAssistantExtractReference(title);
-    if (ref && ref.bookId) Object.assign(side, ref);
+    if (btn.getAttribute("data-dialogue-book")) {
+      side.bookId = Number(btn.getAttribute("data-dialogue-book"));
+      side.chapter = Number(btn.getAttribute("data-dialogue-chapter")) || 1;
+      side.verse = Number(btn.getAttribute("data-dialogue-verse")) || 1;
+      side.vSpec = btn.getAttribute("data-dialogue-vspec") || String(side.verse);
+    } else {
+      const ref = bmAssistantExtractReference(title);
+      if (ref && ref.bookId) Object.assign(side, ref);
+    }
     await openBmDialogue({ top: side });
   } else {
     const d = bmDialogueState();
@@ -50362,7 +50415,7 @@ function bmDialogueLocalSynthesis() {
     return cut.slice(0, Math.max(80, cut.lastIndexOf(" "))) + "…";
   };
   const bestSentences = side => {
-    const parts = String(side.text || "").split(/\n+|(?<=[.!?])\s+/).map(x => x.trim()).filter(x => x.length >= 35);
+    const parts = String(side.text || "").split(/\n+/).flatMap(chunk => chunk.match(/[^.!?]+[.!?]*/g) || []).map(x => x.trim()).filter(x => x.length >= 35);
     const scored = parts.map((part, i) => {
       const terms = bmDialogueTermMap(part);
       let score = 0;
@@ -50441,34 +50494,50 @@ async function bmDialogueGroq() {
     const res = await bmOnlineAsk("Confronta i testi [A] e [B].", [], {
       dialogue: { aTitle: a.title, aText: bmDialogueCutSide(a, b), bTitle: b.title, bText: bmDialogueCutSide(b, a) }
     });
-    if (pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
+    // Chiuso Dialogo (o coppia cambiata) a chiamata in corso: niente scritture.
+    if (!d.open || pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
+    if (res && res.aborted) return;
     if (!res || !res.text) {
-      d.online = "**Approfondimento Groq non disponibile**\nResta la sintesi locale qui sopra. Nessun costo, nessuna seconda chiamata.";
+      const why = res && res.quota ? "Quota gratuita Groq temporaneamente esaurita: BM resta locale, nessun costo."
+        : res && res.authError ? "Chiave Groq respinta: controlla provider e chiave in Funzioni Speciali."
+        : res && res.modelUnavailable ? "Modello Groq non più disponibile: cambia provider o resta in locale."
+        : res && res.timeout ? "Groq non ha risposto in tempo."
+        : "Approfondimento non disponibile in questo momento.";
+      d.online = "**Approfondimento Groq non disponibile**\n" + why + " Resta la sintesi locale qui sopra. Nessuna seconda chiamata.";
     } else {
       const parsed = bmDialogueParseOnline(res.text);
+      let body = "";
       if (!parsed) {
-        d.online = "**Approfondimento generale del modello — non dalle tue fonti locali**\n" + res.text;
+        body = "**Approfondimento generale del modello — non dalle tue fonti locali**\n" + res.text;
       } else {
         const verified = [];
         for (const r of [...new Set(parsed.extra)]) {
           const ref = bmAssistantExtractReference(r);
           if (!ref || !ref.bookId) continue;
           const fetched = await bmRetrieveRefVerseText(ref, { onlyEdition: "gb:bi12" }).catch(() => null);
+          if (!d.open || pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
           verified.push(fetched && fetched.text
             ? `• ${fetched.ref} — verificato in bi12: ${fetched.text}`
             : `• ${r} — non confermato in bi12 locale, non citato come fonte.`);
         }
-        d.online = [
+        body = [
           parsed.confronto ? "**Confronto dai testi**\n" + parsed.confronto : "",
           parsed.differenze ? "**Differenze testuali**\n" + parsed.differenze : "",
           parsed.approfondimento ? "**Approfondimento generale del modello — non dalle tue fonti locali**\n" + parsed.approfondimento : "",
           verified.length ? "**Riferimenti extra verificati da BM**\n" + verified.join("\n") : ""
         ].filter(Boolean).join("\n\n") || "**Approfondimento Groq non disponibile**\nResta la sintesi locale qui sopra. Nessun costo, nessuna seconda chiamata.";
       }
+      // Avviso troncamento riapplicato anche dopo ricostruzione da JSON.
+      if (res.truncated && !/risposta (?:interrotta|accorciata)/.test(body)) {
+        body += /^(length|MAX_TOKENS)$/i.test(String(res.finishReason || ""))
+          ? "\n\n[risposta interrotta dal limite del provider: potrebbe essere incompleta]"
+          : "\n\n[risposta accorciata da BM per leggibilità: potrebbe essere incompleta]";
+      }
+      d.online = body;
     }
   } finally {
     d.busy = false;
-    if (d.synthesisOpen) renderBmDialogue();
+    if (d.open && d.synthesisOpen) renderBmDialogue();
   }
 }
 function bmDialogueBindDivider() {
@@ -50507,26 +50576,25 @@ function bmDialogueBindDivider() {
   divider.addEventListener("pointercancel", end);
 }
 async function bmDialogueStep(idx, dir) {
+  // ◂ ▸ scorre solo di un versetto, sempre nello stesso verso.
   const d = bmDialogueState();
   const side = d.sides[idx];
-  if (!side) return;
+  if (!side || side.kind !== "bi12" || !side.bookId) return;
+  const verse = (Number(side.verse) || 1) + dir;
+  if (verse < 1) return;
+  await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter: side.chapter, verse, vSpec: String(verse) }, true,
+    { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+}
+function bmDialogueHistoryBack(idx) {
+  const d = bmDialogueState();
+  if (d.histIdx[idx] <= 0) return;
   bmDialogueSaveScrolls();
-  const histNext = d.histIdx[idx] + dir;
-  if (histNext >= 0 && histNext < d.history[idx].length && d.history[idx][histNext]) {
-    d.histIdx[idx] = histNext;
-    d.sides[idx] = { ...d.history[idx][histNext] };
-    d.synthesis = ""; d.online = ""; d.notice = "";
-    d.scrolls[idx] = Number(d.sides[idx].scroll) || 0;
-    d.resetScrolls[idx] = true;
-    renderBmDialogue();
-    return;
-  }
-  if (side.kind === "bi12" && side.bookId) {
-    const verse = (Number(side.verse) || 1) + dir;
-    if (verse < 1) return;
-    await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter: side.chapter, verse, vSpec: String(verse) }, true,
-      { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
-  }
+  d.histIdx[idx]--;
+  d.sides[idx] = { ...d.history[idx][d.histIdx[idx]] };
+  d.synthesis = ""; d.online = ""; d.synthesisOpen = false; d.notice = "";
+  d.scrolls[idx] = Number(d.sides[idx].scroll) || 0;
+  d.resetScrolls[idx] = true;
+  renderBmDialogue();
 }
 async function bmDialogueOpenOriginal(idx) {
   const d = bmDialogueState();
@@ -50556,21 +50624,25 @@ async function bmDialogueHandleClick(ev) {
   const d = bmDialogueState();
   const tab = ev.target.closest ? ev.target.closest("[data-dialogue-tab]") : null;
   if (tab) { setBmDialogueView(tab.getAttribute("data-dialogue-tab")); return; }
+  const fromWrap = ev.target.closest ? ev.target.closest("[data-dialogue-text]") : null;
+  const fromIdx = fromWrap ? Number(fromWrap.getAttribute("data-dialogue-text")) : 1;
   const live = ev.target.closest ? ev.target.closest("[data-bm-live-ref]") : null;
   if (live) {
     ev.preventDefault(); ev.stopPropagation();
     if (ev.detail !== 0 && d.pointer && Date.now() - d.pointer.t < 1500 && Math.hypot(ev.clientX - d.pointer.x, ev.clientY - d.pointer.y) >= 8) return;
     const refText = live.getAttribute("data-bm-live-ref");
-    const target = d.sides[0];
+    // Citazione viva aggiorna il lato opposto a quello toccato.
+    const targetIdx = 1 - fromIdx;
+    const target = d.sides[targetIdx];
     if (target && (target.kind === "insight" || target.kind === "si")) {
-      if (!await bmDialogueConfirmReplace(`Caricare «${refText}» sopra, sostituendo «${target.title}»?`)) return;
+      if (!await bmDialogueConfirmReplace(`Caricare «${refText}» ${targetIdx ? "sotto" : "sopra"}, sostituendo «${target.title}»?`)) return;
     }
     const ref = typeof parseRefStringToTarget === "function" ? parseRefStringToTarget(refText, false, "it") : bmAssistantExtractReference(refText);
     if (ref && ref.bookId) {
       if (target && target.kind === "bi12" && Number(target.bookId) === Number(ref.bookId) && Number(target.chapter) === Number(ref.chapter)
         && String(target.vSpec || target.verse || "") === String(ref.vSpec || ref.verse || "")) return;
-      await bmDialogueSetSide(0, { kind: "bi12", title: refText, text: "", ...ref }, true,
-        { preserveSplit: true, preservePicker: d.changeSide === 1, keepIfMissing: true });
+      await bmDialogueSetSide(targetIdx, { kind: "bi12", title: refText, text: "", ...ref }, true,
+        { preserveSplit: true, preservePicker: d.changeSide === fromIdx, keepIfMissing: true });
     }
     return;
   }
@@ -50580,12 +50652,13 @@ async function bmDialogueHandleClick(ev) {
     if (ev.detail !== 0 && d.pointer && Date.now() - d.pointer.t < 1500 && Math.hypot(ev.clientX - d.pointer.x, ev.clientY - d.pointer.y) >= 8) return;
     const idxAttr = seeRef.getAttribute("data-insight-idx");
     if (idxAttr !== null && idxAttr !== "") {
-      if (d.sides[1] && d.sides[1].kind === "insight" && Number(d.sides[1].idx) === Number(idxAttr)) return;
-      await bmDialogueSetSide(1, { kind: "insight", idx: Number(idxAttr), title: seeRef.textContent.replace(/^📚\s*/, "").trim(), text: "" }, true,
+      // Rinvio Vedi aggiorna lo stesso lato toccato.
+      if (d.sides[fromIdx] && d.sides[fromIdx].kind === "insight" && Number(d.sides[fromIdx].idx) === Number(idxAttr)) return;
+      await bmDialogueSetSide(fromIdx, { kind: "insight", idx: Number(idxAttr), title: seeRef.textContent.replace(/^📚\s*/, "").trim(), text: "" }, true,
         { preserveSplit: true, keepIfMissing: true });
     } else {
       const q = seeRef.getAttribute("data-insight-query") || seeRef.textContent.replace(/^📚\s*/, "").trim();
-      d.changeSide = 1; d.changeKind = "insight"; d.pickerQuery = q;
+      d.changeSide = fromIdx; d.changeKind = "insight"; d.pickerQuery = q;
       renderBmDialogue();
       const input = document.getElementById("bmDialoguePickerInput");
       if (input) { input.value = q; input.focus(); }
@@ -50602,6 +50675,7 @@ async function bmDialogueHandleClick(ev) {
   else if (act === "back-texts") { d.synthesisOpen = false; renderBmDialogue(); }
   else if (act === "groq") await bmDialogueGroq();
   else if (act === "change") {
+    if (d.changeSide === idx) { d.changeSide = -1; d.message = ""; d.pickerQuery = ""; renderBmDialogue(); return; }
     d.changeSide = idx;
     d.changeKind = side ? side.kind : (idx === 0 ? "bi12" : "insight");
     d.message = ""; d.pickerQuery = "";
@@ -50627,13 +50701,19 @@ async function bmDialogueHandleClick(ev) {
     await bmDialogueSetSide(1, { kind: "insight", title: "TESTIMONE", text: "" });
   }
   else if (act === "choice") {
-    await bmDialogueSetSide(1, { kind: "insight", idx: Number(btn.getAttribute("data-idx")), title: btn.textContent.replace(/^📚\s*/, "").trim(), text: "" }, true, { preserveSplit: true, keepIfMissing: true });
+    await bmDialogueSetSide(fromIdx, { kind: "insight", idx: Number(btn.getAttribute("data-idx")), title: btn.textContent.replace(/^📚\s*/, "").trim(), text: "" }, true, { preserveSplit: true, keepIfMissing: true });
   }
+  else if (act === "history-back") bmDialogueHistoryBack(idx);
   else if (act === "prev") await bmDialogueStep(idx, -1);
   else if (act === "next") await bmDialogueStep(idx, 1);
   else if (act === "open") await bmDialogueOpenOriginal(idx);
   else if (act === "speak" && side && side.text) {
-    speakBmAssistantText(side.title + ". " + side.text, "", { title: "🪞 Dialogo · " + side.title, studyKey: "dialogue:" + (idx ? "sotto" : "sopra") });
+    const speakKey = "dialogue:" + idx;
+    if (bmAssistantState.ttsActive && bmAudioMediaMeta.kind === "bm_assistant" && bmAudioMediaMeta.studyKey === speakKey) {
+      toggleBmAssistantTtsPause();
+    } else {
+      speakBmAssistantText(side.title + ". " + side.text, "", { title: "🪞 Dialogo · " + side.title, studyKey: speakKey });
+    }
   }
 }
 
@@ -50641,10 +50721,14 @@ function initBmAssistant() {
   if (bmAssistantState.initialized) { syncBmAssistantUi(); return; }
   bmAssistantState.initialized = true;
   document.addEventListener("visibilitychange", () => {
-    if (!bmAssistantEnabled()) return;
-    if (document.visibilityState === "hidden") { const wasListening = bmAssistantState.mode === "listening"; stopBmRecognition(); bmAssistantRestoreMicDraft(); resetBmVoiceRepliesSession(); if (wasListening) bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo"); }
+    if (document.visibilityState !== "hidden") return;
+    if (!bmAssistantEnabled()) { if (bmShellActive()) resetBmVoiceRepliesSession(); return; }
+    const wasListening = bmAssistantState.mode === "listening"; stopBmRecognition(); bmAssistantRestoreMicDraft(); resetBmVoiceRepliesSession(); if (wasListening) bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo");
   });
-  window.addEventListener("pagehide", () => { if (bmAssistantEnabled()) { const wasListening = bmAssistantState.mode === "listening"; stopBmRecognition(); bmAssistantRestoreMicDraft(); resetBmVoiceRepliesSession(); if (wasListening) bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo"); } });
+  window.addEventListener("pagehide", () => {
+    if (!bmAssistantEnabled()) { if (bmShellActive()) resetBmVoiceRepliesSession(); return; }
+    const wasListening = bmAssistantState.mode === "listening"; stopBmRecognition(); bmAssistantRestoreMicDraft(); resetBmVoiceRepliesSession(); if (wasListening) bmAssistantSetMode(bmAssistantState.modalOpen ? "modal" : "idle", "Microfono fermato · a riposo");
+  });
   if (!bmAssistantState.onlineBound) {
     bmAssistantState.onlineBound = true;
     const onNetChange = () => {
