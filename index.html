@@ -44550,7 +44550,7 @@ function bmDialogueState() {
   if (!bmAssistantState.dialogue) bmAssistantState.dialogue = {
     view: "chat", only: false, open: false, returnPending: false,
     sides: [null, null], split: 38, highlightMode: "off",
-    synthesisOpen: false, synthesis: "", online: "", busy: false,
+    synthesisOpen: false, synthesis: "", online: "", busy: false, groqToken: 0,
     history: [[], []], histIdx: [-1, -1], pointer: null,
     changeSide: -1, changeKind: "insight", suggestions: [], message: "", pickerQuery: "",
     scrolls: [0, 0], resetScrolls: [false, false], sideToken: [0, 0], notice: "", confirmResolve: null, token: 0,
@@ -45497,7 +45497,7 @@ function removeBmAssistantDom() {
   bmAssistantState.fabVisible = false;
   bmAssistantState.returnPending = false;
   const d = bmAssistantState.dialogue;
-  if (d) { d.open = false; d.returnPending = false; d.view = "chat"; d.only = false; d.synthesisOpen = false; d.changeSide = -1; d.highlightMode = "off"; }
+  if (d) { d.open = false; d.returnPending = false; d.view = "chat"; d.only = false; d.synthesisOpen = false; d.changeSide = -1; d.highlightMode = "off"; d.busy = false; d.groqToken = (d.groqToken || 0) + 1; }
   ["bmAssistantHeaderBtn", "bmAssistantFab", "bmAssistantModal", "bmAssistantReturnBar"].forEach(id => document.getElementById(id)?.remove());
 }
 function bmDialogueLive() {
@@ -45694,9 +45694,9 @@ function dismissBmAssistantReturn() {
   bmAssistantRestoreMicDraft();
   bmAssistantState.returnPending = false;
   bmDialogueState().returnPending = false;
+  resetBmVoiceRepliesSession();
   if (!bmAssistantEnabled()) { removeBmAssistantDom(); return; }
   bmAssistantState.fabVisible = false;
-  resetBmVoiceRepliesSession();
   syncBmAssistantReturnBar();
   bmAssistantSetMode("idle", bmAssistantReadyStatusText());
 }
@@ -45727,6 +45727,8 @@ function restoreBmAssistantFromNative(force = false) {
 function closeBmAssistantModal() {
   clearBmAssistantKbTimers();
   abortBmOnlineRequest();
+  bmDialogueState().busy = false;
+  bmDialogueState().groqToken = (bmDialogueState().groqToken || 0) + 1;
   bmAssistantState.returnPending = false;
   bmDialogueState().returnPending = false;
   bmDialogueState().open = false;
@@ -49203,7 +49205,8 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       if (!relevantCited && cr.sources < 2) continue;
       seenVerseRefs.add(fetched.ref);
       citedSources.push({
-        kind: "bi12", nativeTier: 3, bi12BridgeHit: Boolean(matchedInfo.bridgeHit),
+        kind: "bi12", editionId: fetched.editionId, bookId: fetched.bookId, chapter: fetched.chapter, verse: fetched.verse, vSpec: fetched.vSpec,
+        nativeTier: 3, bi12BridgeHit: Boolean(matchedInfo.bridgeHit),
         label: `Citato dalle fonti · ${fetched.editionLabel}`,
         title: fetched.ref, text: fetched.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", fetched), bmAssistantActionButton("Leggi", "read_ref", fetched)]
@@ -49286,7 +49289,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       const orientNumeric = orientTokens.filter(t => /^\d{2,6}$/.test(t));
       if ((orientTokens.length >= 2 && !orientMatched.length) || (orientNumeric.length && !orientNumeric.some(t => orientMatched.includes(t)))) { orientationDiscrepancies.push(`${refText} esiste nella bi12 locale ma non è pertinente alla domanda`); continue; }
       if (sources.some(x => x.kind === "bi12" && x.title === fetched.ref)) continue;
-      verifiedRefs.push({ kind: "bi12", bookId: fetched.bookId, chapter: fetched.chapter, verse: fetched.verse, vSpec: fetched.vSpec, nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
+      verifiedRefs.push({ kind: "bi12", editionId: fetched.editionId, bookId: fetched.bookId, chapter: fetched.chapter, verse: fetched.verse, vSpec: fetched.vSpec, nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", fetched), bmAssistantActionButton("Leggi", "read_ref", fetched)] });
     }
     const insertAfterLocalBi12 = (items) => {
@@ -49324,7 +49327,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       if (!kept.length) { orientationDiscrepancies.push(`termine bi12 suggerito non verificato: ${term}`); continue; }
       kept.slice(0, 2).forEach(r => {
         if (!sources.some(x => x.kind === "bi12" && x.title === r.ref) && !verifiedTermRefs.some(x => x.title === r.ref)) {
-          verifiedTermRefs.push({ kind: "bi12", bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec, nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
+          verifiedTermRefs.push({ kind: "bi12", editionId: r.editionId, bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec || String(r.verse || ""), nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
         }
       });
     }
@@ -49987,21 +49990,36 @@ async function bmDialogueResolveSide(side) {
       }
       const wholeChapter = out.wholeChapter === true || !String(ref.vSpec || "").trim();
       const passageSpec = String(ref.vSpec || "").trim();
+      // 16 versetti del Textus Receptus omessi nella TNM 1987 (bi12):
+      // gap legittimo, non bi12 parziale. Buchi reali restano bloccati.
+      const omittedVerses = new Set(({
+        40: { 17: [21], 18: [11], 23: [14] },
+        41: { 7: [16], 9: [44, 46], 11: [26], 15: [28] },
+        42: { 17: [36], 23: [17] },
+        43: { 5: [4] },
+        44: { 8: [37], 15: [34], 24: [7], 28: [29] },
+        45: { 16: [24] }
+      }[Number(ref.bookId)] || {})[Number(ref.chapter)] || []);
+      const gapOnlyOmitted = (a, b) => {
+        if (!(b > a)) return false;
+        for (let n = a + 1; n < b; n++) if (!omittedVerses.has(n)) return false;
+        return true;
+      };
       if (wholeChapter || /[-,]/.test(passageSpec)) {
         // Capitolo intero (Salmo 14) o passo lungo: tutti i versetti bi12,
         // senza il taglio a 6 versetti/900 caratteri delle card BM.
         const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
         const chObj = bible ? getOfflineChapterObjFast(bible, Number(ref.bookId), Number(ref.chapter)) : null;
         const verses = chObj ? bibleCollection(chObj.verses) : [];
-        const wanted = wholeChapter ? null : new Set(bmAssistantVerseSpecNumbers(passageSpec));
+        const wanted = wholeChapter ? null : new Set(bmAssistantVerseSpecNumbers(passageSpec) || []);
         const picked = verses.filter(v => {
           const n = bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]);
           return n > 0 && (!wanted || wanted.has(n));
         }).sort((a, b) => bmAssistantBibleNumber(a, ["verse", "v", "number", "id"]) - bmAssistantBibleNumber(b, ["verse", "v", "number", "id"]));
         const pickedNums = picked.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"]));
-        const complete = picked.length && (wholeChapter
-          ? pickedNums[0] === 1 && pickedNums.every((n, i) => i === 0 || n === pickedNums[i - 1] + 1)
-          : [...wanted].every(n => pickedNums.includes(n)));
+        const complete = picked.length && (wholeChapter || wanted.size > 0) && (wholeChapter
+          ? pickedNums[0] === 1 && pickedNums.every((n, i) => i === 0 || n === pickedNums[i - 1] + 1 || gapOnlyOmitted(pickedNums[i - 1], n))
+          : [...wanted].every(n => pickedNums.includes(n) || omittedVerses.has(n)));
         if (picked.length && complete) {
           const bookName = getBook(Number(ref.bookId)).name;
           Object.assign(out, {
@@ -50017,7 +50035,14 @@ async function bmDialogueResolveSide(side) {
         }
         Object.assign(out, ref, { wholeChapter });
         out.text = "";
-        out.missing = picked.length ? "bi12 parziale su questo passo: non lo presento come completo." : "bi12 italiana assente o parziale: nessuna citazione inventata.";
+        out.missing = picked.length ? "bi12 parziale su questo passo: non lo presento come completo."
+          : (wanted && [...wanted].every(n => omittedVerses.has(n)) ? "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare." : "bi12 italiana assente o parziale: nessuna citazione inventata.");
+        return out;
+      }
+      if (omittedVerses.has(Number(ref.verse)) && String(passageSpec) === String(Number(ref.verse))) {
+        Object.assign(out, ref, { wholeChapter: false });
+        out.text = "";
+        out.missing = "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare.";
         return out;
       }
       const fetched = await bmRetrieveRefVerseText(ref, { onlyEdition: "gb:bi12" }).catch(() => null);
@@ -50218,7 +50243,10 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
   const hist = d.history[idx], hi = d.histIdx[idx];
   // ◂ ▸ = sempre versetto precedente/successivo (mai cronologia: il verso
   // non deve invertirsi). ↩ = passo/voce precedente, solo se esiste.
-  const canPrev = side.kind === "bi12" && !side.missing && (Number(side.verse) > 1 || Number(side.chapter) > 1);
+  const sideSpecNums = side.kind === "bi12" ? (bmAssistantVerseSpecNumbers(side.vSpec || "") || []) : [];
+  const canPrev = side.kind === "bi12" && !side.missing && (side.wholeChapter
+    ? Number(side.chapter) > 1
+    : sideSpecNums.length > 1 ? Math.min(...sideSpecNums) > 1 : (Number(side.verse) > 1 || Number(side.chapter) > 1));
   const canNext = side.kind === "bi12" && !side.missing && !(side.wholeChapter && Number(side.chapter) >= getBook(side.bookId).ch);
   const canBack = hi > 0;
   const speakKey = "dialogue:" + idx;
@@ -50349,6 +50377,7 @@ function bmDialogueSideKey(side) {
 }
 async function bmDialogueSetSide(idx, side, pushHistory = true, opts = {}) {
   const d = bmDialogueState();
+  if (d.busy) { d.groqToken = (d.groqToken || 0) + 1; d.busy = false; abortBmOnlineRequest(); }
   const token = ++d.sideToken[idx];
   bmDialogueSaveScrolls();
   const resolved = await bmDialogueResolveSide(side);
@@ -50360,6 +50389,7 @@ async function bmDialogueSetSide(idx, side, pushHistory = true, opts = {}) {
     return false;
   }
   const same = bmDialogueSideKey(d.sides[idx]) === bmDialogueSideKey(resolved);
+  if (!same && bmAssistantState.ttsActive && bmAudioMediaMeta.kind === "bm_assistant" && bmAudioMediaMeta.studyKey === "dialogue:" + idx) stopBmAssistantTts(false);
   d.sides[idx] = resolved;
   d.synthesis = ""; d.online = ""; d.synthesisOpen = false; d.notice = "";
   if (!opts.preservePicker) { d.changeSide = -1; d.pickerQuery = ""; }
@@ -50552,18 +50582,21 @@ async function bmDialogueSuggestions(kind, query) {
     const catalog = bmDialogueSiCatalog(data);
     const nq = bmAssistantNorm(q);
     let pool = catalog;
-    if (!nq && top && top.bookId) {
+    if (!nq && top && top.kind === "bi12" && top.bookId && top.chapter) {
       const bookName = getBook(top.bookId).name;
       const bookPool = catalog.filter(x => bmAssistantNorm(x.bookLabel) === bmAssistantNorm(bookName));
       if (bookPool.length) pool = bookPool;
-      const refText = bmAssistantNorm(top.title || "");
+      const refText = bmAssistantNorm(top.wholeChapter ? `${bookName} ${top.chapter}` : `${bookName} ${top.chapter}:${top.vSpec || top.verse || ""}`);
+      const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const refRe = refText ? new RegExp(`(?:^| )${escapeRe(refText)}(?= |$)`) : null;
+      const chapterRe = top.chapter ? new RegExp(`(?:^| )${escapeRe(bmAssistantNorm(bookName))} ${top.chapter}(?= |$)`) : null;
       const ranked = pool.map(x => {
         const titleTerms = bmDialogueTermMap(x.display);
         let score = 0;
         titleTerms.forEach((_v, stem) => { if (topTerms.has(stem)) score += 16; });
         const contentNorm = bmAssistantNorm(String(x.content || "").slice(0, 12000));
-        if (refText && contentNorm.includes(refText)) score += 55;
-        else if (top.chapter && contentNorm.includes(bmAssistantNorm(`${bookName} ${top.chapter}:`))) score += 24;
+        if (refRe && refRe.test(contentNorm)) score += 55;
+        else if (chapterRe && chapterRe.test(contentNorm)) score += 24;
         if (String(x.content || "").length >= 300) score += 6;
         return { x, score };
       }).filter(y => y.score > 6).sort((x, y) => y.score - x.score).slice(0, 3);
@@ -50762,6 +50795,9 @@ async function bmDialogueGroq() {
   const d = bmDialogueState(); const [a, b] = d.sides;
   if (!a || !b || d.busy || !bmAssistantEnabled() || !bmOnlineReady()) return;
   const pairKey = bmDialogueSideKey(a) + "||" + bmDialogueSideKey(b);
+  const groqToken = d.groqToken = (d.groqToken || 0) + 1;
+  const groqProvider = bmOnlineProvider();
+  const groqStale = () => groqToken !== d.groqToken || !bmAssistantEnabled() || !bmOnlineReady() || bmOnlineProvider() !== groqProvider;
   d.busy = true; d.online = "";
   renderBmDialogue();
   try {
@@ -50769,7 +50805,7 @@ async function bmDialogueGroq() {
       dialogue: { aTitle: a.title, aText: bmDialogueCutSide(a, b), bTitle: b.title, bText: bmDialogueCutSide(b, a) }
     });
     // Chiuso Dialogo (o coppia cambiata) a chiamata in corso: niente scritture.
-    if (!d.open || pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
+    if (groqStale() || !d.open || pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
     if (res && res.aborted) return;
     if (!res || !res.text) {
       const why = res && res.quota ? `Quota gratuita ${bmOnlineProvider() === "gemini" ? "Gemini" : "Groq"} temporaneamente esaurita: BM resta locale, nessun costo.`
@@ -50789,9 +50825,9 @@ async function bmDialogueGroq() {
         const verified = [];
         for (const r of [...new Set(parsed.extra)]) {
           const ref = bmAssistantExtractReference(r);
-          if (!ref || !ref.bookId) continue;
+          if (!ref || !ref.bookId || ref.invalid) continue;
           const fetched = await bmRetrieveRefVerseText(ref, { onlyEdition: "gb:bi12" }).catch(() => null);
-          if (!d.open || pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
+          if (groqStale() || !d.open || pairKey !== bmDialogueSideKey(d.sides[0]) + "||" + bmDialogueSideKey(d.sides[1])) return;
           verified.push(fetched && fetched.text
             ? `• ${fetched.ref} — verificato in bi12: ${fetched.text}`
             : `• ${r} — non confermato in bi12 locale, non citato come fonte.`);
@@ -50812,8 +50848,10 @@ async function bmDialogueGroq() {
       d.online = body;
     }
   } finally {
-    d.busy = false;
-    if (d.open && d.synthesisOpen) renderBmDialogue();
+    if (groqToken === d.groqToken) {
+      d.busy = false;
+      if (d.open && d.synthesisOpen) renderBmDialogue();
+    }
   }
 }
 function bmDialogueBindDivider() {
@@ -50879,66 +50917,98 @@ async function bmDialogueStep(idx, dir) {
       { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
     return;
   }
-  const specNums = bmAssistantVerseSpecNumbers(side.vSpec || "");
+  const specNums = bmAssistantVerseSpecNumbers(side.vSpec || "") || [];
+  const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
+  const chapterNums = chNum => {
+    if (!bible) return [];
+    const ch = getOfflineChapterObjFast(bible, Number(side.bookId), chNum);
+    if (!ch) return [];
+    return [...new Set(bibleCollection(ch.verses).map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0))].sort((a, b) => a - b);
+  };
+  const nums = chapterNums(chapter);
+  const omittedStep = new Set(({
+    40: { 17: [21], 18: [11], 23: [14] },
+    41: { 7: [16], 9: [44, 46], 11: [26], 15: [28] },
+    42: { 17: [36], 23: [17] },
+    43: { 5: [4] },
+    44: { 8: [37], 15: [34], 24: [7], 28: [29] },
+    45: { 16: [24] }
+  }[Number(side.bookId)] || {})[chapter] || []);
+  const gapOnlyOmittedStep = (a, b) => {
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    for (let n = lo + 1; n < hi; n++) if (!omittedStep.has(n)) return false;
+    return true;
+  };
+  const setStepSide = async (chNum, verse, vSpec) => {
+    await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter: chNum, verse, vSpec }, true,
+      { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+  };
   if (specNums.length > 1) {
-    const len = Math.max(...specNums) - Math.min(...specNums) + 1;
-    const minVerse = Math.min(...specNums);
+    // Intervallo: blocco successivo/precedente sui versetti realmente
+    // esistenti in bi12 (salta gli omessi TNM, riduce a fine/inizio capitolo).
+    const minVerse = Math.min(...specNums), maxVerse = Math.max(...specNums);
+    if (nums.length) {
+      const present = specNums.filter(n => nums.includes(n));
+      const count = present.length || specNums.length;
+      const candidates = dir > 0 ? nums.filter(n => n > maxVerse).slice(0, count) : nums.filter(n => n < minVerse).slice(-count);
+      if (!candidates.length) { d.notice = dir > 0 ? "Fine del capitolo." : "Inizio del capitolo."; renderBmDialogue(); return; }
+      if (!gapOnlyOmittedStep(dir > 0 ? maxVerse : minVerse, dir > 0 ? candidates[0] : candidates[candidates.length - 1])) {
+        d.notice = "bi12 parziale su questo passo: versetti mancanti, non salto il buco."; renderBmDialogue(); return;
+      }
+      const start = candidates[0], end = candidates[candidates.length - 1];
+      await setStepSide(chapter, start, end > start ? `${start}-${end}` : String(start));
+      return;
+    }
+    const len = maxVerse - minVerse + 1;
     let start = minVerse + dir * len;
     if (start < 1) {
       if (minVerse <= 1) { d.notice = "Inizio del capitolo."; renderBmDialogue(); return; }
-      // Indietro vicino all'inizio: riduci il segmento ai versetti prima
-      // dell'intervallo (14:2-4 ◂ = 1), senza saltare il versetto 1.
       start = 1;
       const endBack = minVerse - 1;
-      await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter, verse: start, vSpec: endBack > start ? `${start}-${endBack}` : String(start) }, true,
-        { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+      await setStepSide(chapter, start, endBack > start ? `${start}-${endBack}` : String(start));
       return;
     }
-    // Fine capitolo: riduci l'ultimo segmento ai versetti esistenti
-    // (14:3-5 ▸ = 6-7), mai un falso «bi12 parziale».
-    const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
-    const chObj = bible ? getOfflineChapterObjFast(bible, Number(side.bookId), chapter) : null;
-    const nums = chObj ? bibleCollection(chObj.verses).map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0) : [];
-    let end = start + len - 1;
-    if (nums.length) {
-      const maxVerse = Math.max(...nums);
-      if (start > maxVerse) { d.notice = "Fine del capitolo."; renderBmDialogue(); return; }
-      end = Math.min(end, maxVerse);
-    }
-    await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter, verse: start, vSpec: end > start ? `${start}-${end}` : String(start) }, true,
-      { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+    const end = start + len - 1;
+    await setStepSide(chapter, start, end > start ? `${start}-${end}` : String(start));
     return;
   }
-  let verse = (Number(side.verse) || 1) + dir;
-  const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
-  const chapterVerses = chNum => {
-    if (!bible) return [];
-    const ch = getOfflineChapterObjFast(bible, Number(side.bookId), chNum);
-    return ch ? bibleCollection(ch.verses) : [];
-  };
+  // Singolo versetto: avanza/arretrate sul versetto esistente in bi12
+  // (Giovanni 5:3 ▸ = 5:5, 5:5 ◂ = 5:3; mai incastrato su un omesso).
+  const current = Number(side.verse) || specNums[0] || 1;
+  if (nums.length) {
+    const candidate = dir > 0 ? nums.find(n => n > current) : [...nums].reverse().find(n => n < current);
+    if (candidate) {
+      if (!gapOnlyOmittedStep(current, candidate)) {
+        d.notice = "bi12 parziale su questo passo: versetto successivo non disponibile, non salto il buco."; renderBmDialogue(); return;
+      }
+      await setStepSide(chapter, candidate, String(candidate)); return;
+    }
+    if (dir > 0) {
+      if (chapter >= getBook(side.bookId).ch) { d.notice = "Fine del libro."; renderBmDialogue(); return; }
+      const nextNums = chapterNums(chapter + 1);
+      if (!nextNums.length || nextNums[0] !== 1) { d.notice = "Capitolo successivo non disponibile o parziale nella bi12 importata."; renderBmDialogue(); return; }
+      await setStepSide(chapter + 1, nextNums[0], String(nextNums[0]));
+      return;
+    }
+    if (chapter <= 1) { d.notice = "Inizio del libro."; renderBmDialogue(); return; }
+    const prevNums = chapterNums(chapter - 1);
+    if (!prevNums.length) { d.notice = "Capitolo precedente non disponibile nella bi12 importata."; renderBmDialogue(); return; }
+    const prevVerse = prevNums[prevNums.length - 1];
+    await setStepSide(chapter - 1, prevVerse, String(prevVerse));
+    return;
+  }
+  let verse = current + dir;
   if (verse < 1) {
     if (chapter <= 1) { d.notice = "Inizio del libro."; renderBmDialogue(); return; }
-    const prevVerses = chapterVerses(chapter - 1);
-    const nums = prevVerses.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0);
-    if (!nums.length) { d.notice = "Capitolo precedente non disponibile nella bi12 importata."; renderBmDialogue(); return; }
-    chapter -= 1; verse = Math.max(...nums);
-  } else if (dir > 0) {
-    const curVerses = chapterVerses(chapter);
-    const nums = curVerses.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0);
-    if (nums.length && verse > Math.max(...nums)) {
-      if (!chapterVerses(chapter + 1).length) {
-        d.notice = chapter >= getBook(side.bookId).ch ? "Fine del libro." : "Capitolo successivo non disponibile nella bi12 importata.";
-        renderBmDialogue(); return;
-      }
-      chapter += 1; verse = 1;
-    }
+    chapter -= 1; verse = 1;
   }
-  await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter, verse, vSpec: String(verse) }, true,
-    { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+  await setStepSide(chapter, verse, String(verse));
 }
 function bmDialogueHistoryBack(idx) {
   const d = bmDialogueState();
   if (d.histIdx[idx] <= 0) return;
+  if (d.busy) { d.groqToken = (d.groqToken || 0) + 1; d.busy = false; abortBmOnlineRequest(); }
+  if (bmAssistantState.ttsActive && bmAudioMediaMeta.kind === "bm_assistant" && bmAudioMediaMeta.studyKey === "dialogue:" + idx) stopBmAssistantTts(false);
   d.sideToken[idx]++;
   bmDialogueSaveScrolls();
   d.histIdx[idx]--;
@@ -51007,7 +51077,8 @@ async function bmDialogueHandleClick(ev) {
     const ref = typeof parseRefStringToTarget === "function" ? parseRefStringToTarget(refText, false, "it") : bmAssistantExtractReference(refText);
     if (ref && ref.bookId) {
       if (target && target.kind === "bi12" && Number(target.bookId) === Number(ref.bookId) && Number(target.chapter) === Number(ref.chapter)
-        && String(target.vSpec || target.verse || "") === String(ref.vSpec || ref.verse || "")) return;
+        && Boolean(target.wholeChapter) === !ref.vSpec
+        && String(target.wholeChapter ? "" : (target.vSpec || target.verse || "")) === String(ref.vSpec || "")) return;
       await bmDialogueSetSide(targetIdx, { kind: "bi12", title: refText, text: "", ...ref }, true,
         { preserveSplit: true, preservePicker: d.changeSide === fromIdx, keepIfMissing: true });
     }
