@@ -8001,9 +8001,11 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-text { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:11px 12px; font-size:var(--font-size-verse,16px); line-height:1.58; white-space:pre-wrap; overflow-wrap:anywhere; }
     .bm-dialogue-text u.bm-dialogue-common { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; text-decoration-color:currentColor; }
     .bm-dialogue-text u.bm-dialogue-bridge { text-decoration:underline dotted; text-decoration-thickness:2px; text-underline-offset:3px; }
-    .bm-dialogue-divider { flex-shrink:0; display:flex; align-items:center; justify-content:center; gap:8px; padding:6px 10px 2px; touch-action:none; cursor:ns-resize; user-select:none; -webkit-user-select:none; }
-    .bm-dialogue-divider::before,.bm-dialogue-divider::after { content:""; flex:1; height:1px; background:var(--border-color); }
-    .bm-dialogue-divider .bm-assistant-action { min-height:30px; padding:3px 12px; font-size:12px; white-space:nowrap; }
+    .bm-dialogue-text u.bm-dialogue-diff-top { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; text-decoration-color:#f5b942; }
+    .bm-dialogue-text u.bm-dialogue-diff-bottom { text-decoration:underline dashed; text-decoration-thickness:2px; text-underline-offset:3px; text-decoration-color:var(--primary-light); }
+    .bm-dialogue-divider { flex-shrink:0; display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:6px; padding:6px 10px 2px; touch-action:none; cursor:ns-resize; user-select:none; -webkit-user-select:none; }
+    .bm-dialogue-divider::before,.bm-dialogue-divider::after { content:""; flex:1 1 12px; min-width:12px; height:1px; background:var(--border-color); }
+    .bm-dialogue-divider .bm-assistant-action { min-height:32px; padding:3px 10px; font-size:12px; white-space:nowrap; }
     .bm-dialogue-picker { flex-shrink:0; padding:9px 10px; border-top:1px solid var(--border-color); }
     .bm-dialogue-source-pills { display:flex; gap:6px; overflow-x:auto; scrollbar-width:none; padding-bottom:2px; }
     .bm-dialogue-source-pills::-webkit-scrollbar { display:none; }
@@ -8023,6 +8025,8 @@ body.oled-mode .pub-ref-badge {
     body.bm-paper-on .bm-dialogue-picker input::placeholder { color:#5c4a38; opacity:1; }
     body.bm-paper-on .bm-dialogue-notice { background:#fff3cd; border-color:#c99a2e; color:#3a2a00; }
     body.bm-paper-on .bm-dialogue-message { color:#5c4a38; }
+    body.bm-paper-on .bm-dialogue-text u.bm-dialogue-diff-top { text-decoration-color:#9a5b00; }
+    body.bm-paper-on .bm-dialogue-text u.bm-dialogue-diff-bottom { text-decoration-color:#0f5f7a; }
     body.oled-mode:not(.bm-paper-on) .bm-dialogue-side { background:#060606; }
     /* Tastiera su Cambia lato sotto: sopra resta solo l'intestazione. */
     #bmAssistantModal.dialogue-kb-bottom .bm-dialogue-side-wrap.is-top :is(.bm-dialogue-text,.bm-dialogue-actions,.bm-dialogue-picker) { display:none; }
@@ -44545,7 +44549,7 @@ function bmAssistantEnabled() {
 function bmDialogueState() {
   if (!bmAssistantState.dialogue) bmAssistantState.dialogue = {
     view: "chat", only: false, open: false, returnPending: false,
-    sides: [null, null], split: 38, commonOn: false,
+    sides: [null, null], split: 38, highlightMode: "off",
     synthesisOpen: false, synthesis: "", online: "", busy: false,
     history: [[], []], histIdx: [-1, -1], pointer: null,
     changeSide: -1, changeKind: "insight", suggestions: [], message: "", pickerQuery: "",
@@ -45459,7 +45463,7 @@ function removeBmAssistantDom() {
   bmAssistantState.fabVisible = false;
   bmAssistantState.returnPending = false;
   const d = bmAssistantState.dialogue;
-  if (d) { d.open = false; d.returnPending = false; d.view = "chat"; d.only = false; d.synthesisOpen = false; d.changeSide = -1; }
+  if (d) { d.open = false; d.returnPending = false; d.view = "chat"; d.only = false; d.synthesisOpen = false; d.changeSide = -1; d.highlightMode = "off"; }
   ["bmAssistantHeaderBtn", "bmAssistantFab", "bmAssistantModal", "bmAssistantReturnBar"].forEach(id => document.getElementById(id)?.remove());
 }
 function bmDialogueLive() {
@@ -45686,6 +45690,7 @@ function closeBmAssistantModal() {
   bmAssistantState.returnPending = false;
   bmDialogueState().returnPending = false;
   bmDialogueState().open = false;
+  bmDialogueState().highlightMode = "off";
   syncBmAssistantReturnBar();
   const modal = document.getElementById("bmAssistantModal");
   if (modal) { modal.classList.remove("is-kb-open", "is-open"); modal.setAttribute("aria-modal", "false"); }
@@ -49792,7 +49797,7 @@ async function submitBmAssistantText(rawText, source = "text") {
 // Fonti v1 solo Bibbia bi12 / Perspicacia / Tutta la Scrittura, sempre
 // esplicite. Niente chip, niente appunti personali, niente drag finestra.
 // ============================================================================
-const BM_DIALOGUE_GENERIC = new Set(["uomo","uomini","giorno","giorni","parola","parole","terra","dio","signore","cosa","cose","tempo","volta","volte","modo","parte","nome","popolo","casa","anno","anni","vita","morte","mano","mani","occhio","occhi","cuore","spirito"]);
+const BM_DIALOGUE_GENERIC = new Set(["uomo","uomini","giorno","giorni","parola","parole","terra","dio","signore","cosa","cose","tempo","volta","volte","modo","parte","nome","popolo","casa","anno","anni","vita","morte","mano","mani","occhio","occhi","cuore","spirito","anche","molto","cosi","sempre","ancora","gia","piu","meno","infatti","dunque","quindi","pero","tuttavia"]);
 const bmDialogueInsightNormCache = { entries: null, norms: [] };
 const bmDialogueSiCatalogCache = { data: null, catalog: [] };
 function bmDialogueKindLabel(kind) {
@@ -49967,24 +49972,61 @@ async function bmDialogueResolveSide(side) {
   }
   return out;
 }
-function bmDialogueTermMap(text) {
+function bmDialogueTermMap(text, includeGeneric) {
   const map = new Map();
-  String(text || "").split(/\s+/).forEach(raw => {
+  const source = String(text || "");
+  // Stessa tokenizzazione dell'evidenziazione: componenti separate per
+  // trattini/barre, numeri e riferimenti (11:3) mai termini sottolineabili.
+  for (const match of source.matchAll(/[\p{L}][\p{L}\p{N}'’]*/gu)) {
+    const raw = match[0];
     const n = bmAssistantNorm(raw);
-    if (!n || n.length < 3 || BM_ASSISTANT_STOPWORDS.has(n) || BM_DIALOGUE_GENERIC.has(n) || /^\d+$/.test(n)) return;
+    const generic = BM_DIALOGUE_GENERIC.has(n);
+    if (!n || n.length < 3 || BM_ASSISTANT_STOPWORDS.has(n) || (generic && !includeGeneric)) continue;
     const stem = bmDialogueStem(n);
-    if (stem.length < 3) return;
-    const shown = raw.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}'’]+$/gu, "").toLowerCase() || n;
-    const cur = map.get(stem) || { stem, word: shown, tf: 0 };
-    cur.tf++; map.set(stem, cur);
-  });
+    if (stem.length < 3) continue;
+    const shown = raw.toLowerCase() || n;
+    const cur = map.get(stem) || { stem, word: shown, tf: 0, tfContent: 0, proper: 0, generic };
+    cur.tf++; if (!generic) cur.tfContent++;
+    cur.generic = cur.generic && generic;
+    const before = source.slice(Math.max(0, match.index - 4), match.index).trimEnd();
+    if (/^\p{Lu}/u.test(raw) && before && !/[.!?;:\n]$/.test(before)) cur.proper++;
+    map.set(stem, cur);
+  }
   return map;
 }
 function bmDialogueAnalysis(a, b) {
-  if (!a || !b || !a.text || !b.text) return { common: [], bridges: [], crossRefs: [] };
-  const ma = bmDialogueTermMap(a.text), mb = bmDialogueTermMap(b.text);
-  const common = [...ma.values()].filter(x => mb.has(x.stem))
-    .sort((x, y) => (mb.get(y.stem).tf + y.tf) - (mb.get(x.stem).tf + x.tf)).slice(0, 24);
+  if (!a || !b || !a.text || !b.text) return { common: [], bridges: [], crossRefs: [], diffA: [], diffB: [], diffCappedA: false, diffCappedB: false };
+  const ma = bmDialogueTermMap(a.text, true), mb = bmDialogueTermMap(b.text, true);
+  const common = [...ma.values()].filter(x => !x.generic && mb.has(x.stem) && !mb.get(x.stem).generic)
+    .sort((x, y) => (mb.get(y.stem).tfContent + y.tfContent) - (mb.get(x.stem).tfContent + x.tfContent)).slice(0, 24);
+  // Differenze: termini presenti in un solo lato. Fra testi quasi identici
+  // (Salmo 14 / 53) si mostrano tutti; fra testi molto diversi si scelgono
+  // solo le differenze principali, altrimenti sarebbe un muro sottolineato.
+  const onlyA = [...ma.values()].filter(x => !mb.has(x.stem));
+  const onlyB = [...mb.values()].filter(x => !ma.has(x.stem));
+  const distinctA = [...ma.values()].filter(x => !x.generic).length;
+  const distinctB = [...mb.values()].filter(x => !x.generic).length;
+  const commonDistinct = [...ma.values()].filter(x => !x.generic && mb.has(x.stem) && !mb.get(x.stem).generic).length;
+  const similarity = commonDistinct / Math.max(1, Math.min(distinctA, distinctB));
+  const cappedFor = list => {
+    const occurrences = list.reduce((sum, x) => sum + x.tf, 0);
+    return list.length > 70 || occurrences > 80 || (similarity < 0.4 && (list.length > 20 || occurrences > 40));
+  };
+  const diffCappedA = cappedFor(onlyA), diffCappedB = cappedFor(onlyB);
+  const selectDiff = (list, capped) => {
+    if (!capped) return list;
+    const ranked = [...list].sort((x, y) =>
+      (Math.log1p(y.tf) * 2 + Math.min(y.word.length, 12) / 4 + (y.proper ? 1.2 : 0) - (y.generic ? 1.5 : 0)) -
+      (Math.log1p(x.tf) * 2 + Math.min(x.word.length, 12) / 4 + (x.proper ? 1.2 : 0) - (x.generic ? 1.5 : 0)));
+    const picked = []; let marks = 0;
+    for (const x of ranked) {
+      if (picked.length >= 20) break;
+      const cost = Math.min(x.tf, 3);
+      if (picked.length >= 8 && marks + cost > 40) continue;
+      picked.push(x); marks += cost;
+    }
+    return picked;
+  };
   const normA = bmAssistantNorm(a.text), normB = bmAssistantNorm(b.text);
   const bridges = BM_BI12_LEXICON_BRIDGES.filter(br => {
     const all = [...(br.triggers || []), ...(br.bi12Phrases || [])];
@@ -49995,9 +50037,15 @@ function bmDialogueAnalysis(a, b) {
     ...refsOf(b.text).filter(r => bmAssistantNorm(r) === bmAssistantNorm(a.title)),
     ...refsOf(a.text).filter(r => bmAssistantNorm(r) === bmAssistantNorm(b.title))
   ])].slice(0, 8);
-  return { common, bridges, crossRefs };
+  return { common, bridges, crossRefs, diffA: selectDiff(onlyA, diffCappedA), diffB: selectDiff(onlyB, diffCappedB), diffCappedA, diffCappedB };
 }
-function bmDialogueTextHtml(side, other, analysis) {
+function bmDialogueMarkPlainSegments(html, mark) {
+  // Mai sottolineare dentro badge cliccabili (versetti, rinvii, pubblicazioni):
+  // i link devono restare nettamente distinti dalle evidenziazioni.
+  return html.replace(/(<span\b[^>]*\bclass="[^"]*\b(?:tag-badge|bm-ins-ref-badge|pub-ref-badge)\b[^"]*"[^>]*>[^<]*<\/span>|<[^>]+>)|([^<]+)/g,
+    (_m, protectedHtml, seg) => protectedHtml || mark(seg));
+}
+function bmDialogueTextHtml(side, other, analysis, idx) {
   if (side.choices && side.choices.length) {
     return `<div>Questa voce rimanda a più voci. Scegli tu:</div><div class="bm-dialogue-suggestions">${side.choices.map(c =>
       `<button type="button" class="bm-assistant-action" data-dialogue-act="choice" data-idx="${c.idx}">📚 ${escapeHtml(c.title)}</button>`).join("")}</div>`;
@@ -50010,7 +50058,39 @@ function bmDialogueTextHtml(side, other, analysis) {
     html = applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), side.bookId || null, "it", { liveCitation: true, livePub: true });
   }
   const d = bmDialogueState();
-  if (!d.commonOn || !other || !other.text) return html;
+  if (d.highlightMode === "off" || !other || !other.text) return html;
+  if (d.highlightMode === "diff") {
+    const selected = new Set(((analysis && (idx ? analysis.diffB : analysis.diffA)) || []).map(x => x.stem));
+    if (!selected.size) return html;
+    const cls = idx ? "bm-dialogue-diff-bottom" : "bm-dialogue-diff-top";
+    const counts = new Map();
+    const isFiller = word => {
+      const n = bmAssistantNorm(word);
+      return n.length < 3 || n.split(" ").every(w => BM_ASSISTANT_STOPWORDS.has(w) || BM_DIALOGUE_GENERIC.has(w) || w.length < 3);
+    };
+    return bmDialogueMarkPlainSegments(html, seg => {
+      const parts = seg.match(/[\p{L}][\p{L}\p{N}'’]*|\s+|[^\p{L}\s]+/gu) || [];
+      let out = "", run = "", pending = "";
+      const flush = () => { if (run) out += '<u class="' + cls + '">' + run + "</u>"; run = ""; };
+      parts.forEach(part => {
+        if (!/^[\p{L}]/u.test(part)) { if (run) pending += part; else out += part; return; }
+        const stem = bmDialogueStem(part);
+        const eligible = selected.has(stem) && (!(analysis && (idx ? analysis.diffCappedB : analysis.diffCappedA)) || (counts.get(stem) || 0) < 3);
+        if (eligible) {
+          counts.set(stem, (counts.get(stem) || 0) + 1);
+          const joins = run && pending.length <= 28 && !/[.!?;:,\n\d\[\](){}—–-]/.test(pending);
+          if (joins) run += pending + part;
+          else { flush(); out += pending; run = part; }
+          pending = "";
+        } else if (run && isFiller(part)) {
+          pending += part;
+        } else {
+          flush(); out += pending + part; pending = "";
+        }
+      });
+      flush(); return out + pending;
+    });
+  }
   const commonStems = new Set((analysis ? analysis.common : []).map(x => x.stem));
   const normSide = bmAssistantNorm(side.text), normOther = bmAssistantNorm(other.text);
   // Ponte = un lato può avere il trigger (croce) e l'altro la resa bi12
@@ -50021,10 +50101,7 @@ function bmDialogueTextHtml(side, other, analysis) {
   }).flatMap(br => [...(br.triggers || []), ...(br.bi12Phrases || [])])
     .filter(p => normSide.includes(bmAssistantNorm(p)))
     .sort((x, y) => y.length - x.length);
-  // Mai sottolineare dentro badge cliccabili (versetti, rinvii, pubblicazioni):
-  // i link devono restare nettamente distinti dalle parole comuni.
-  return html.replace(/(<span\b[^>]*\bclass="[^"]*\b(?:tag-badge|bm-ins-ref-badge|pub-ref-badge)\b[^"]*"[^>]*>[^<]*<\/span>|<[^>]+>)|([^<]+)/g, (_m, protectedHtml, seg) => {
-    if (protectedHtml) return protectedHtml;
+  return bmDialogueMarkPlainSegments(html, seg => {
     let out = seg;
     bridgePhrases.forEach(p => {
       // Frasi ponte senza accenti (benignita, aldila): regex accent-insensitive
@@ -50090,7 +50167,7 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
       </div>
       ${picker}
     </div>
-    <div class="bm-dialogue-text" data-dialogue-text="${idx}">${bmDialogueTextHtml(side, other, analysis)}</div>
+    <div class="bm-dialogue-text" data-dialogue-text="${idx}">${bmDialogueTextHtml(side, other, analysis, idx)}</div>
   </section>`;
 }
 function bmDialogueSaveScrolls() {
@@ -50132,7 +50209,8 @@ function renderBmDialogue() {
     ${d.notice ? `<div class="bm-dialogue-notice" role="status">${escapeHtml(d.notice)}</div>` : ""}
     <div class="bm-dialogue-divider" id="bmDialogueDivider" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="18" aria-valuemax="82" aria-valuenow="${Math.round(d.split)}" aria-label="Divisore: trascina o usa frecce su e giù per dare più spazio sopra o sotto">
       <button type="button" class="bm-assistant-action" data-dialogue-act="synthesis" ${a && b && a.text && b.text ? "" : "disabled"}>Sintesi</button>
-      <button type="button" class="bm-assistant-action${d.commonOn ? " is-active" : ""}" data-dialogue-act="common" aria-pressed="${d.commonOn}" title="Sottolineato = parola in comune">Parole comuni</button>
+      <button type="button" class="bm-assistant-action${d.highlightMode === "common" ? " is-active" : ""}" data-dialogue-act="common" aria-pressed="${d.highlightMode === "common"}" aria-label="Parole comuni: sottolinea le parole in comune" title="Sottolineato = parola in comune" ${a && b && a.text && b.text ? "" : "disabled"}>Parole comuni</button>
+      <button type="button" class="bm-assistant-action${d.highlightMode === "diff" ? " is-active" : ""}" data-dialogue-act="diff" aria-pressed="${d.highlightMode === "diff"}" aria-label="Differenze: sottolinea solo sopra in ambra e solo sotto in azzurro tratteggiato" title="Sottolineato = solo sopra (ambra) o solo sotto (azzurro tratteggiato)" ${a && b && a.text && b.text ? "" : "disabled"}>Differenze</button>
     </div>
     <div class="bm-dialogue-side-wrap is-bottom" style="flex:${100 - d.split} 1 0">${bmDialogueSideHtml(b, 1, a, analysis)}</div>
   </div>`;
@@ -50848,7 +50926,11 @@ async function bmDialogueHandleClick(ev) {
   const act = btn.getAttribute("data-dialogue-act");
   const idx = Number(btn.getAttribute("data-side") || 0);
   const side = d.sides[idx];
-  if (act === "common") { d.commonOn = !d.commonOn; renderBmDialogue(); }
+  if (act === "common" || act === "diff") {
+    d.highlightMode = d.highlightMode === act ? "off" : act;
+    renderBmDialogue();
+    document.querySelector(`[data-dialogue-act="${act}"]`)?.focus({ preventScroll: true });
+  }
   else if (act === "synthesis") { d.synthesis = bmDialogueLocalSynthesis(); d.synthesisOpen = true; renderBmDialogue(); }
   else if (act === "back-texts") { d.synthesisOpen = false; renderBmDialogue(); }
   else if (act === "groq") await bmDialogueGroq();
