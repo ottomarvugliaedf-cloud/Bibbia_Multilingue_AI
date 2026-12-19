@@ -21466,7 +21466,7 @@ const SI_ABBR_MAP = {
   "abd": 31, "giona": 32, "gio": 32, "gna": 32, "mic": 33, "naum": 34, "na": 34,
   "abac": 35, "aba": 35, "sof": 36, "agg": 37, "ag": 37, "zacc": 38, "zac": 38,
   "mal": 39, "matt": 40, "mat": 40, "mt": 40, "mar": 41, "mr": 41, "luca": 42, "luc": 42, "lu": 42,
-  "giov": 43, "gv": 43, "atti": 44, "at": 44, "rom": 45, "ro": 45, "1cor": 46, "1co": 46,
+  "giov": 43, "gv": 43, "atti": 44, "attidegliapostoli": 44, "at": 44, "rom": 45, "ro": 45, "1cor": 46, "1co": 46,
   "2cor": 47, "2co": 47, "gal": 48, "efes": 49, "efe": 49, "ef": 49, "fil": 50, "flp": 50,
   "col": 51, "1tess": 52, "1ts": 52, "2tess": 53, "2ts": 53, "1tim": 54, "1tm": 54,
   "2tim": 55, "2tm": 55, "tito": 56, "tit": 56, "filem": 57, "flm": 57,
@@ -21525,7 +21525,7 @@ const BM_BIBLE_REF_REGEXES = (() => {
   const NOT_CH_OR_CROSS = String.raw`(?!\d{1,3}\s*:|\d{1,3}(?:[a-z](?![A-Za-zÀ-ÖØ-öø-ÿ]))?\s*[–-]\s*\d{1,3}\s*:|\d{1,3}(?:,\d{3}|[ \t\u00A0\u202F]+\d{3})(?!\d))`;
   const VSPEC = String.raw`(?:` + VTOK + String.raw`\s*[–-]\s*` + NUM + String.raw`:` + VTOK +
     `|` + VTOK + String.raw`(?:\s*[–-]\s*` + VTOK + String.raw`(?!\s*:))?(?:\s*,\s*` + NOT_CH_OR_CROSS + VTOK + String.raw`(?:\s*[–-]\s*` + VTOK + String.raw`(?!\s*:))?)*)`;
-  const BOOK = String.raw`([1-3]\s*)?((?:(?:El|O)\s+)?[A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}(?:\s+(?:dei|di|of|de|dos)\s+(?:los\s+)?[A-Za-zÀ-ÖØ-öø-ÿ]{1,18})?)`;
+  const BOOK = String.raw`([1-3]\s*)?((?:Atti\s+[Dd]egli\s+[Aa]postoli)|(?:(?:El|O)\s+)?[A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}(?:\s+(?:dei|di|of|de|dos)\s+(?:los\s+)?[A-Za-zÀ-ÖØ-öø-ÿ]{1,18})?)`;
   const HEAD_BOOK = BOOK + String.raw`\.?\s+(` + NUM + String.raw`)(?:(?::(` + VSPEC + String.raw`))|(?:\s*[–-]\s*(` + VTOK + String.raw`)(?!\s*:)))?`;
   const HEAD_IMPLICIT = String.raw`(` + NUM + String.raw`):(` + VSPEC + String.raw`)`;
   const TAIL_ITEM = String.raw`\s*[;,]\s*(?![1-3]?\s*[A-Za-zÀ-ÖØ-öø-ÿ]{2})` + VTOK +
@@ -21627,13 +21627,25 @@ function resolveAmbiguousEsBookId(langHint = "") {
 // Parser puro di citazioni bibliche (condiviso tra formatNoteLinks() e bpCitedRefs() senza overhead HTML)
 function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, langHint = "") {
   if (!plainSegment) return "";
+  // Forma compatta dopo parola di cornice ignota ("Vedi 1Pt 2:24",
+  // "Cfr. 2Cor. 5:17"): separa ordinale e libro così il parser canonico
+  // e il recupero qui sotto possono riconoscerli. Cornice-libro noto intatta.
+  const segment = String(plainSegment).replace(
+    /(^|[^\p{L}\p{N}])([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?)\s+([1-3])(?=[A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?\s+\d{1,3}(?::|\b))/gu,
+    (match, prefix, frame, ordinal) => {
+      const frameKey = normalizeForSearch(frame).replace(/[^a-z0-9]/g, "");
+      return (SI_ABBR_MAP[frameKey] || BM_BOOK_BY_NORM_NAME.get(frameKey))
+        ? match : `${prefix}${frame} ${ordinal} `;
+    }
+  );
   BM_BIBLE_CHAIN_RE.lastIndex = 0;
-  return plainSegment.replace(BM_BIBLE_CHAIN_RE, (fullMatch, prefix, numPrefix, wordPart, chWithBook, vListWithBook, rangeEndNoColonWithBook, chImplicit, vListImplicit, tailPart, matchOffset, wholeStr) => {
+  return segment.replace(BM_BIBLE_CHAIN_RE, (fullMatch, prefix, numPrefix, wordPart, chWithBook, vListWithBook, rangeEndNoColonWithBook, chImplicit, vListImplicit, tailPart, matchOffset, wholeStr) => {
     const pfx = prefix || "";
     const coreMatch = fullMatch.slice(pfx.length);
     const coreOffset = matchOffset + pfx.length;
 
     let bId = null;
+    let recoveredOrdinal = "";
     let firstCh = "";
     let firstVList = "";
     let firstRangeEndNoColon = "";
@@ -21641,8 +21653,6 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
     if (wordPart) {
       const key = normalizeForSearch((numPrefix || "") + wordPart).replace(/\s+/g, "");
       const isPtJob = !numPrefix && /^j[óò]$/i.test(String(wordPart || "").trim());
-      // Evita falsi positivi in prosa IT/EN/ES/PT (es. "La 2", "Le 12", "Da 20", "Os 12", "Na 1ª", "He 10"): per le sigle brevi ambigue richiede ":versetto" esplicito
-      if (!isPtJob && BM_REQUIRE_COLON_SHORT_BOOKS.has(key) && !vListWithBook) return fullMatch;
       if (isPtJob) {
         bId = 18;
       } else if (key === "es") {
@@ -21650,7 +21660,50 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
       } else {
         bId = SI_ABBR_MAP[key] || BM_BOOK_BY_NORM_NAME.get(key);
       }
-      if (!bId) return fullMatch;
+      if (!numPrefix) {
+        // "Vedi/Cfr./In 1 Pietro 2:24" (anche compatto "1Pt"): la parola di
+        // cornice ha consumato l'ordinale come suo capitolo; recuperalo dal
+        // testo immediatamente precedente, senza sopprimere libri legittimi
+        // capitolo-solo seguiti da un altro riferimento ("Salmi 1 Giovanni…"
+        // resta Salmi 1 + Giovanni, "Vedi 1 Giovanni…" è 1 Giovanni).
+        const preceding = wholeStr.slice(0, matchOffset)
+          .match(/(?:^|[^\p{L}\p{N}])([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?)\s+([1-3])$/u);
+        if (preceding) {
+          const frameKey = normalizeForSearch(preceding[1]).replace(/[^a-z0-9]/g, "");
+          const frameKnown = Boolean(SI_ABBR_MAP[frameKey] || BM_BOOK_BY_NORM_NAME.get(frameKey));
+          if (!bId || !frameKnown) {
+            const recoveredKey = preceding[2] + key;
+            const recoveredId = SI_ABBR_MAP[recoveredKey] || BM_BOOK_BY_NORM_NAME.get(recoveredKey);
+            if (recoveredId) { bId = recoveredId; recoveredOrdinal = preceding[2]; }
+          }
+        }
+      }
+      // Evita falsi positivi in prosa IT/EN/ES/PT (es. "La 2", "Le 12", "Da 20", "Os 12", "Na 1ª", "He 10"): per le sigle brevi ambigue richiede ":versetto" esplicito
+      if (!isPtJob && !recoveredOrdinal && BM_REQUIRE_COLON_SHORT_BOOKS.has(key) && !vListWithBook) return fullMatch;
+      if (!bId) {
+        // Parola di cornice ignota + ordinale di un libro numerato valido che
+        // segue: restituisci solo la cornice, l'ordinale rientra nell'etichetta
+        // del riferimento successivo tramite recoveredOrdinal.
+        if (!numPrefix && /^[1-3]$/.test(chWithBook || "") && !vListWithBook && !rangeEndNoColonWithBook && !tailPart) {
+          const next = wholeStr.slice(coreOffset + coreMatch.length)
+            .match(/^\s*([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+(\d{1,3})(?::(\d{1,3}))?/);
+          if (next) {
+            const nextKey = normalizeForSearch(chWithBook + next[1]).replace(/\s+/g, "");
+            const nextId = SI_ABBR_MAP[nextKey] || BM_BOOK_BY_NORM_NAME.get(nextKey);
+            if (nextId) {
+              const nextBook = getBook(nextId);
+              const nextCh = Number(next[2]);
+              const nextVerse = next[3] ? Number(next[3]) : 0;
+              const validNext = nextBook.ch === 1
+                ? (nextVerse ? nextCh === 1 && nextVerse <= (BM_SINGLE_CH_MAX_VERSE[nextId] || 25)
+                             : nextCh >= 1 && nextCh <= (BM_SINGLE_CH_MAX_VERSE[nextId] || 25))
+                : nextCh >= 1 && nextCh <= nextBook.ch && nextVerse <= 176;
+              if (validNext) return pfx + coreMatch.replace(/\s+[1-3]$/, "");
+            }
+          }
+        }
+        return fullMatch;
+      }
       firstCh = chWithBook;
       firstVList = vListWithBook || "";
       firstRangeEndNoColon = rangeEndNoColonWithBook ? rangeEndNoColonWithBook.replace(/\D/g, "") : "";
@@ -21701,7 +21754,7 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
     }
 
     let curCh = isSingleChBook ? "1" : firstCh;
-    const firstToken = coreMatch.slice(0, headEndIdx);
+    const firstToken = (recoveredOrdinal ? recoveredOrdinal + " " : "") + coreMatch.slice(0, headEndIdx);
     const singleChSpec = firstVList || (firstRangeEndNoColon ? `${firstCh}-${firstRangeEndNoColon}` : firstCh);
     const firstRef = isSingleChBook
       ? `${bookName} 1:${singleChSpec}`
@@ -22973,6 +23026,7 @@ function openDialogModal(bodyHtml, keepPendingBackup = false, ownerOpts = null) 
   const modal = document.getElementById("myReadModal");
   const body = document.getElementById("myReadModalBody");
   if (!modal || !body) return false;
+  if (typeof bmDialogueSettleConfirm === "function") bmDialogueSettleConfirm(false);
   if (bmDialogModalDualBackBtn && bmDialogModalDualBackBtn !== nextOwner) {
     const prevOwner = bmDialogModalDualBackBtn;
     bmDialogModalDualBackBtn = null;
@@ -48466,6 +48520,14 @@ function bmAssistantDedupeSources(sources) {
   }
   return out;
 }
+function bmAssistantSentenceParts(text) {
+  const protectedText = String(text || "")
+    .replace(/\b(a\.E\.V\.|E\.V\.|a\.C\.|d\.C\.)/gi, m => m.replace(/\./g, "\uE000"))
+    .replace(/\b(Cor|Rom|Gal|Efes|Fil|Col|Tess|Tim|Piet|Giov|Matt|Mar|Luc|Gen|Eso|Lev|Num|Deut|Gios|Giud|Sam|Cron|Esd|Nee|Est|Giob|Sal|Prov|Eccl|Cant|Isa|Ger|Lam|Ezec|Dan|Osea|Gioe|Amos|Abd|Giona|Mic|Naum|Abac|Sof|Agg|Zacc|Mal|Atti|Tit|Filem|Ebr|Giac|Giuda|Riv|Lett|Mt|Mr|Lu|Gv|At|Ro|cfr|es|ecc|p|pp|pag|pagg|par|cap|vers|vol)\./gi, "$1\uE000");
+  return (protectedText.match(/[^.!?]+[.!?]*/g) || [])
+    .map(x => x.replace(/\uE000/g, ".").trim())
+    .filter(Boolean);
+}
 function bmAssistantExtractiveSynthesis(query, sources, options = {}) {
   const intent = (options && options.intent) || "doctrinal_thematic";
   const bi12Bridges = Array.isArray(options && options.bi12Bridges) ? options.bi12Bridges : [];
@@ -48516,11 +48578,7 @@ function bmAssistantExtractiveSynthesis(query, sources, options = {}) {
       if (picks.length >= 4) break;
       continue;
     }
-    const protectedText = srcText
-      .replace(/\b(a\.E\.V\.|E\.V\.|a\.C\.|d\.C\.)/g, m => m.replace(/\./g, "\uE000"))
-      .replace(/\b(Cor|Rom|Gal|Efes|Fil|Col|Tess|Tim|Piet|Giov|Matt|Mar|Luc|Gen|Eso|Lev|Num|Deut|Gios|Giud|Sam|Cron|Esd|Nee|Est|Giob|Sal|Prov|Eccl|Cant|Isa|Ger|Lam|Ezec|Dan|Osea|Gioe|Amos|Abd|Giona|Mic|Naum|Abac|Sof|Agg|Zacc|Mal|Atti|Tit|Filem|Ebr|Giac|Giuda|Riv|Lett|cfr|es|ecc|p|pp|cap|vers)\./gi, "$1\uE000");
-    const sentences = (protectedText.match(/[^.!?]+[.!?]*/g) || [])
-      .map(x => x.replace(/\uE000/g, ".").trim())
+    const sentences = bmAssistantSentenceParts(srcText)
       .filter(x => x.length > 18 && !/^[\d\s:;,.\-–—)]/.test(x));
     let best = "", bestScore = 0;
     sentences.forEach((sent, idx) => {
@@ -50132,7 +50190,26 @@ function bmDialogueAnalysis(a, b) {
     const all = [...(br.triggers || []), ...(br.bi12Phrases || [])];
     return all.some(p => bmDialoguePhraseInNorm(normA, p)) && all.some(p => bmDialoguePhraseInNorm(normB, p));
   }).map(br => br.note);
-  const refsOf = t => [...new Set((String(t || "").match(/\b(?:[1-3]\s*)?[A-ZÀ-Þ][a-zà-ÿ]+(?:\s+(?:dei|di|degli|delle)\s+[A-ZÀ-Þ][a-zà-ÿ]+|\s+[A-ZÀ-Þ][a-zà-ÿ]+)?\.?\s+\d{1,3}:\d{1,3}(?:\s*[-–]\s*(?:\d{1,3}:)?\d{1,3})?(?:\s*,\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?)*|\b(?:[1-3]\s*)?[A-ZÀ-Þ][a-zà-ÿ]+(?:\s+(?:dei|di|degli|delle)\s+[A-ZÀ-Þ][a-zà-ÿ]+|\s+[A-ZÀ-Þ][a-zà-ÿ]+)?\.?\s+\d{1,3}(?![\d:])/g) || []))];
+  // Parser canonico nativo (stesso dei badge Citazione viva): niente regex
+  // artigianali che inglobano "In/Vedi/Cfr." o rubano l'ordinale ai libri
+  // numerati. Perspicacia non ha libro implicito; Bibbia/Tutta usano il
+  // proprio contesto, esattamente come nel rendering dei badge.
+  const refsOf = side => {
+    const found = [], seen = new Set();
+    transformBibleRefChain(
+      String((side && side.text) || ""),
+      side && side.kind !== "insight" ? (side.bookId || null) : null,
+      refStr => {
+        if (/^[\p{L}\d\s:,\-–]+$/u.test(refStr) && !seen.has(refStr)) {
+          seen.add(refStr);
+          found.push(refStr);
+        }
+        return "";
+      },
+      "it"
+    );
+    return found;
+  };
   // Perspicacia/Tutta abbreviano i libri (Riv. 11:3, Gv 3:16, Giuda 3):
   // confronto sulle coordinate canoniche, non sulla stringa del titolo.
   const refCitesSide = (r, side) => {
@@ -50157,8 +50234,8 @@ function bmDialogueAnalysis(a, b) {
     return Boolean(cited.length && shown.length && cited.some(n => shown.includes(n)));
   };
   const crossRefs = [...new Set([
-    ...refsOf(b.text).filter(r => refCitesSide(r, a)),
-    ...refsOf(a.text).filter(r => refCitesSide(r, b))
+    ...refsOf(b).filter(r => refCitesSide(r, a)),
+    ...refsOf(a).filter(r => refCitesSide(r, b))
   ])].slice(0, 8);
   return { common, bridges, crossRefs, diffA: selectDiff(onlyA, diffCappedA), diffB: selectDiff(onlyB, diffCappedB), diffCappedA, diffCappedB };
 }
@@ -50743,7 +50820,7 @@ function bmDialogueLocalSynthesis() {
     return cut.slice(0, Math.max(80, cut.lastIndexOf(" "))) + "…";
   };
   const bestSentences = side => {
-    const parts = String(side.text || "").split(/\n+/).flatMap(chunk => chunk.match(/[^.!?]+[.!?]*/g) || []).map(x => x.trim()).filter(x => x.length >= 35);
+    const parts = String(side.text || "").split(/\n+/).flatMap(chunk => bmAssistantSentenceParts(chunk)).filter(x => x.length >= 35);
     const scored = parts.map((part, i) => {
       const terms = bmDialogueTermMap(part);
       let score = 0;
