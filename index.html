@@ -21650,17 +21650,20 @@ function bmRefCommaTailValid(bookId, hasColonVerse, tailStr) {
     if (!m) return false;
     const nums = [m[1], m[2], m[3], m[4]].filter(Boolean);
     if (nums.some(n => n.length > 1 && n.startsWith("0"))) return false;
-    const n1 = Number(m[1]), colonVerse = m[2] ? Number(m[2]) : 0;
-    const rangeEnd = m[3] ? Number(m[3]) : 0, crossVerse = m[4] ? Number(m[4]) : 0;
-    if (colonVerse) {
-      if (book.ch === 1 ? (n1 !== 1 || colonVerse > cap) : (n1 < 1 || n1 > book.ch || colonVerse > 176)) return false;
-      if (!rangeEnd) return true;
-      return crossVerse
-        ? book.ch > 1 && rangeEnd >= n1 && rangeEnd <= book.ch && crossVerse <= 176
+    // Presenza distinta da zero: ", 14:0" / ", 14:2-0:3" sono invalidi,
+    // mai segmenti semplici travestiti (badge sbagliato + residuo ":0").
+    const n1 = Number(m[1]), colonVerse = m[2] !== undefined ? Number(m[2]) : 0;
+    const rangeEnd = m[3] !== undefined ? Number(m[3]) : 0, crossVerse = m[4] !== undefined ? Number(m[4]) : 0;
+    if (m[2] !== undefined) {
+      if (book.ch === 1 ? (n1 !== 1 || colonVerse < 1 || colonVerse > cap) : (n1 < 1 || n1 > book.ch || colonVerse < 1 || colonVerse > 176)) return false;
+      if (m[3] === undefined) return true;
+      return m[4] !== undefined
+        ? book.ch > 1 && rangeEnd >= n1 && rangeEnd <= book.ch && crossVerse >= 1 && crossVerse <= 176
+          && (rangeEnd > n1 || crossVerse >= colonVerse)
         : rangeEnd >= colonVerse && rangeEnd <= (book.ch === 1 ? cap : 176);
     }
-    if (crossVerse) return book.ch > 1 && n1 <= 176 && rangeEnd >= 1 && rangeEnd <= book.ch && crossVerse <= 176;
-    return n1 >= 1 && n1 <= cap && (!rangeEnd || (rangeEnd >= n1 && rangeEnd <= cap));
+    if (m[4] !== undefined) return book.ch > 1 && n1 >= 1 && n1 <= 176 && rangeEnd >= 1 && rangeEnd <= book.ch && crossVerse >= 1 && crossVerse <= 176;
+    return n1 >= 1 && n1 <= cap && (m[3] === undefined || (rangeEnd >= n1 && rangeEnd <= cap));
   });
 }
 
@@ -21688,7 +21691,7 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
       // "Vedi 2Gv 15" e "Vedi 1Re 50 a.E.V." restano byte-intatti, senza
       // spazio inserito in un testo che non diventerà badge corretto.
       const specM = wholeStr.slice(matchOffset + match.length).match(
-        /^[A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?\s+(\d{1,3})(?::(\d{1,3}[a-z]?(?:\s*[–-]\s*\d{1,3}[a-z]?(?::\d{1,3}[a-z]?)?)?(?:\s*,\s*\d{1,3}[a-z]?(?:\s*[–-]\s*\d{1,3}[a-z]?)?)*))?(?:\s*[–-]\s*(\d{1,3}[a-z]?)(?::(\d{1,3}[a-z]?))?)?((?:\s*,\s*\d{1,3}[a-z]?(?:\s*:\s*\d{1,3}[a-z]?)?(?:\s*[–-]\s*\d{1,3}[a-z]?(?:\s*:\s*\d{1,3}[a-z]?)?)?)*)/u);
+        /^[A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?\s+(\d{1,3})(?::(\d{1,3}[a-z]?(?:\s*[–-]\s*\d{1,3}[a-z]?(?::\d{1,3}[a-z]?)?)?(?:\s*,\s*(?!\d{1,3}\s*:)\d{1,3}[a-z]?(?:\s*[–-]\s*\d{1,3}[a-z]?(?::\d{1,3}[a-z]?)?)?)*))?(?:\s*[–-]\s*(\d{1,3}[a-z]?)(?::(\d{1,3}[a-z]?))?)?((?:\s*,\s*\d{1,3}[a-z]?(?:\s*:\s*\d{1,3}[a-z]?)?(?:\s*[–-]\s*\d{1,3}[a-z]?(?:\s*:\s*\d{1,3}[a-z]?)?)?)*)/u);
       if (!specM) return match;
       const compactBook = getBook(compactId);
       const compactCh = Number(specM[1]);
@@ -21703,10 +21706,11 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
       const compactVerseSegsOk = !compactVerseSpec || compactVerseSpec.split(",").every(seg => {
         const m = seg.trim().match(/^(\d{1,3})[a-z]?(?:\s*[–-]\s*(\d{1,3})[a-z]?(?::(\d{1,3})[a-z]?)?)?$/i);
         if (!m) return false;
-        const v1 = Number(m[1]), rEnd = m[2] ? Number(m[2]) : 0, cVerse = m[3] ? Number(m[3]) : 0;
-        if (compactBook.ch === 1) return !cVerse && v1 >= 1 && v1 <= compactCap && (!rEnd || (rEnd >= v1 && rEnd <= compactCap));
-        return v1 >= 1 && v1 <= 176 && (!rEnd || (cVerse
-          ? rEnd >= compactCh && rEnd <= compactBook.ch && cVerse <= 176
+        const v1 = Number(m[1]), rEnd = m[2] !== undefined ? Number(m[2]) : 0, cVerse = m[3] !== undefined ? Number(m[3]) : 0;
+        if (compactBook.ch === 1) return m[3] === undefined && v1 >= 1 && v1 <= compactCap && (m[2] === undefined || (rEnd >= v1 && rEnd <= compactCap));
+        return v1 >= 1 && v1 <= 176 && (m[2] === undefined || (m[3] !== undefined
+          ? rEnd >= compactCh && rEnd <= compactBook.ch && cVerse >= 1 && cVerse <= 176
+            && (rEnd > compactCh || cVerse >= v1)
           : rEnd >= v1 && rEnd <= 176));
       });
       const compactValid = compactNumsOk && compactVerseSegsOk
@@ -50222,11 +50226,11 @@ async function bmDialogueResolveSide(side) {
         // Dialogo supporta l'intervallo tra capitoli (Citazione viva e
         // picker): il parser canonico lo riconosce, la Chat BM resta col
         // suo limite dichiarato in bmAssistantExtractReference.
-        const liveParsed = parseRefStringToTarget(out.title || out.ref || "", false, "it");
+        const liveParsed = parseRefStringToTarget(out.title || out.ref || "", true, "it");
         if (liveParsed && /^\d{1,3}[a-z]?\s*[-–]\s*\d{1,3}\s*:\s*\d{1,3}[a-z]?$/i.test(String(liveParsed.vSpec || ""))) ref = liveParsed;
       }
       if (!ref || !ref.bookId || ref.invalid) {
-        out.text = ""; out.missing = (ref && ref.invalid && ref.message) || "Riferimento non riconosciuto. Esempio: Rivelazione 11:3."; return out;
+        out.text = ""; out.missing = (ref && ref.invalid && /intervallo tra capitoli/i.test(ref.message || "")) ? "Intervallo tra capitoli non valido: controlla libro, capitoli e versetti. Esempio: Genesi 1:26-2:3." : ((ref && ref.invalid && ref.message) || "Riferimento non riconosciuto. Esempio: Rivelazione 11:3."); return out;
       }
       const wholeChapter = out.wholeChapter === true || !String(ref.vSpec || "").trim();
       const passageSpec = String(ref.vSpec || "").trim();
@@ -50263,7 +50267,7 @@ async function bmDialogueResolveSide(side) {
         }
         const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
         const rows = [];
-        let crossComplete = Boolean(bible);
+        let crossComplete = Boolean(bible), crossBeyond = false;
         for (let chNum = startCh; chNum <= endCh && crossComplete; chNum++) {
           const chObj = bible ? getOfflineChapterObjFast(bible, Number(ref.bookId), chNum) : null;
           const verses = chObj ? bibleCollection(chObj.verses) : [];
@@ -50275,6 +50279,10 @@ async function bmDialogueResolveSide(side) {
           if (!byNum.size) { crossComplete = false; break; }
           const lo = chNum === startCh ? startV : 1;
           const hi = chNum === endCh ? endV : Math.max(...byNum.keys());
+          // Versetto iniziale oltre la fine del capitolo (Genesi 1:99-2:3):
+          // mai caricare in silenzio solo il capitolo successivo.
+          if (lo > hi) { crossComplete = false; crossBeyond = true; break; }
+          if (chNum === endCh && endV > Math.max(...byNum.keys()) && !omittedFor(chNum).has(endV)) crossBeyond = true;
           for (let n = lo; n <= hi; n++) {
             if (omittedFor(chNum).has(n)) continue;
             const v = byNum.get(n);
@@ -50296,8 +50304,12 @@ async function bmDialogueResolveSide(side) {
         }
         Object.assign(out, ref, { vSpec: crossSpec, wholeChapter: false });
         out.text = "";
-        out.missing = rows.length ? "bi12 parziale su questo passo: non lo presento come completo."
-          : "bi12 italiana assente o parziale: nessuna citazione inventata.";
+        out.missing = crossComplete && !rows.length
+          ? "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare."
+          : crossBeyond
+            ? `«${bookName} ${startCh}:${crossSpec}» non risulta nella bi12 locale: versetto oltre la fine del capitolo o bi12 parziale.`
+            : rows.length ? "bi12 parziale su questo passo: non lo presento come completo."
+              : "bi12 italiana assente o parziale: nessuna citazione inventata.";
         return out;
       }
       if (wholeChapter || /[-,]/.test(passageSpec)) {
@@ -50441,6 +50453,9 @@ function bmDialogueAnalysis(a, b) {
   // numerati. Perspicacia non ha libro implicito; Bibbia/Tutta usano il
   // proprio contesto, esattamente come nel rendering dei badge.
   const refsOf = side => {
+    // Lato bi12: i prefissi "1:26" a inizio riga sono numeri di versetto
+    // del passo stesso, non citazioni interne da rilevare.
+    if (!side || side.kind === "bi12") return [];
     const found = [], seen = new Set();
     transformBibleRefChain(
       String((side && side.text) || ""),
@@ -50518,6 +50533,11 @@ function bmDialogueTextHtml(side, other, analysis, idx) {
   let html;
   if (side.kind === "insight") {
     html = linkInsightSeeRefs(applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), null, "it", { liveCitation: true, livePub: true }), (insightMemCache && insightMemCache.entries) || [], { liveSee: true });
+  } else if (side.kind === "bi12") {
+    // Passo bi12: i prefissi di versetto ("26", cross "1:26") a inizio
+    // riga non sono citazioni: niente linker, niente badge Citazione viva
+    // che sovrascriverebbero il lato opposto col versetto stesso.
+    html = escapeHtml(side.text);
   } else {
     html = applyPubAndBibleLinksToEscapedHtml(escapeHtml(side.text), side.bookId || null, "it", { liveCitation: true, livePub: true });
   }
@@ -50982,11 +51002,28 @@ async function bmDialogueSuggestions(kind, query) {
       message: scored.length ? "" : (!q ? "Scrivi un titolo di Tutta la Scrittura." : "Nessuna sezione con questo titolo.")
     };
   }
-  const ref = q ? bmAssistantExtractReference(q) : null;
+  let ref = q ? bmAssistantExtractReference(q) : null;
+  let crossInvalid = false;
+  if (ref && ref.invalid) {
+    // Stesso fallback del selettore/Dialogo: l'intervallo tra capitoli
+    // (Genesi 1:26-2:3) è supportato qui, non "non supportato da BM".
+    const liveParsed = parseRefStringToTarget(q, true, "it");
+    const crossM = liveParsed && String(liveParsed.vSpec || "").replace(/–/g, "-")
+      .match(/^(\d{1,3})[a-z]?\s*-\s*(\d{1,3})\s*:\s*(\d{1,3})[a-z]?$/i);
+    if (crossM) {
+      const startV = Number(crossM[1]), endCh = Number(crossM[2]), endV = Number(crossM[3]);
+      if (endCh >= liveParsed.chapter && endCh <= getBook(liveParsed.bookId).ch
+        && startV >= 1 && startV <= 176 && endV >= 1 && endV <= 176
+        && (endCh > liveParsed.chapter || endV >= startV)) ref = liveParsed;
+      else crossInvalid = true;
+    } else if (/intervallo tra capitoli/i.test(ref.message || "")) crossInvalid = true;
+  }
   if (ref && ref.bookId && !ref.invalid) {
     return { items: [{ label: `📖 ${getBook(ref.bookId).name} ${ref.chapter}${ref.vSpec ? ":" + ref.vSpec : " · capitolo intero"}`, side: { kind: "bi12", title: q, text: "", ...ref, wholeChapter: !ref.vSpec } }], message: "" };
   }
-  return { items: [], message: q ? ((ref && ref.invalid && ref.message) || "Scrivi libro, capitolo e versetto. Esempio: Rivelazione 11:3.") : "" };
+  return { items: [], message: q ? (crossInvalid
+    ? "Intervallo tra capitoli non valido: controlla libro, capitoli e versetti. Esempio: Genesi 1:26-2:3."
+    : ((ref && ref.invalid && ref.message) || "Scrivi libro, capitolo e versetto. Esempio: Rivelazione 11:3.")) : "" };
 }
 async function bmDialogueRefreshSuggestions(query) {
   const d = bmDialogueState();
