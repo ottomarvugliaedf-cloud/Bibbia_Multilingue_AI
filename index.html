@@ -45589,6 +45589,11 @@ function openBmAssistantModal(options = {}) {
   ensureBmAssistantDom();
   const modal = document.getElementById("bmAssistantModal");
   if (!modal) return;
+  // Riaprire la scheda (anche da 🪞 con ↩ in attesa) annulla il ritorno
+  // pendente: Indietro deve tornare a chiudere Sintesi/Cambia/Dialogo,
+  // non richiamare restoreBmAssistantFromNative() in trappola.
+  bmAssistantState.returnPending = false;
+  d0.returnPending = false;
   const preserve = options.preserve === true;
   const wasOpen = bmAssistantState.modalOpen;
   if (!wasOpen && !preserve) bmSaveOverlayFocus("bmAssistantModal");
@@ -45755,7 +45760,15 @@ function bmAssistantHandleError(err) {
   console.debug(err);
   bmAssistantState.fabVisible = true;
   bmAssistantSetMode("error", "BM ha incontrato un problema locale");
-  if (bmAssistantState.modalOpen) bmAssistantSay("Non sono riuscito a completare questa richiesta in locale. Puoi riprovare con altre parole o usare la sezione nativa dell'app.", [], { system: true });
+  const d = bmDialogueState();
+  if (bmDialogueLive()) {
+    // In vista Dialogo la Chat è nascosta: l'errore deve vedersi qui,
+    // anche se Dialogo è sospeso dietro una vista nativa (notice al rientro).
+    d.notice = "Non sono riuscito a completare questa richiesta in locale. Puoi riprovare o usare la sezione nativa dell'app.";
+    if (bmAssistantState.modalOpen) renderBmDialogue();
+  } else if (bmAssistantState.modalOpen) {
+    bmAssistantSay("Non sono riuscito a completare questa richiesta in locale. Puoi riprovare con altre parole o usare la sezione nativa dell'app.", [], { system: true });
+  }
 }
 
 function bmSpeechRecognitionCtor() {
@@ -46134,10 +46147,15 @@ function stopBmAssistantTts(announce = true) {
   }
 }
 function showBmAssistantTtsNativeFailure() {
-  if (!bmAssistantEnabled()) return;
+  const d = bmDialogueState();
+  if (!bmAssistantEnabled() && !bmDialogueLive()) return;
   bmAssistantState.fabVisible = true;
-  bmAssistantSetMode("error", "Voce nativa non disponibile: risposta visibile");
-  if (bmAssistantState.modalOpen) {
+  bmAssistantSetMode("error", "Voce nativa non disponibile: testo visibile");
+  if (bmDialogueLive()) {
+    // Anche a BM spento o Dialogo sospeso: mai un Ascolta muto senza perché.
+    d.notice = "La voce nativa del dispositivo non ha risposto. Non uso fallback online: il testo resta visibile qui sopra.";
+    if (bmAssistantState.modalOpen) renderBmDialogue();
+  } else if (bmAssistantState.modalOpen) {
     bmAssistantSay("La voce nativa del dispositivo non ha risposto. Per BM non uso fallback online: la risposta resta visibile qui sopra.", [], { system: true });
   }
 }
@@ -50256,6 +50274,7 @@ function renderBmDialogue() {
     box.innerHTML = `<div class="bm-dialogue-synthesis-head">
         <button type="button" class="bm-assistant-action" data-dialogue-act="back-texts">Torna ai testi</button>${groqBtn}
       </div>
+      ${d.notice ? `<div class="bm-dialogue-notice" role="status">${escapeHtml(d.notice)}</div>` : ""}
       <div class="bm-dialogue-synthesis" aria-live="polite">${escapeHtml(d.synthesis || "")}${d.online ? "\n\n" + bmAssistantOnlineMarkdownHtml(d.online) : ""}</div>`;
     return;
   }
@@ -50863,8 +50882,18 @@ async function bmDialogueStep(idx, dir) {
   const specNums = bmAssistantVerseSpecNumbers(side.vSpec || "");
   if (specNums.length > 1) {
     const len = Math.max(...specNums) - Math.min(...specNums) + 1;
-    const start = Math.min(...specNums) + dir * len;
-    if (start < 1) { d.notice = "Inizio del capitolo."; renderBmDialogue(); return; }
+    const minVerse = Math.min(...specNums);
+    let start = minVerse + dir * len;
+    if (start < 1) {
+      if (minVerse <= 1) { d.notice = "Inizio del capitolo."; renderBmDialogue(); return; }
+      // Indietro vicino all'inizio: riduci il segmento ai versetti prima
+      // dell'intervallo (14:2-4 ◂ = 1), senza saltare il versetto 1.
+      start = 1;
+      const endBack = minVerse - 1;
+      await bmDialogueSetSide(idx, { kind: "bi12", title: "", text: "", bookId: side.bookId, chapter, verse: start, vSpec: endBack > start ? `${start}-${endBack}` : String(start) }, true,
+        { preserveSplit: true, preservePicker: d.changeSide >= 0 && d.changeSide !== idx, keepIfMissing: true });
+      return;
+    }
     // Fine capitolo: riduci l'ultimo segmento ai versetti esistenti
     // (14:3-5 ▸ = 6-7), mai un falso «bi12 parziale».
     const bible = await getOfflineBibleStrict("gb:bi12").catch(() => null);
@@ -50888,17 +50917,19 @@ async function bmDialogueStep(idx, dir) {
     return ch ? bibleCollection(ch.verses) : [];
   };
   if (verse < 1) {
-    if (chapter <= 1) return;
+    if (chapter <= 1) { d.notice = "Inizio del libro."; renderBmDialogue(); return; }
     const prevVerses = chapterVerses(chapter - 1);
-    if (!prevVerses.length) return;
     const nums = prevVerses.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0);
-    if (!nums.length) return;
+    if (!nums.length) { d.notice = "Capitolo precedente non disponibile nella bi12 importata."; renderBmDialogue(); return; }
     chapter -= 1; verse = Math.max(...nums);
   } else if (dir > 0) {
     const curVerses = chapterVerses(chapter);
     const nums = curVerses.map(v => bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])).filter(n => n > 0);
     if (nums.length && verse > Math.max(...nums)) {
-      if (!chapterVerses(chapter + 1).length) return;
+      if (!chapterVerses(chapter + 1).length) {
+        d.notice = chapter >= getBook(side.bookId).ch ? "Fine del libro." : "Capitolo successivo non disponibile nella bi12 importata.";
+        renderBmDialogue(); return;
+      }
       chapter += 1; verse = 1;
     }
   }
