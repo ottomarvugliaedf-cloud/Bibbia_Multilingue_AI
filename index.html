@@ -21631,11 +21631,18 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
   // "Cfr. 2Cor. 5:17"): separa ordinale e libro così il parser canonico
   // e il recupero qui sotto possono riconoscerli. Cornice-libro noto intatta.
   const segment = String(plainSegment).replace(
-    /(^|[^\p{L}\p{N}])([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?)\s+([1-3])(?=[A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?\s+\d{1,3}(?::|\b))/gu,
-    (match, prefix, frame, ordinal) => {
+    /(^|[^\p{L}\p{N}])([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?)\s+([1-3])(?=([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+\d{1,3}(?::|\b))/gu,
+    (match, prefix, frame, ordinal, compactWord) => {
+      // Solo compatti di libri numerati reali ("1Pt", "2Cor."): sigle non
+      // bibliche ("2Beta", "1Pro") restano intatte, senza spazio inserito.
+      const compactKey = normalizeForSearch(ordinal + compactWord).replace(/[^a-z0-9]/g, "");
+      if (!(SI_ABBR_MAP[compactKey] || BM_BOOK_BY_NORM_NAME.get(compactKey))) return match;
       const frameKey = normalizeForSearch(frame).replace(/[^a-z0-9]/g, "");
-      return (SI_ABBR_MAP[frameKey] || BM_BOOK_BY_NORM_NAME.get(frameKey))
-        ? match : `${prefix}${frame} ${ordinal} `;
+      // Sigla breve ambigua senza ":" ("Es. 1Pt", "Da 2Cor.") non è un libro
+      // qui: è cornice, l'ordinale appartiene al libro numerato compatto.
+      const frameKnown = (SI_ABBR_MAP[frameKey] || BM_BOOK_BY_NORM_NAME.get(frameKey))
+        && !BM_REQUIRE_COLON_SHORT_BOOKS.has(frameKey);
+      return frameKnown ? match : `${prefix}${frame} ${ordinal} `;
     }
   );
   BM_BIBLE_CHAIN_RE.lastIndex = 0;
@@ -21670,23 +21677,51 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
           .match(/(?:^|[^\p{L}\p{N}])([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18}\.?)\s+([1-3])$/u);
         if (preceding) {
           const frameKey = normalizeForSearch(preceding[1]).replace(/[^a-z0-9]/g, "");
-          const frameKnown = Boolean(SI_ABBR_MAP[frameKey] || BM_BOOK_BY_NORM_NAME.get(frameKey));
+          // Sigla breve ambigua senza ":" ("Es. 1 Giovanni", "Da 1 Pietro")
+          // non è libro-cornice: l'ordinale va recuperato nel libro numerato.
+          const frameKnown = Boolean(SI_ABBR_MAP[frameKey] || BM_BOOK_BY_NORM_NAME.get(frameKey))
+            && !BM_REQUIRE_COLON_SHORT_BOOKS.has(frameKey);
           if (!bId || !frameKnown) {
             const recoveredKey = preceding[2] + key;
             const recoveredId = SI_ABBR_MAP[recoveredKey] || BM_BOOK_BY_NORM_NAME.get(recoveredKey);
-            if (recoveredId) { bId = recoveredId; recoveredOrdinal = preceding[2]; }
+            if (recoveredId) {
+              // Recupera solo se la specifica è strutturalmente valida per
+              // il libro numerato: "Es. 2 Giovanni 3:16" / "Da 1 Giovanni
+              // 6:1" restano Giovanni (2 Giovanni ha 1 capitolo, 1 Giovanni
+              // ne ha 5), senza perdere il badge legittimo. Unità/ere non
+              // entrano qui: la loro soppressione resta intenzionale sotto.
+              const recBook = getBook(recoveredId);
+              const recCh = Number(chWithBook);
+              const recRangeEnd = rangeEndNoColonWithBook
+                ? Number(rangeEndNoColonWithBook.replace(/\D/g, "")) : 0;
+              const recCross = vListWithBook
+                ? vListWithBook.match(/[–-]\s*(\d{1,3}):\d{1,3}/) : null;
+              const recValid = recBook.ch === 1
+                ? (vListWithBook
+                    ? recCh === 1 && !/:/.test(vListWithBook)
+                      && isValidSingleChVerseSpec(recoveredId, vListWithBook)
+                    : isValidSingleChVerseSpec(recoveredId,
+                        recRangeEnd ? `${recCh}-${recRangeEnd}` : String(recCh)))
+                : recCh >= 1 && recCh <= recBook.ch
+                  && (!recRangeEnd || recRangeEnd <= recBook.ch)
+                  && (!recCross || Number(recCross[1]) <= recBook.ch);
+              if (recValid) { bId = recoveredId; recoveredOrdinal = preceding[2]; }
+            }
           }
         }
       }
-      // Evita falsi positivi in prosa IT/EN/ES/PT (es. "La 2", "Le 12", "Da 20", "Os 12", "Na 1ª", "He 10"): per le sigle brevi ambigue richiede ":versetto" esplicito
-      if (!isPtJob && !recoveredOrdinal && BM_REQUIRE_COLON_SHORT_BOOKS.has(key) && !vListWithBook) return fullMatch;
+      // Evita falsi positivi in prosa IT/EN/ES/PT (es. "La 2", "Le 12", "Da 20", "Os 12", "Na 1ª", "He 10"): per le sigle brevi ambigue richiede ":versetto" esplicito.
+      // Senza ":" non è un libro: bId null lascia che il ramo sotto rilasci
+      // l'ordinale 1-3 al libro numerato seguente ("Es. 1 Giovanni 4:8" =
+      // cornice "Es." + 1 Giovanni), altrimenti il testo resta intatto.
+      if (!isPtJob && !recoveredOrdinal && BM_REQUIRE_COLON_SHORT_BOOKS.has(key) && !vListWithBook) bId = null;
       if (!bId) {
         // Parola di cornice ignota + ordinale di un libro numerato valido che
         // segue: restituisci solo la cornice, l'ordinale rientra nell'etichetta
         // del riferimento successivo tramite recoveredOrdinal.
         if (!numPrefix && /^[1-3]$/.test(chWithBook || "") && !vListWithBook && !rangeEndNoColonWithBook && !tailPart) {
           const next = wholeStr.slice(coreOffset + coreMatch.length)
-            .match(/^\s*([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+(\d{1,3})(?::(\d{1,3}))?/);
+            .match(/^\s*([A-ZÀ-Ý][A-Za-zÀ-ÖØ-öø-ÿ]{1,18})\.?\s+(\d{1,3})(?::(\d{1,3}))?(?:\s*[–-]\s*(\d{1,3})(?::(\d{1,3}))?)?/);
           if (next) {
             const nextKey = normalizeForSearch(chWithBook + next[1]).replace(/\s+/g, "");
             const nextId = SI_ABBR_MAP[nextKey] || BM_BOOK_BY_NORM_NAME.get(nextKey);
@@ -21694,10 +21729,28 @@ function transformBibleRefChain(plainSegment, defaultBookId, renderTokenFn, lang
               const nextBook = getBook(nextId);
               const nextCh = Number(next[2]);
               const nextVerse = next[3] ? Number(next[3]) : 0;
-              const validNext = nextBook.ch === 1
-                ? (nextVerse ? nextCh === 1 && nextVerse <= (BM_SINGLE_CH_MAX_VERSE[nextId] || 25)
-                             : nextCh >= 1 && nextCh <= (BM_SINGLE_CH_MAX_VERSE[nextId] || 25))
-                : nextCh >= 1 && nextCh <= nextBook.ch && nextVerse <= 176;
+              const nextRangeEnd = next[4] ? Number(next[4]) : 0;
+              const nextEndIdx = coreOffset + coreMatch.length + next[0].length;
+              const nextCap = nextBook.ch === 1 ? (BM_SINGLE_CH_MAX_VERSE[nextId] || 25) : nextBook.ch;
+              // Rilascia l'ordinale solo se il riferimento seguente renderà
+              // davvero: stesse guardie unità/ere del ramo principale
+              // ("Vedi 2 Giovanni 5 anni", "Vedi 1 Re 15 a.E.V." intatti),
+              // più migliaia, zero iniziale e fine-range invalida, che
+              // altrimenti cancellerebbero l'ordinale in silenzio.
+              const validNext = !/^0\d/.test(next[2]) && !(next[3] && /^0\d/.test(next[3]))
+                && (nextBook.ch === 1
+                  ? (nextVerse ? nextCh === 1 && nextVerse <= nextCap
+                               : nextCh >= 1 && nextCh <= nextCap)
+                  : nextCh >= 1 && nextCh <= nextBook.ch && nextVerse <= 176)
+                && (!nextRangeEnd || (nextBook.ch === 1
+                      ? !next[5] && nextRangeEnd <= nextCap
+                      : next[5] ? nextRangeEnd <= nextBook.ch
+                                : Boolean(nextVerse) || nextRangeEnd <= nextBook.ch))
+                && (nextVerse || !(nextBook.ch === 1
+                      ? isFollowedByNonVerseUnit(wholeStr, nextEndIdx)
+                      : isFollowedByHistoricalEra(wholeStr, nextEndIdx)))
+                && (nextVerse
+                      || !isFollowedByThousandsContinuation(wholeStr, nextEndIdx, nextCap));
               if (validNext) return pfx + coreMatch.replace(/\s+[1-3]$/, "");
             }
           }
