@@ -25906,7 +25906,7 @@ function runQuickJump() {
 
 function parseRefStringToTarget(str, strict = false, langHint = "") {
   const cleanStr = String(str || "").trim().replace(/\s+/g, " ");
-  const m = cleanStr.match(/^([1-3]?\s*(?:(?:El|O)\s+)?[a-zA-ZÀ-ÿ]+(?:\s+(?:dei|di|of|de|dos)\s+(?:los\s+)?[a-zA-ZÀ-ÿ]+)?)\.?\s*(\d{1,3})(?:\s*([:.,–-])\s*(\d.*)|(\s+)(\d.*))?$/i);
+  const m = cleanStr.match(/^([1-3]?\s*(?:(?:El|O)\s+)?[a-zA-ZÀ-ÿ]+(?:\s+(?:dei|di|degli|delle|of|de|dos)\s+(?:los\s+)?[a-zA-ZÀ-ÿ]+)?)\.?\s*(\d{1,3})(?:\s*([:.,–-])\s*(\d.*)|(\s+)(\d.*))?$/i);
   if (!m) return null;
   const qBook = normalizeForSearch(m[1]).replace(/[^a-z0-9]/g, "");
   const num1 = parseInt(m[2] || "1", 10);
@@ -45417,6 +45417,7 @@ function ensureBmAssistantDom() {
     modal.addEventListener("input", ev => {
       if (!ev.target || ev.target.id !== "bmDialoguePickerInput") return;
       const d = bmDialogueState();
+      if (d.message) { d.message = ""; document.querySelector(".bm-dialogue-picker > .bm-dialogue-message")?.remove(); }
       clearTimeout(d.suggestionTimer);
       const value = ev.target.value;
       d.suggestionTimer = setTimeout(() => bmDialogueRefreshSuggestions(value).catch(() => {}), value.trim() ? 80 : 0);
@@ -49986,7 +49987,7 @@ async function bmDialogueResolveSide(side) {
     } else {
       const ref = (out.bookId && out.chapter) ? out : bmAssistantExtractReference(out.title || out.ref || "");
       if (!ref || !ref.bookId || ref.invalid) {
-        out.text = ""; out.missing = "Riferimento non riconosciuto. Esempio: Rivelazione 11:3."; return out;
+        out.text = ""; out.missing = (ref && ref.invalid && ref.message) || "Riferimento non riconosciuto. Esempio: Rivelazione 11:3."; return out;
       }
       const wholeChapter = out.wholeChapter === true || !String(ref.vSpec || "").trim();
       const passageSpec = String(ref.vSpec || "").trim();
@@ -50036,10 +50037,11 @@ async function bmDialogueResolveSide(side) {
         Object.assign(out, ref, { wholeChapter });
         out.text = "";
         out.missing = picked.length ? "bi12 parziale su questo passo: non lo presento come completo."
-          : (wanted && [...wanted].every(n => omittedVerses.has(n)) ? "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare." : "bi12 italiana assente o parziale: nessuna citazione inventata.");
+          : (wanted && wanted.size > 0 && [...wanted].every(n => omittedVerses.has(n)) ? "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare." : "bi12 italiana assente o parziale: nessuna citazione inventata.");
         return out;
       }
-      if (omittedVerses.has(Number(ref.verse)) && String(passageSpec) === String(Number(ref.verse))) {
+      const singleV = Number(passageSpec);
+      if (/^\d+$/.test(passageSpec) && omittedVerses.has(singleV)) {
         Object.assign(out, ref, { wholeChapter: false });
         out.text = "";
         out.missing = "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare.";
@@ -50130,10 +50132,33 @@ function bmDialogueAnalysis(a, b) {
     const all = [...(br.triggers || []), ...(br.bi12Phrases || [])];
     return all.some(p => bmDialoguePhraseInNorm(normA, p)) && all.some(p => bmDialoguePhraseInNorm(normB, p));
   }).map(br => br.note);
-  const refsOf = t => [...new Set((String(t || "").match(/\b(?:[1-3]\s*)?[A-ZÀ-Þ][a-zà-ÿ]+(?:\s+[A-ZÀ-Þ][a-zà-ÿ]+)?\s+\d{1,3}:\d{1,3}(?:-\d{1,3})?/g) || []))];
+  const refsOf = t => [...new Set((String(t || "").match(/\b(?:[1-3]\s*)?[A-ZÀ-Þ][a-zà-ÿ]+(?:\s+(?:dei|di|degli|delle)\s+[A-ZÀ-Þ][a-zà-ÿ]+|\s+[A-ZÀ-Þ][a-zà-ÿ]+)?\.?\s+\d{1,3}:\d{1,3}(?:\s*[-–]\s*(?:\d{1,3}:)?\d{1,3})?(?:\s*,\s*\d{1,3}(?:\s*[-–]\s*\d{1,3})?)*|\b(?:[1-3]\s*)?[A-ZÀ-Þ][a-zà-ÿ]+(?:\s+(?:dei|di|degli|delle)\s+[A-ZÀ-Þ][a-zà-ÿ]+|\s+[A-ZÀ-Þ][a-zà-ÿ]+)?\.?\s+\d{1,3}(?![\d:])/g) || []))];
+  // Perspicacia/Tutta abbreviano i libri (Riv. 11:3, Gv 3:16, Giuda 3):
+  // confronto sulle coordinate canoniche, non sulla stringa del titolo.
+  const refCitesSide = (r, side) => {
+    if (!side || !side.bookId || !side.chapter) return bmAssistantNorm(r) === bmAssistantNorm(side && side.title);
+    const parsed = parseRefStringToTarget(String(r).replace(/–/g, "-"), true, "it");
+    if (!parsed || Number(parsed.bookId) !== Number(side.bookId)) return false;
+    const shown = bmAssistantVerseSpecNumbers(side.vSpec || String(side.verse || "")) || [];
+    const cross = String(parsed.vSpec || "").match(/^(\d{1,3})-(\d{1,3}):(\d{1,3})$/);
+    if (cross) {
+      const startV = Number(cross[1]), endCh = Number(cross[2]), endV = Number(cross[3]);
+      if (Number(side.chapter) < Number(parsed.chapter) || Number(side.chapter) > endCh) return false;
+      if (side.wholeChapter) return true;
+      if (!shown.length) return false;
+      if (Number(side.chapter) === Number(parsed.chapter)) return shown.some(n => n >= startV);
+      if (Number(side.chapter) === endCh) return shown.some(n => n <= endV);
+      return true;
+    }
+    if (Number(parsed.chapter) !== Number(side.chapter)) return false;
+    if (side.wholeChapter) return true;
+    if (!parsed.vSpec) return false;
+    const cited = bmAssistantVerseSpecNumbers(parsed.vSpec) || [];
+    return Boolean(cited.length && shown.length && cited.some(n => shown.includes(n)));
+  };
   const crossRefs = [...new Set([
-    ...refsOf(b.text).filter(r => bmAssistantNorm(r) === bmAssistantNorm(a.title)),
-    ...refsOf(a.text).filter(r => bmAssistantNorm(r) === bmAssistantNorm(b.title))
+    ...refsOf(b.text).filter(r => refCitesSide(r, a)),
+    ...refsOf(a.text).filter(r => refCitesSide(r, b))
   ])].slice(0, 8);
   return { common, bridges, crossRefs, diffA: selectDiff(onlyA, diffCappedA), diffB: selectDiff(onlyB, diffCappedB), diffCappedA, diffCappedB };
 }
@@ -50620,7 +50645,7 @@ async function bmDialogueSuggestions(kind, query) {
   if (ref && ref.bookId && !ref.invalid) {
     return { items: [{ label: `📖 ${getBook(ref.bookId).name} ${ref.chapter}${ref.vSpec ? ":" + ref.vSpec : " · capitolo intero"}`, side: { kind: "bi12", title: q, text: "", ...ref, wholeChapter: !ref.vSpec } }], message: "" };
   }
-  return { items: [], message: q ? "Scrivi libro, capitolo e versetto. Esempio: Rivelazione 11:3." : "" };
+  return { items: [], message: q ? ((ref && ref.invalid && ref.message) || "Scrivi libro, capitolo e versetto. Esempio: Rivelazione 11:3.") : "" };
 }
 async function bmDialogueRefreshSuggestions(query) {
   const d = bmDialogueState();
@@ -50632,7 +50657,8 @@ async function bmDialogueRefreshSuggestions(query) {
     d.suggestions = items;
     const box = document.getElementById("bmDialogueSuggestions");
     if (!box) return;
-    box.innerHTML = (message ? `<span class="bm-dialogue-message">${escapeHtml(message)}</span>` : "")
+    const shownMessage = message && message !== d.message ? message : "";
+    box.innerHTML = (shownMessage ? `<span class="bm-dialogue-message">${escapeHtml(shownMessage)}</span>` : "")
       + items.map((it, i) => `<button type="button" class="bm-assistant-action" data-dialogue-act="suggestion" data-suggestion="${i}">${escapeHtml(it.label)}</button>`).join("");
   };
   if (key === d.suggestionKey && (d.suggestionItems.length || d.suggestionMessage)) {
@@ -51030,7 +51056,7 @@ async function bmDialogueOpenOriginal(idx) {
   try {
     if (side.kind === "insight") await showInsightView(side.idx);
     else if (side.kind === "si") await showSiReader(side.siKind || "b", side.bi, side.ci);
-    else await openRef(side.bookId, side.chapter, side.vSpec || String(side.verse || 1));
+    else await openRef(side.bookId, side.chapter, side.wholeChapter ? 0 : (side.vSpec || String(side.verse || 1)));
   } catch (_e) { /* vista nativa invariata, Dialogo resta in attesa */ }
 }
 function bmDialogueBackOrClose() {
