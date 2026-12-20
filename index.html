@@ -7978,12 +7978,12 @@ body.oled-mode .pub-ref-badge {
     #bmAssistantModal.is-dialogue :is(.bm-assistant-messages,.bm-assistant-voicebar,.bm-assistant-footer,.bm-assistant-origin-status) { display:none; }
     #bmAssistantModal.is-dialogue .bm-assistant-head { cursor:default; touch-action:auto; padding:9px 12px; }
     #bmAssistantModal.is-dialogue .bm-assistant-card {
-      /* Espanso ma mai sotto fotocamera frontale/notch né barra gesti:
-         la linea superiore resta sotto la safe-area, testata e X toccabili. */
+      /* Espanso con margini verticali pari sopra/sotto nel visualViewport: margine unico
+         sulle safe-area (+8px, min 16px), bordo inferiore visibile, testata/X sotto fotocamera. */
       width:min(640px, calc(100vw - 16px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px))); max-width:640px;
-      height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - 16px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
-      max-height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - 16px - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px)));
-      bottom:calc(var(--bm-assistant-kb-inset,0px) + max(8px, env(safe-area-inset-bottom,0px) + 4px));
+      height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - max(16px, calc(env(safe-area-inset-top,0px) + 8px), calc(env(safe-area-inset-bottom,0px) + 8px)) - max(16px, calc(env(safe-area-inset-top,0px) + 8px), calc(env(safe-area-inset-bottom,0px) + 8px))));
+      max-height:max(0px, calc(var(--bm-assistant-vv-height,100dvh) - max(16px, calc(env(safe-area-inset-top,0px) + 8px), calc(env(safe-area-inset-bottom,0px) + 8px)) - max(16px, calc(env(safe-area-inset-top,0px) + 8px), calc(env(safe-area-inset-bottom,0px) + 8px))));
+      bottom:calc(var(--bm-assistant-kb-inset,0px) + max(16px, calc(env(safe-area-inset-top,0px) + 8px), calc(env(safe-area-inset-bottom,0px) + 8px)));
       transform:translate3d(-50%,0,0);
     }
     #bmAssistantModal.is-dialogue .bm-dialogue-divider:focus-visible { outline:2px solid var(--primary-light); outline-offset:2px; border-radius:10px; }
