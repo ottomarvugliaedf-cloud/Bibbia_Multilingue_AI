@@ -46000,7 +46000,7 @@ function openBmAssistantModal(options = {}) {
   syncBmAssistantViewport();
   syncBmDialogueTabs();
   if (d0.view === "dialogue" || d0.view === "discernimento") {
-    if (d0.view === "discernimento") { renderBmDiscernimento(); bmDiscResumeIfStuck(); } else renderBmDialogue();
+    if (d0.view === "discernimento") { renderBmDiscernimento(); if (!options.skipResume) bmDiscResumeIfStuck(); } else renderBmDialogue();
     bmFocusOverlayElement(modal, document.getElementById("bmAssistantCloseBtn"));
     return;
   }
@@ -46119,9 +46119,9 @@ function restoreBmAssistantFromNative(force = false) {
   bmAssistantState.dragX = bmAssistantState.returnDragX || 0;
   bmAssistantState.dragY = bmAssistantState.returnDragY || 0;
   syncBmAssistantReturnBar();
-  openBmAssistantModal({ preserve: true, view: bmDialogueState().view });
+  openBmAssistantModal({ preserve: true, view: bmDialogueState().view, skipResume: discStale });
   if (bmDialogueState().view === "discernimento") {
-    if (discStale) { const discToken = ++bmDiscState().token; bmDiscResolveSeed(bmDiscState().seed).then(() => { if (discToken === bmDiscState().token && bmDiscState().open && bmDialogueState().view === "discernimento") return bmDiscRefresh(); }).catch(err => { if (discToken === bmDiscState().token && bmDiscState().open) bmAssistantHandleError(err); }); }
+    if (discStale) { const discToken = ++bmDiscState().token; bmDiscState().loading = true; renderBmDiscernimento(); bmDiscResolveSeed(bmDiscState().seed).then(() => { if (discToken === bmDiscState().token && bmDiscState().open && bmDialogueState().view === "discernimento") return bmDiscRefresh(); if (discToken === bmDiscState().token) bmDiscState().loading = false; }).catch(err => { if (discToken === bmDiscState().token && bmDiscState().open) { bmDiscState().loading = false; bmAssistantHandleError(err); } }); }
     else bmDiscResumeIfStuck();
   }
   return true;
@@ -51851,7 +51851,7 @@ function bmDiscState() {
     open: false, returnPending: false, seed: null, filter: "all", expanded: { direct: 5, expression: 5, studio: 5 },
     levelStack: [], scrollTop: 0, fontiOpen: false, highlight: false, cambiaOpen: false, cambiaQuery: "",
     loading: false, error: "", results: null, whyTarget: null, viewStack: [], snapshot: null, token: 0, notice: "", cambiaType: "auto", expandBusy: false,
-    ampliamenti: [], ampliaOpen: false, ampliaDraft: [], ampliaReturnScroll: null, ampliaLoadError: false, installedEditions: null, expandedExtra: {}
+    ampliamenti: [], whyExtraEditionId: null, ampliaOpen: false, ampliaDraft: [], ampliaReturnScroll: null, ampliaLoadError: false, installedEditions: null, expandedExtra: {}
   };
   return bmAssistantState.discernimento;
 }
@@ -52442,7 +52442,7 @@ function bmDiscExpressionResults(data, seed) {
     const bridgeHit = typeof bmAssistantBridgeHitIn === "function" ? bmAssistantBridgeHitIn(row.norm, bridges) : null;
     const exactQuery = c.exact;
     let why = "", weight = 0;
-    const phraseValid = content.length >= 2 && (phrase.length >= 4 || phrase.length >= 3 || (phrase.length === 2 && content.length === 2));
+    const phraseValid = content.length >= 2;
     if (exactQuery) { why = `stessa espressione bi12 «${query}»`; weight = 97; }
     else if (phraseValid) {
       why = `stessa espressione bi12 «${phrase.join(" ")}»`; weight = 72 + phrase.length * 4 + Math.min(12, c.score);
@@ -52922,7 +52922,7 @@ async function bmDiscExtraSection(seed, editionId) {
     } else if (c.queryShared.length >= 2) {
       const phrase = bmDiscLongestPhrase(queryTokens, row.tokens);
       const phraseContent = phrase.filter(t => t.length >= 3 && !BM_ASSISTANT_STOPWORDS.has(t));
-      const phraseValid = phraseContent.length >= 2 && (phrase.length >= 4 || phrase.length >= 3 || (phrase.length === 2 && phraseContent.length === 2));
+      const phraseValid = phraseContent.length >= 2;
       const terms = c.queryShared.slice(0, 4).map(st => stemWord.get(st) || st);
       section.groups.expression.push(bmDiscExtraCard(meta, parsed, row.text,
         `parole caratteristiche condivise in ${meta.badge}: ${terms.join(", ")}`, 60 + Math.min(24, c.score * 2), phraseValid ? phrase.join(" ") : "", phraseValid ? [] : terms));
@@ -53267,8 +53267,8 @@ function bmDiscExtraGroupHtml(section, subId, title, cards) {
 function bmDiscExtraHtml(r) {
   const s = bmDiscState();
   if (!r) return "";
-  if (s.filter !== "all") return (s.ampliamenti || []).length ? `<div class="bm-disc-empty">Ampliamenti accesi: visibili nel filtro «Tutti», in sezioni separate.</div>` : "";
-  if (r.extraLoading) return `<div class="bm-disc-empty">Leggo le Bibbie che hai scelto tu, in sezioni separate…</div>`;
+  if (s.filter !== "all") return ((s.ampliamenti || []).length || s.whyExtraEditionId) ? `<div class="bm-disc-empty">${s.whyExtraEditionId && !(s.ampliamenti || []).length ? "Verifica collegamento: visibile nel filtro «Tutti», in sezione separata e non aggiunta agli ampliamenti." : "Ampliamenti accesi: visibili nel filtro «Tutti», in sezioni separate."}</div>` : "";
+  if (r.extraLoading) return `<div class="bm-disc-empty">${s.whyExtraEditionId && !(s.ampliamenti || []).length ? "Verifico il collegamento nell'edizione sotto, in sezione separata…" : "Leggo le Bibbie che hai scelto tu, in sezioni separate…"}</div>`;
   return (r.extra || []).map(section => {
     const total = Object.values(section.groups).reduce((a, x) => a + x.length, 0);
     const whyOnly = section.editionId === s.whyExtraEditionId && !(s.ampliamenti || []).includes(section.editionId);
