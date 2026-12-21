@@ -288,6 +288,7 @@
   animation: bmProHaloPulse 1.92s cubic-bezier(0.22, 0.61, 0.36, 1) 2.5 forwards;
 }
 #splashScreen {
+  display: none;
   position: fixed;
   inset: 0;
   background-color: #020b1c;
@@ -298,6 +299,7 @@
   transition: opacity 0.36s cubic-bezier(0.4, 0, 0.2, 1);
   backface-visibility: hidden;
 }
+#splashScreen.is-open { display: block; }
 .splash-center-lock {
   position: absolute;
   left: 0;
@@ -1378,6 +1380,7 @@
     }
     .chapter-title { font-size: 19px; font-weight: 800; color: var(--primary-light); }
     .chapter-nav-btns { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+    .bm-chapter-footer-nav { display: flex; justify-content: space-between; margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--border-color); }
     .nav-btn {
       background: var(--bm-bg, var(--bg-card));
       border: 1px solid var(--bm-bdr, var(--border-color));
@@ -1795,6 +1798,7 @@
       box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, 0.35), 0 10px 28px rgba(0, 0, 0, 0.55), 0 0 14px rgba(41, 182, 246, 0.35);
       animation: bmActionBarSpring 0.26s cubic-bezier(0.22, 1, 0.36, 1) forwards;
     }
+    .verse-action-bar.is-open { display: flex; }
     .color-dot {
       width: 24px;
       height: 24px;
@@ -2101,6 +2105,7 @@
       backdrop-filter: blur(7px);
       -webkit-backdrop-filter: blur(7px);
     }
+    .modal-overlay.is-open, .bp-viewer.is-open, .bm-study-lightbox.is-open, .bm-manual-viewer.is-open, .bm-podium-overlay.is-open { display: flex; }
     #myReadModal { z-index: 1300; }
     #bmSelectModal { z-index: 1350; }
     #bmExitModal { z-index: 1400; }
@@ -3273,7 +3278,7 @@ body.oled-mode .pub-ref-badge {
       border-color: #b45309;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
-    /* Carta: contrasto garantito in Preferiti/Evidenziati, Appunti, Ricerca/OmniSearch, Cartine e Banner Raggi X (zero !important) */
+    /* Carta: contrasto garantito in Preferiti/Evidenziati, Appunti, Ricerca/OmniSearch, Cartine e Banner Raggi X (zero important) */
     main.bm-paper-reading .bm-cat-leg-green { color: #1b5e20; }
     main.bm-paper-reading .bm-cat-leg-orange { color: #bf360c; }
     main.bm-paper-reading .bm-cat-leg-teal { color: #006064; }
@@ -4063,7 +4068,7 @@ body.oled-mode .pub-ref-badge {
     bottom: calc(18px + env(safe-area-inset-bottom, 0px));
     left: max(16px, env(safe-area-inset-left, 16px));
     z-index: 900;
-    display: inline-flex;
+    display: none;
     align-items: center;
     background: rgba(6, 35, 86, 0.92);
     color: #00e5ff;
@@ -4077,6 +4082,7 @@ body.oled-mode .pub-ref-badge {
     -webkit-backdrop-filter: blur(6px);
     cursor: pointer;
   }
+  .bm-zen-exit-btn.is-open { display: inline-flex; }
   body.oled-mode:not(.bm-lg-on):not(.bm-paper-on) .bm-zen-exit-btn {
     background: rgba(0, 0, 0, 0.92);
     color: #38bdf8;
@@ -8800,7 +8806,7 @@ body.oled-mode .pub-ref-badge {
       body:not(.bm-printing-dossier) #bmAssistantModal,
       body:not(.bm-printing-dossier) #bmAssistantReturnBar,
       body:not(.bm-printing-dossier) #splashScreen {
-        display: none !important;
+        display: none;
       }
       body:not(.bm-printing-dossier) main {
         overflow: visible;
@@ -9010,7 +9016,7 @@ body.oled-mode .pub-ref-badge {
 </head>
 <body>
   <!-- Schermata Iniziale Splash Blu PRO con Blocco BM Bianco e Centro Congelato in Pixel -->
-  <div id="splashScreen" aria-hidden="true">
+  <div id="splashScreen" class="is-open" aria-hidden="true">
     <div class="splash-center-lock">
       <div class="splash-box">
         <span class="splash-text">BM</span>
@@ -9138,7 +9144,7 @@ body.oled-mode .pub-ref-badge {
     </div>
   </div>
   <!-- Finestra Modale Personalizzata per Mia Lettura (Blu Scuro PRO) -->
-  <div id="myReadModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="myReadModalTitle" onpointerdown="onBmBackdropDown(event,'myReadModal')" onclick="onBmBackdropClick(event,'myReadModal',closeMyReadModal)" style="display:none;">
+  <div id="myReadModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="myReadModalTitle" onpointerdown="onBmBackdropDown(event,'myReadModal')" onclick="onBmBackdropClick(event,'myReadModal',closeMyReadModal)">
     <div class="modal-card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
         <div id="myReadModalTitle" class="modal-title" style="font-size:17px; margin:0;">Bibbia Multilingue PRO</div>
@@ -9148,7 +9154,7 @@ body.oled-mode .pub-ref-badge {
     </div>
   </div>
   <!-- Sottomenù a Tendina Universale Blu Scuro PRO (Sostituisce tutti i menu bianchi nativi) -->
-  <div id="bmSelectModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="bmSelectModalTitle" onpointerdown="onBmBackdropDown(event,'bmSelectModal')" onclick="onBmBackdropClick(event,'bmSelectModal',closeBmSelectModal)" style="display:none;">
+  <div id="bmSelectModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="bmSelectModalTitle" onpointerdown="onBmBackdropDown(event,'bmSelectModal')" onclick="onBmBackdropClick(event,'bmSelectModal',closeBmSelectModal)">
     <div class="modal-card" style="max-width:420px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <div id="bmSelectModalTitle" class="modal-title" style="font-size:16px; margin:0;">Seleziona un'opzione</div>
@@ -9159,7 +9165,7 @@ body.oled-mode .pub-ref-badge {
     </div>
   </div>
   <!-- Finestra Modale Conferma Uscita App (Zaffiro PRO — Fase 1 Conferma / Fase 2 Manina o Rotolo Biblico 3D) -->
-  <div id="bmExitModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="bmExitModalTitle" onpointerdown="onBmBackdropDown(event,'bmExitModal')" onclick="onBmExitBackdropClick(event)" style="display:none;">
+  <div id="bmExitModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="bmExitModalTitle" onpointerdown="onBmBackdropDown(event,'bmExitModal')" onclick="onBmExitBackdropClick(event)">
     <div id="bmExitCard" class="modal-card" style="max-width:380px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <div id="bmExitModalTitle" class="modal-title" style="font-size:16.5px; margin:0;">Bibbia Multilingue PRO</div>
@@ -11625,7 +11631,7 @@ let omniReqId = 0;
 let peekReqId = 0;
 function isProModalSessionActive(sid) {
   const modalEl = document.getElementById("proModal");
-  return sid === proModalSessionId && Boolean(modalEl && modalEl.style.display === "flex");
+  return sid === proModalSessionId && Boolean(modalEl && modalEl.classList.contains("is-open"));
 }
 let insightSearchReqId = 0;
 let siSearchReqId = 0;
@@ -12355,7 +12361,7 @@ function renderBibleSelectOptionsOnly() {
     if (s3) s3.value = state.trans3;
   }
   const selectModal = document.getElementById("bmSelectModal");
-  if (selectModal && selectModal.style.display === "flex" && activeCustomSelectEl &&
+  if (selectModal && selectModal.classList.contains("is-open") && activeCustomSelectEl &&
       (activeCustomSelectEl.id === "trans1" || activeCustomSelectEl.id === "trans2" || activeCustomSelectEl.id === "trans3")) {
     const prevSearch = document.getElementById("bmSelectSearchInput")?.value || "";
     openCustomSelectMenu(activeCustomSelectEl);
@@ -18442,7 +18448,7 @@ async function renderChapterView(preserveAudio = false) {
       ${parallelNoticesHtml}
       <div>${versesHtml}</div>
       ${renderChapterReadingPlanFooterHtml(state.bookId, state.chapter)}
-      <div class="bm-chapter-footer-nav" style="display:flex; justify-content:space-between; margin-top:20px; padding-top:12px; border-top:1px solid var(--border-color);">
+      <div class="bm-chapter-footer-nav">
         <button type="button" class="nav-btn" onclick="prevChapter()">◂Capitolo Prec.</button>
         <button type="button" class="nav-btn" onclick="nextChapter()">Capitolo Succ.▸</button>
       </div>
@@ -20973,7 +20979,7 @@ function onVerseClick(verseNum, text) {
 
 function setVerseActionBarVisible(visible) {
   const bar = document.getElementById("verseActionBar");
-  if (bar) bar.style.display = visible ? "flex" : "none";
+  if (bar) bar.classList.toggle("is-open", Boolean(visible));
   document.body.classList.toggle("bm-actionbar-open", Boolean(visible));
 }
 
@@ -21104,7 +21110,7 @@ function captureNoteModalSnapshot() {
 
 function hasUnsavedNoteModalChanges() {
   const noteModalEl = document.getElementById("noteModal");
-  if (!noteModalEl || noteModalEl.style.display !== "flex" || !activeNoteInitialState) return false;
+  if (!noteModalEl || !noteModalEl.classList.contains("is-open") || !activeNoteInitialState) return false;
   const cur = captureNoteModalSnapshot();
   return cur.text !== activeNoteInitialState.text
     || cur.tags !== activeNoteInitialState.tags
@@ -21427,7 +21433,7 @@ function openNoteModalForVerse(customRef, customNoteId = null, forcedVerseNum = 
   bmSaveOverlayFocus("noteModal");
   const noteModalEl = document.getElementById("noteModal");
   if (noteModalEl) {
-    noteModalEl.style.display = "flex";
+    noteModalEl.classList.add("is-open");
     bmFocusOverlayElement(noteModalEl, noteInp);
   }
 }
@@ -21461,7 +21467,7 @@ function openNewFreeNoteModal() {
   activeNoteInitialState = captureNoteModalSnapshot();
   const noteModalEl = document.getElementById("noteModal");
   if (noteModalEl) {
-    noteModalEl.style.display = "flex";
+    noteModalEl.classList.add("is-open");
     bmFocusOverlayElement(noteModalEl, document.getElementById("freeNoteTitleInput"));
   }
 }
@@ -21471,7 +21477,7 @@ function closeNoteModal(force = false) {
     return false;
   }
   const noteModalEl = document.getElementById("noteModal");
-  if (noteModalEl) noteModalEl.style.display = "none";
+  if (noteModalEl) noteModalEl.classList.remove("is-open");
   activeNoteInitialState = null;
   bmRestoreOverlayFocus("noteModal");
   schedulePendingBmSwUpdateFlush();
@@ -23268,7 +23274,7 @@ function showNotesView(fromBack = false) {
 }
 function isDialogModalOpen() {
   const modal = document.getElementById("myReadModal");
-  return Boolean(modal && modal.style.display === "flex");
+  return Boolean(modal && modal.classList.contains("is-open"));
 }
 function restoreDialogModalBottomTab() {
   if (!bmDialogModalBottomTab) return;
@@ -23321,12 +23327,12 @@ function openDialogModal(bodyHtml, keepPendingBackup = false, ownerOpts = null) 
   }
   bmDialogModalDualBackBtn = nextOwner;
   if (nextOwner) setBmDualBackActive(nextOwner, true);
-  if (modal.style.display !== "flex") bmSaveOverlayFocus("myReadModal");
+  if (!modal.classList.contains("is-open")) bmSaveOverlayFocus("myReadModal");
   peekReqId++;
   bmPendingDeleteFn = null;
   if (!keepPendingBackup) pendingBackupRawText = null;
   body.innerHTML = bodyHtml;
-  modal.style.display = "flex";
+  modal.classList.add("is-open");
   bmFocusOverlayElement(modal);
   return true;
 }
@@ -23339,7 +23345,7 @@ function closeMyReadModal() {
   bmPendingUnsavedNoteAction = null;
   pendingBackupRawText = null;
   const modal = document.getElementById("myReadModal");
-  if (modal) { modal.style.display = "none"; modal.removeAttribute("aria-describedby"); }
+  if (modal) { modal.classList.remove("is-open"); modal.removeAttribute("aria-describedby"); }
   const dialogTitle = document.getElementById("myReadModalTitle");
   if (dialogTitle) dialogTitle.textContent = "Bibbia Multilingue PRO";
   if (bmDialogModalDualBackBtn) {
@@ -26152,11 +26158,11 @@ function openProModal(title, bodyHtml = null, expectedSid = null, preferredFocus
     }
     syncBmDualBtnAria(nextFront);
   }
-  const wasOpen = modalEl.style.display === "flex";
+  const wasOpen = modalEl.classList.contains("is-open");
   if (!wasOpen) bmSaveOverlayFocus("proModal");
   if (titleEl && title !== null && title !== undefined) titleEl.textContent = title;
   if (bodyEl && bodyHtml !== null && bodyHtml !== undefined) bodyEl.innerHTML = bodyHtml;
-  modalEl.style.display = "flex";
+  modalEl.classList.add("is-open");
   if (!wasOpen || preferredFocusEl) {
     const focusTarget = (typeof preferredFocusEl === "string")
       ? document.getElementById(preferredFocusEl)
@@ -26176,7 +26182,7 @@ function closeProModal() {
   disconnectStudyImgObserver("modal");
   clearXRayChapterCache();
   const modalEl = document.getElementById("proModal");
-  if (modalEl) modalEl.style.display = "none";
+  if (modalEl) modalEl.classList.remove("is-open");
   const bodyEl = document.getElementById("proModalBody");
   if (bodyEl) bodyEl.innerHTML = "";
   if (bmProModalDualBackBtn) {
@@ -26193,7 +26199,7 @@ function closeProModal() {
   }
   flushPendingStudyBlobRevokes(false);
   const bar = document.getElementById("verseActionBar");
-  if ((!bar || bar.style.display !== "flex") && selectedVersesMap.size === 0) {
+  if ((!bar || !bar.classList.contains("is-open")) && selectedVersesMap.size === 0) {
     state.selectedVerse = null;
     state.selectedVerseText = "";
   }
@@ -26314,9 +26320,9 @@ function jumpToRefString(str, forceDirectJump = false, langHint = "") {
   if (!target) return;
   const isDialogOpen = isDialogModalOpen();
   const proModalEl = document.getElementById("proModal");
-  const isProModalOpen = Boolean(proModalEl && proModalEl.style.display === "flex");
+  const isProModalOpen = Boolean(proModalEl && proModalEl.classList.contains("is-open"));
   const lbEl = document.getElementById("bmStudyLightbox");
-  const isLbOpen = Boolean(lbEl && lbEl.style.display === "flex");
+  const isLbOpen = Boolean(lbEl && lbEl.classList.contains("is-open"));
   const peekableMainView = Boolean(
     currentViewContext && ["daily", "insight", "si", "study_docs", "notes"].includes(currentViewContext.type)
   );
@@ -26366,7 +26372,7 @@ function getTransLangIsoCode(transId) {
 function resolvePeekBiblePair(langHint = "") {
   const cleanHint = String(langHint || "").trim().toLowerCase();
   const proModalEl = document.getElementById("proModal");
-  const isProOpen = Boolean(proModalEl && proModalEl.style.display === "flex");
+  const isProOpen = Boolean(proModalEl && proModalEl.classList.contains("is-open"));
   let primaryId = state.trans1;
 
   if (cleanHint) {
@@ -26648,7 +26654,7 @@ function syncOpenTtsVoiceControls() {
     if (st) st.textContent = statusText;
   });
   const selectModal = document.getElementById("bmSelectModal");
-  if (selectModal && selectModal.style.display === "flex" && activeCustomSelectEl &&
+  if (selectModal && selectModal.classList.contains("is-open") && activeCustomSelectEl &&
       (activeCustomSelectEl.id === "bmTtsVoiceSelect" || activeCustomSelectEl.id === "bmDrawerVoiceSelect")) {
     openCustomSelectMenu(activeCustomSelectEl);
   }
@@ -27960,10 +27966,10 @@ function toggleChapterTTS() {
     startUniversalSpeech(cleanSel, true, false, "text", "", resolveSelectionTTSLangPair());
     return;
   }
-  if (selectedVersesMap.size > 0 && document.getElementById("verseActionBar")?.style.display === "flex") {
+  if (selectedVersesMap.size > 0 && document.getElementById("verseActionBar")?.classList.contains("is-open")) {
     if (startSelectedVersesSmartSpeech()) return;
   }
-  if (state.selectedVerseText && document.getElementById("verseActionBar")?.style.display === "flex") {
+  if (state.selectedVerseText && document.getElementById("verseActionBar")?.classList.contains("is-open")) {
     startUniversalSpeech(state.selectedVerseText, true, false);
     return;
   }
@@ -28238,7 +28244,7 @@ function isBackupModuleInstalled(key) {
 }
 function syncBackupModalInstalledBadges() {
   const modal = document.getElementById("proModal");
-  if (!modal || modal.style.display !== "flex") return;
+  if (!modal || !modal.classList.contains("is-open")) return;
   modal.querySelectorAll("[data-imp-badge-key]").forEach(el => {
     const key = el.getAttribute("data-imp-badge-key") || "";
     el.textContent = isBackupModuleInstalled(key) ? "✔ Offline" : "";
@@ -28409,7 +28415,7 @@ function openExegeticalSchemaInfo(kind) {
 }
 function getActiveEpubStatusEl() {
   const proModal = document.getElementById("proModal");
-  if (proModal && proModal.style.display === "flex") {
+  if (proModal && proModal.classList.contains("is-open")) {
     const modalStatus = proModal.querySelector(".epub-import-status");
     if (modalStatus) return modalStatus;
   }
@@ -28453,7 +28459,7 @@ async function runExclusiveImport(inputEl, taskFn, onBusyFn = null) {
   const startSid = proModalSessionId;
   const startViewReqId = currentViewReqId;
   const proModalEl = document.getElementById("proModal");
-  const startedInModal = Boolean(proModalEl && proModalEl.style.display === "flex");
+  const startedInModal = Boolean(proModalEl && proModalEl.classList.contains("is-open"));
   const canRedirectAfterImport = () => startedInModal
     ? isProModalSessionActive(startSid)
     : (startSid === proModalSessionId && startViewReqId === currentViewReqId);
@@ -31331,8 +31337,8 @@ async function openMapViewer(mapId, cells, label) {
   bpV.h = Number(map.image?.height) || 0;
   const viewerEl = document.getElementById("mapsViewer");
   if (viewerEl) {
-    if (viewerEl.style.display !== "flex") bmSaveOverlayFocus("mapsViewer");
-    viewerEl.style.display = "flex";
+    if (!viewerEl.classList.contains("is-open")) bmSaveOverlayFocus("mapsViewer");
+    viewerEl.classList.add("is-open");
     bmFocusOverlayElement(viewerEl);
   }
   const bpTitleEl = document.getElementById("bpVTitle");
@@ -31379,7 +31385,7 @@ async function openMapViewer(mapId, cells, label) {
 function closeMapViewer() {
   bpLoadReqId++;
   const viewer = document.getElementById("mapsViewer");
-  if (viewer) viewer.style.display = "none";
+  if (viewer) viewer.classList.remove("is-open");
   const sh = document.getElementById("bpSheet");
   if (sh) sh.classList.remove("open");
   const img = document.getElementById("bpImg");
@@ -31578,7 +31584,7 @@ function bpBindGestures() {
 
 function handleMapsViewerResize() {
   const mv = document.getElementById("mapsViewer");
-  if (!mv || mv.style.display !== "flex" || !bpV.map || !bpV.w || !bpV.h) return;
+  if (!mv || !mv.classList.contains("is-open") || !bpV.map || !bpV.w || !bpV.h) return;
   const stageEl = document.getElementById("bpStage");
   if (!stageEl || !stageEl.clientWidth || !stageEl.clientHeight) return;
   const oldFit = bpV.fit || 1;
@@ -31896,7 +31902,7 @@ function toggleReadingPlanDay(dayIdx) {
   recordStudioDataEditedNow();
   updateReadingPlanHeaderBtn();
   syncChapterReadingPlanFooterBtn();
-  if (document.getElementById("proModal")?.style.display === "flex" && document.getElementById("rpScrollContainer")) {
+  if (document.getElementById("proModal")?.classList.contains("is-open") && document.getElementById("rpScrollContainer")) {
     renderReadingPlanModalContent(false);
   }
 }
@@ -34978,7 +34984,7 @@ function bmFocusOverlayElement(overlayEl, preferredEl = null) {
   if (!overlayEl) return;
   requestAnimationFrame(() => {
     try {
-      if (!overlayEl.isConnected || overlayEl.style.display === "none") return;
+      if (!overlayEl.isConnected || getComputedStyle(overlayEl).display === "none") return;
       if (overlayEl.classList.contains("bm-drawer-overlay") && !overlayEl.classList.contains("open")) return;
       const target = (preferredEl && bmIsElementFocusableVisible(preferredEl))
         ? preferredEl
@@ -35021,7 +35027,7 @@ function bmGetBibleOptionStatusBadgeHtml(selectId, optValue) {
 function closeBmSelectModal() {
   bmSelectModalSessionId++;
   const m = document.getElementById("bmSelectModal");
-  if (m) m.style.display = "none";
+  if (m) m.classList.remove("is-open");
   activeCustomSelectEl = null;
   bmRestoreOverlayFocus("bmSelectModal");
   schedulePendingBmSwUpdateFlush();
@@ -35036,7 +35042,7 @@ function openCustomSelectMenu(selectEl) {
   if (!modal || !listEl) return;
 
   const sid = ++bmSelectModalSessionId;
-  if (modal.style.display !== "flex") bmSaveOverlayFocus("bmSelectModal");
+  if (!modal.classList.contains("is-open")) bmSaveOverlayFocus("bmSelectModal");
   activeCustomSelectEl = selectEl;
 
   const titleMap = {
@@ -35078,7 +35084,7 @@ function openCustomSelectMenu(selectEl) {
 
   if (!bmCachedOfflineKeysLoaded && (selectEl.id === "trans1" || selectEl.id === "trans2" || selectEl.id === "trans3" || selectEl.id === "searchBibleSelect" || String(selectEl.id || "").startsWith("bmSynTrans_"))) {
     refreshOfflineBibleKeysCache().then(() => {
-      if (sid !== bmSelectModalSessionId || activeCustomSelectEl !== selectEl || modal.style.display !== "flex") return;
+      if (sid !== bmSelectModalSessionId || activeCustomSelectEl !== selectEl || !modal.classList.contains("is-open")) return;
       opts.forEach((opt, idx) => {
         const btn = document.getElementById(`bm_opt_${idx}`);
         const rightEl = btn ? btn.querySelector(".bm-opt-right") : null;
@@ -35088,9 +35094,9 @@ function openCustomSelectMenu(selectEl) {
     }).catch(() => {});
   }
 
-  modal.style.display = "flex";
+  modal.classList.add("is-open");
   requestAnimationFrame(() => {
-    if (sid !== bmSelectModalSessionId || activeCustomSelectEl !== selectEl || modal.style.display !== "flex") return;
+    if (sid !== bmSelectModalSessionId || activeCustomSelectEl !== selectEl || !modal.classList.contains("is-open")) return;
     const curBtn = document.getElementById(`bm_opt_${selectEl.selectedIndex}`);
     if (curBtn && (!searchInp || !searchInp.value)) curBtn.scrollIntoView({ block: "center" });
     bmFocusOverlayElement(modal, (searchInp && searchInp.style.display !== "none") ? searchInp : curBtn);
@@ -35204,10 +35210,10 @@ function openManualViewer(forceReload = false) {
   const frame = document.getElementById("bmManualFrame");
   const loading = document.getElementById("bmManualLoading");
   if (!viewer || !frame || !loading) return;
-  if (viewer.style.display !== "flex") {
+  if (!viewer.classList.contains("is-open")) {
     bmSaveOverlayFocus("bmManualViewer");
   }
-  viewer.style.display = "flex";
+  viewer.classList.add("is-open");
   bmFocusOverlayElement(viewer);
   if (bmManualFrameLoaded && !forceReload) {
     loading.style.display = "none";
@@ -35221,9 +35227,9 @@ function openManualViewer(forceReload = false) {
   loading.innerHTML = "⚜️ Caricamento Manuale Ufficiale offline…";
   frame.style.display = "none";
   const startManualLoad = () => {
-    if (loadSeq !== bmManualLoadSeq || viewer.style.display !== "flex") return;
+    if (loadSeq !== bmManualLoadSeq || !viewer.classList.contains("is-open")) return;
     frame.onload = () => {
-      if (loadSeq !== bmManualLoadSeq || viewer.style.display !== "flex") return;
+      if (loadSeq !== bmManualLoadSeq || !viewer.classList.contains("is-open")) return;
       try {
         const doc = frame.contentDocument;
         const valid = Boolean(doc && doc.querySelector("#copertina"));
@@ -35253,7 +35259,7 @@ function openManualViewer(forceReload = false) {
       `;
     };
     frame.onerror = () => {
-      if (loadSeq !== bmManualLoadSeq || viewer.style.display !== "flex") return;
+      if (loadSeq !== bmManualLoadSeq || !viewer.classList.contains("is-open")) return;
       bmManualFrameLoaded = false;
       frame.style.display = "none";
       loading.style.display = "flex";
@@ -35274,7 +35280,7 @@ function openManualViewer(forceReload = false) {
 function closeManualViewer() {
   bmManualLoadSeq++;
   const viewer = document.getElementById("bmManualViewer");
-  if (viewer) viewer.style.display = "none";
+  if (viewer) viewer.classList.remove("is-open");
   bmRestoreOverlayFocus("bmManualViewer");
   schedulePendingBmSwUpdateFlush();
 }
@@ -38689,7 +38695,7 @@ function openPodiumModalWithNotes(notesArr, titleLabel = "Modalità Podio") {
   bodyEl.scrollTop = 0;
   applyPodiumVisualSettings();
   resetPodiumTimer();
-  ov.style.display = "flex";
+  ov.classList.add("is-open");
   requestPodiumWakeLock();
   bmFocusOverlayElement(ov);
 }
@@ -38717,26 +38723,26 @@ function closePodiumModal() {
   }
   releasePodiumWakeLock();
   const ov = document.getElementById("bmPodiumOverlay");
-  if (ov) ov.style.display = "none";
+  if (ov) ov.classList.remove("is-open");
   bmRestoreOverlayFocus("bmPodiumOverlay");
   schedulePendingBmSwUpdateFlush();
 }
 
 // Gestore Tastiera Unificato (Tendine Blu PRO + Tasto Esc chiude sempre il livello più alto aperto)
 const BM_OVERLAY_STACK = [
-  { id: "bmExitModal",      isOpen: () => document.getElementById("bmExitModal")?.style.display === "flex",       close: () => closeBmExitModal(true) },
-  { id: "bmSelectModal",    isOpen: () => document.getElementById("bmSelectModal")?.style.display === "flex",     close: () => closeBmSelectModal() },
-  { id: "myReadModal",      isOpen: () => document.getElementById("myReadModal")?.style.display === "flex",       close: () => closeMyReadModal() },
+  { id: "bmExitModal",      isOpen: () => document.getElementById("bmExitModal")?.classList.contains("is-open"),       close: () => closeBmExitModal(true) },
+  { id: "bmSelectModal",    isOpen: () => document.getElementById("bmSelectModal")?.classList.contains("is-open"),     close: () => closeBmSelectModal() },
+  { id: "myReadModal",      isOpen: () => document.getElementById("myReadModal")?.classList.contains("is-open"),       close: () => closeMyReadModal() },
   { id: "bmAssistantModal",  isOpen: () => document.getElementById("bmAssistantModal")?.classList.contains("is-open"),  close: () => (typeof bmDialogueBackOrClose === "function" ? bmDialogueBackOrClose() : closeBmAssistantModal()) },
   { id: "bmSettingsDrawer", isOpen: () => Boolean(document.getElementById("bmSettingsDrawer")?.classList.contains("open")), close: () => closeSettingsDrawer() },
-  { id: "bmPodiumOverlay",  isOpen: () => document.getElementById("bmPodiumOverlay")?.style.display === "flex",   close: () => closePodiumModal() },
-  { id: "bmManualViewer",   isOpen: () => document.getElementById("bmManualViewer")?.style.display === "flex",    close: () => closeManualViewer() },
-  { id: "bmStudyLightbox",  isOpen: () => document.getElementById("bmStudyLightbox")?.style.display === "flex",   close: () => closeStudyImageLightbox() },
-  { id: "bpSheet",          isOpen: () => document.getElementById("mapsViewer")?.style.display === "flex" && Boolean(document.getElementById("bpSheet")?.classList.contains("open")), close: () => document.getElementById("bpSheet")?.classList.remove("open") },
-  { id: "mapsViewer",       isOpen: () => document.getElementById("mapsViewer")?.style.display === "flex",        close: () => closeMapViewer() },
-  { id: "proModal",         isOpen: () => document.getElementById("proModal")?.style.display === "flex",          close: () => closeProModal() },
-  { id: "noteModal",        isOpen: () => document.getElementById("noteModal")?.style.display === "flex",         close: () => closeNoteModal() },
-  { id: "verseActionBar",   isOpen: () => document.getElementById("verseActionBar")?.style.display === "flex",    close: () => closeActionBar() }
+  { id: "bmPodiumOverlay",  isOpen: () => document.getElementById("bmPodiumOverlay")?.classList.contains("is-open"),   close: () => closePodiumModal() },
+  { id: "bmManualViewer",   isOpen: () => document.getElementById("bmManualViewer")?.classList.contains("is-open"),    close: () => closeManualViewer() },
+  { id: "bmStudyLightbox",  isOpen: () => document.getElementById("bmStudyLightbox")?.classList.contains("is-open"),   close: () => closeStudyImageLightbox() },
+  { id: "bpSheet",          isOpen: () => document.getElementById("mapsViewer")?.classList.contains("is-open") && Boolean(document.getElementById("bpSheet")?.classList.contains("open")), close: () => document.getElementById("bpSheet")?.classList.remove("open") },
+  { id: "mapsViewer",       isOpen: () => document.getElementById("mapsViewer")?.classList.contains("is-open"),        close: () => closeMapViewer() },
+  { id: "proModal",         isOpen: () => document.getElementById("proModal")?.classList.contains("is-open"),          close: () => closeProModal() },
+  { id: "noteModal",        isOpen: () => document.getElementById("noteModal")?.classList.contains("is-open"),         close: () => closeNoteModal() },
+  { id: "verseActionBar",   isOpen: () => document.getElementById("verseActionBar")?.classList.contains("is-open"),    close: () => closeActionBar() }
 ];
 
 function isAnyBmOverlayOpen() {
@@ -39636,7 +39642,7 @@ function openBmExitStylePreview() {
   bmExitingApp = false;
   bmExitConfirmOpen = true;
   setBmExitModalStep(2);
-  modal.style.display = "flex";
+  modal.classList.add("is-open");
   const prefEl = document.getElementById(getBmExitAnimStyle() === "scroll" ? "bmBiblicalScroll" : "bmExitHandBtn");
   bmFocusOverlayElement(modal, prefEl);
   bmHaptic(14);
@@ -39676,7 +39682,7 @@ function openBmExitModal() {
   bmExitActionLock = false;
   bmExitingApp = false;
   bmExitConfirmOpen = true;
-  modal.style.display = "flex";
+  modal.classList.add("is-open");
   bmFocusOverlayElement(modal, document.getElementById("bmExitNoBtn"));
   bmHaptic(14);
 }
@@ -39685,7 +39691,7 @@ function closeBmExitModal(rearmGuard = true) {
   clearBmExitTimers();
   const modal = document.getElementById("bmExitModal");
   if (modal) {
-    modal.style.display = "none";
+    modal.classList.remove("is-open");
     modal.querySelectorAll(".bm-exit-lit").forEach(el => el.classList.remove("bm-exit-lit"));
   }
   bmExitPreviewMode = false;
@@ -39747,7 +39753,7 @@ function confirmBmAppExit() {
     bmExitingApp = false;
     const modal = document.getElementById("bmExitModal");
     if (modal) {
-      modal.style.display = "flex";
+      modal.classList.add("is-open");
       modal.querySelectorAll(".bm-exit-lit").forEach(el => el.classList.remove("bm-exit-lit"));
     }
     setBmExitModalStep(2);
@@ -40255,7 +40261,7 @@ function onBmExitChoice(shouldExit, btnEl) {
       armBmBackGuard(true);
       return;
     }
-    if (hasUnsavedNoteModalChanges() || document.getElementById("myReadModal")?.style.display === "flex") {
+    if (hasUnsavedNoteModalChanges() || document.getElementById("myReadModal")?.classList.contains("is-open")) {
       armBmBackGuard(true); // chiusura bloccata dal dialogo modifiche non salvate: niente modale di uscita sopra
       return;
     }
@@ -40692,7 +40698,7 @@ async function openVerseXRayModal(forcedVerseNum) {
 
   const body = document.getElementById("proModalBody");
   const proModalEl = document.getElementById("proModal");
-  const needsLoader = !cacheWarm || !proModalEl || proModalEl.style.display !== "flex";
+  const needsLoader = !cacheWarm || !proModalEl || !proModalEl.classList.contains("is-open");
   if (!openProModal(
     `🔬 Raggi X: ${refStr}`,
     needsLoader ? `<div class="loader">🔬 Scansione poliglotta ed esegetica di <b>${escapeHtml(refStr)}</b> in corso...</div>` : null,
@@ -40987,7 +40993,7 @@ function scheduleBmGlobalResize() {
       applySavedBulbPosition();
     }
     const constCanvas = document.getElementById("bmConstCanvas");
-    if (constCanvas && document.getElementById("proModal")?.style.display === "flex" && bmConstState.nodes.length) {
+    if (constCanvas && document.getElementById("proModal")?.classList.contains("is-open") && bmConstState.nodes.length) {
       stopConstellationAnimation();
       const rect = constCanvas.getBoundingClientRect();
       const cssW = Math.max(260, Math.round(rect.width || 340));
@@ -41229,9 +41235,9 @@ function toggleBmZenMode() {
       zenExitBtn.onclick = toggleBmZenMode;
       document.body.appendChild(zenExitBtn);
     }
-    zenExitBtn.style.display = "inline-flex";
+    zenExitBtn.classList.add("is-open");
   } else if (zenExitBtn) {
-    zenExitBtn.style.display = "none";
+    zenExitBtn.classList.remove("is-open");
   }
   applySavedBulbPosition();
 }
@@ -44546,7 +44552,7 @@ function bmStudyLbFit() {
 
 function handleStudyLightboxResize() {
   const lb = document.getElementById("bmStudyLightbox");
-  if (!lb || lb.style.display !== "flex" || !bmStudyLbState.active || !bmStudyLbState.nw || !bmStudyLbState.nh) return;
+  if (!lb || !lb.classList.contains("is-open") || !bmStudyLbState.active || !bmStudyLbState.nw || !bmStudyLbState.nh) return;
   const stage = document.getElementById("bmStudyLbStage");
   if (!stage || !stage.clientWidth || !stage.clientHeight) return;
   const oldFit = bmStudyLbState.fitScale || 1;
@@ -44732,8 +44738,8 @@ async function openStudyImageLightbox(fileName, label = "", caption = "", credit
       capBar.style.display = "none";
     }
   }
-  if (lb.style.display !== "flex") bmSaveOverlayFocus("bmStudyLightbox");
-  lb.style.display = "flex";
+  if (!lb.classList.contains("is-open")) bmSaveOverlayFocus("bmStudyLightbox");
+  lb.classList.add("is-open");
   bmFocusOverlayElement(lb);
 
   const src = await loadStudyImageDataUrl(fileName);
@@ -44783,7 +44789,7 @@ function closeStudyImageLightbox() {
   bmStudyLbState.ptrs.clear();
   const lb = document.getElementById("bmStudyLightbox");
   const img = document.getElementById("bmStudyLbImg");
-  if (lb) lb.style.display = "none";
+  if (lb) lb.classList.remove("is-open");
   if (img) {
     img.onload = null;
     img.onerror = null;
@@ -53170,7 +53176,7 @@ async function openBmDiscernimento(options = {}) {
 }
 async function openBmDiscernimentoFromVerse(bookId, chapter, verse, origin) {
   const pro = document.getElementById("proModal");
-  if (pro && pro.style.display === "flex" && typeof closeProModal === "function") closeProModal();
+  if (pro && pro.classList.contains("is-open") && typeof closeProModal === "function") closeProModal();
   return openBmDiscernimento({ seed: bmDiscSeedFromRef({ bookId, chapter, verse, vSpec: String(verse) }, origin || "") });
 }
 async function bmDiscRefresh() {
