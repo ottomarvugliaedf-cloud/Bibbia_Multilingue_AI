@@ -46121,7 +46121,7 @@ function restoreBmAssistantFromNative(force = false) {
   syncBmAssistantReturnBar();
   openBmAssistantModal({ preserve: true, view: bmDialogueState().view });
   if (bmDialogueState().view === "discernimento") {
-    if (discStale) bmDiscResolveSeed(bmDiscState().seed).then(() => bmDiscRefresh()).catch(err => bmAssistantHandleError(err));
+    if (discStale) { const discToken = ++bmDiscState().token; bmDiscResolveSeed(bmDiscState().seed).then(() => { if (discToken === bmDiscState().token && bmDiscState().open && bmDialogueState().view === "discernimento") return bmDiscRefresh(); }).catch(err => { if (discToken === bmDiscState().token && bmDiscState().open) bmAssistantHandleError(err); }); }
     else bmDiscResumeIfStuck();
   }
   return true;
@@ -50949,7 +50949,7 @@ function syncBmDialogueTabs() {
   const status = document.getElementById("bmAssistantStatus");
   if (title) title.textContent = d.view === "dialogue" ? "Dialogo 🪞" : d.view === "discernimento" ? "Discernimento" : "BM";
   if (status && d.view === "dialogue") status.textContent = bmAssistantEnabled() ? "Passo sopra · voce sotto" : "Solo Dialogo locale · passo sopra, voce sotto";
-  if (status && d.view === "discernimento") status.textContent = (bmDiscState().ampliamenti || []).length ? "Collegamenti locali spiegati · bi12 + ampliamenti scelti" : "Collegamenti locali spiegati · solo bi12";
+  if (status && d.view === "discernimento") status.textContent = (bmDiscState().ampliamenti || []).length ? "Collegamenti locali spiegati · bi12 + ampliamenti scelti" : bmDiscState().whyExtraEditionId ? "Collegamenti locali spiegati · bi12 + verifica collegamento" : "Collegamenti locali spiegati · solo bi12";
   syncBmAssistantReturnBar();
 }
 function setBmDialogueView(view) {
@@ -52442,8 +52442,9 @@ function bmDiscExpressionResults(data, seed) {
     const bridgeHit = typeof bmAssistantBridgeHitIn === "function" ? bmAssistantBridgeHitIn(row.norm, bridges) : null;
     const exactQuery = c.exact;
     let why = "", weight = 0;
+    const phraseValid = content.length >= 2 && (phrase.length >= 4 || phrase.length >= 3 || (phrase.length === 2 && content.length === 2));
     if (exactQuery) { why = `stessa espressione bi12 «${query}»`; weight = 97; }
-    else if (phrase.length >= 4 || (phrase.length >= 3 && content.length >= 2) || (phrase.length === 2 && content.length === 2)) {
+    else if (phraseValid) {
       why = `stessa espressione bi12 «${phrase.join(" ")}»`; weight = 72 + phrase.length * 4 + Math.min(12, c.score);
     } else if (bridgeHit) {
       why = `ponte lessicale dichiarato: «${bridgeHit.bridge.trigger}» → «${bridgeHit.phrase}» nella bi12`; weight = 82 + Math.min(10, c.score);
@@ -52458,7 +52459,7 @@ function bmDiscExpressionResults(data, seed) {
       why = `parola caratteristica condivisa nella bi12: ${stemWords.get(c.shared[0]) || c.shared[0]}`;
       weight = 56 + Math.min(20, c.score * 2);
     }
-    out.push({ kind: "bi12", bookId: row.bookId, chapter: row.chapter, verse: row.verse, vSpec: String(row.verse), title: row.ref, text: row.text, why, weight, source: "Concordanza bi12", phrase: exactQuery ? query : (bridgeHit ? bridgeHit.phrase : phrase.join(" ")), key: row.key });
+    out.push({ kind: "bi12", bookId: row.bookId, chapter: row.chapter, verse: row.verse, vSpec: String(row.verse), title: row.ref, text: row.text, why, weight, source: "Concordanza bi12", phrase: exactQuery ? query : (bridgeHit ? bridgeHit.phrase : (phraseValid ? phrase.join(" ") : "")), highlightTerms: (!exactQuery && !bridgeHit && !phraseValid) ? c.shared.slice(0, 4).map(st => stemWords.get(st) || st) : [], key: row.key });
   }
   out.sort((a, b) => b.weight - a.weight || a.bookId - b.bookId || a.chapter - b.chapter || a.verse - b.verse);
   out.notice = genericNotice;
@@ -52524,7 +52525,7 @@ async function bmDiscInstalledEditions() {
   for (const id of ids) {
     if (!id || id === "gb:bi12" || id.startsWith("bm:")) continue;
     const cached = memoryBibleCache.get(id);
-    const looksBible = bmGlobalCatalogMap.has(id) || /^(gb|helloao):/.test(id) ||
+    const looksBible = bmGlobalCatalogMap.has(id) || /^(gb|epub|helloao):/.test(id) ||
       Boolean(cached && bibleCollection(cached.books).length);
     if (!looksBible) continue;
     const meta = bmGlobalCatalogMap.get(id) || {};
@@ -52623,14 +52624,14 @@ function bmDiscEditionVerseText(bible, bookId, chapter, vSpec) {
     present, missing: nums.filter(n => !byNum.has(n))
   };
 }
-function bmDiscExtraCard(meta, parsed, text, why, weight, phrase = "") {
+function bmDiscExtraCard(meta, parsed, text, why, weight, phrase = "", highlightTerms = []) {
   const vSpec = String(parsed.displayVSpec || parsed.vSpec || parsed.verse || "");
   return {
     kind: "extra", editionId: meta.id, editionName: meta.name, badge: meta.badge, langCode: meta.langCode,
     bookId: Number(parsed.bookId), chapter: Number(parsed.chapter),
     verse: Number(parsed.verse || bmDiscVerseNumbers(vSpec)[0] || 1), vSpec,
     title: `${bmDiscRefLabel(parsed.bookId, parsed.chapter, vSpec)} · ${meta.badge}`,
-    text, why, weight, source: meta.badge, phrase,
+    text, why, weight, source: meta.badge, phrase, highlightTerms,
     key: `${meta.id}|${parsed.bookId}_${parsed.chapter}_${vSpec}`
   };
 }
@@ -52920,8 +52921,11 @@ async function bmDiscExtraSection(seed, editionId) {
       section.groups.bridge.push(bmDiscExtraCard(meta, parsed, row.text, c.bridgeHit.why, 84 + Math.min(10, c.score), c.bridgeHit.phrase));
     } else if (c.queryShared.length >= 2) {
       const phrase = bmDiscLongestPhrase(queryTokens, row.tokens);
+      const phraseContent = phrase.filter(t => t.length >= 3 && !BM_ASSISTANT_STOPWORDS.has(t));
+      const phraseValid = phraseContent.length >= 2 && (phrase.length >= 4 || phrase.length >= 3 || (phrase.length === 2 && phraseContent.length === 2));
+      const terms = c.queryShared.slice(0, 4).map(st => stemWord.get(st) || st);
       section.groups.expression.push(bmDiscExtraCard(meta, parsed, row.text,
-        `parole caratteristiche condivise in ${meta.badge}: ${c.queryShared.slice(0, 4).map(st => stemWord.get(st) || st).join(", ")}`, 60 + Math.min(24, c.score * 2), phrase.join(" ")));
+        `parole caratteristiche condivise in ${meta.badge}: ${terms.join(", ")}`, 60 + Math.min(24, c.score * 2), phraseValid ? phrase.join(" ") : "", phraseValid ? [] : terms));
     } else if (queryStems.length === 1 && c.queryShared.length === 1) {
       const word = stemWord.get(c.queryShared[0]) || query;
       section.groups.expression.push(bmDiscExtraCard(meta, parsed, row.text,
@@ -52955,7 +52959,7 @@ function bmDiscOpenEditionPeek(side) {
   const title = side.title || bmDiscRefLabel(side.bookId, side.chapter, side.vSpec || String(side.verse || ""));
   const opened = openDialogModal(`
     <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px; border-bottom:1px solid rgba(41,182,246,0.4); padding-bottom:6px;">
-      <span style="font-size:15.5px; font-weight:900; color:#00e5ff;">📖 ${escapeHtml(title)}</span>
+      <span style="font-size:15.5px; font-weight:900; color:var(--primary-light);">📖 ${escapeHtml(title)}</span>
       <span class="bm-peek-lang-pill">${escapeHtml(badge)}</span>
     </div>
     <div${isRtlBible(side.editionId) ? ' dir="rtl" class="bm-rtl"' : ""} style="max-height:50dvh; overflow-y:auto; overscroll-behavior:contain; padding:2px 2px 8px 2px; line-height:1.55; white-space:pre-line;">${escapeHtml(side.text || side.missing || "Testo non disponibile in questa edizione.")}</div>
@@ -53118,28 +53122,29 @@ function bmDiscCloseAmplia() {
 }
 function bmDiscSnapshot() {
   const s = bmDiscState();
-  return { seed: s.seed, filter: s.filter, expanded: { ...s.expanded }, levelStack: [...s.levelStack], scrollTop: bmDiscSaveScroll(), highlight: s.highlight, whyTarget: s.whyTarget, results: s.results, notice: s.notice || "", fontiOpen: s.fontiOpen === true, ampliamenti: [...(s.ampliamenti || [])], expandedExtra: { ...(s.expandedExtra || {}) }, versionKey: bmDiscVersionKey() };
+  return { seed: s.seed, filter: s.filter, expanded: { ...s.expanded }, levelStack: [...s.levelStack], scrollTop: bmDiscSaveScroll(), highlight: s.highlight, whyTarget: s.whyTarget, results: s.results, notice: s.notice || "", fontiOpen: s.fontiOpen === true, ampliamenti: [...(s.ampliamenti || [])], whyExtraEditionId: s.whyExtraEditionId || null, expandedExtra: { ...(s.expandedExtra || {}) }, versionKey: bmDiscVersionKey() };
 }
 function bmDiscRestoreSnapshot(snap) {
   if (!snap) return false;
   const s = bmDiscState();
   // Moduli cambiati/eliminati dopo lo snapshot: niente risultati fantasma.
   const stale = Boolean(snap.versionKey && snap.versionKey !== bmDiscVersionKey());
-  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: snap.expanded || { direct: 5, expression: 5, studio: 5 }, levelStack: snap.levelStack || [], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: stale ? null : (snap.results || s.results), notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), expandedExtra: snap.expandedExtra || {}, ampliaOpen: false, ampliaReturnScroll: null, ampliaLoadError: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
+  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: snap.expanded || { direct: 5, expression: 5, studio: 5 }, levelStack: snap.levelStack || [], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: stale ? null : (snap.results || s.results), notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), whyExtraEditionId: snap.whyExtraEditionId || null, expandedExtra: snap.expandedExtra || {}, ampliaOpen: false, ampliaReturnScroll: null, ampliaLoadError: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
   return stale;
 }
 function bmDiscResumeIfStuck() {
   const s = bmDiscState();
-  if (s.seed && s.results && (s.results.studioLoading || s.results.extraLoading) && !s.loading) {
+  if (s.seed && !s.loading && (!s.results || s.results.studioLoading || s.results.extraLoading)) {
     bmDiscRefresh().catch(err => bmAssistantHandleError(err));
   }
 }
 async function bmDiscReturnFromDialogue() {
   const s = bmDiscState();
   const snap = s.snapshot;
+  const stale = Boolean(snap && snap.versionKey && snap.versionKey !== bmDiscVersionKey());
+  if (stale) { const token = ++s.token; await bmDiscResolveSeed(snap.seed); if (token !== s.token || !s.open) return; }
   s.viewStack = [];
-  const stale = snap ? bmDiscRestoreSnapshot(snap) : false;
-  if (stale) await bmDiscResolveSeed(s.seed);
+  if (snap) bmDiscRestoreSnapshot(snap);
   await openBmDiscernimento({
     preserve: true,
     restore: Boolean(!stale && snap && snap.results && !snap.results.studioLoading && !snap.results.extraLoading)
@@ -53152,13 +53157,13 @@ async function openBmDiscernimento(options = {}) {
   d.open = true; d.only = !bmAssistantEnabled(); d.view = "discernimento";
   if (options.seed) {
     s.seed = options.seed; s.levelStack = []; s.filter = "all"; s.expanded = { direct: 5, expression: 5, studio: 5 }; s.expandedExtra = {};
-    s.highlight = false; s.whyTarget = options.whyTarget || null; s.scrollTop = 0; s.viewStack = []; s.snapshot = null; s.fontiOpen = false; s.cambiaOpen = false; s.cambiaQuery = ""; s.cambiaType = "auto"; s.ampliaOpen = false; s.ampliaReturnScroll = null; s.notice = options.notice || ""; s.results = null; s.loading = true;
+    s.highlight = false; s.whyTarget = options.whyTarget || null; s.whyExtraEditionId = options.whyExtraEditionId || null; s.scrollTop = 0; s.viewStack = []; s.snapshot = null; s.fontiOpen = false; s.cambiaOpen = false; s.cambiaQuery = ""; s.cambiaType = "auto"; s.ampliaOpen = false; s.ampliaReturnScroll = null; s.notice = options.notice || ""; s.results = null; s.loading = true;
     if (s.seed.type === "verse" && !s.seed.ref) s.seed.ref = bmDiscRefLabel(s.seed.bookId, s.seed.chapter, String(s.seed.verse));
   }
   ensureBmAssistantDom();
   openBmAssistantModal({ preserve: options.preserve === true, view: "discernimento" });
   renderBmDiscernimento();
-  if (options.seed) s.seed = await bmDiscResolveSeed(s.seed);
+  if (options.seed) { const token = ++s.token; const resolved = await bmDiscResolveSeed(s.seed); if (token !== s.token || !s.open) return false; s.seed = resolved; }
   if (options.seed) await bmDiscRefresh();
   else if (options.restore && s.results && !s.results.studioLoading && !s.results.extraLoading) { s.loading = false; renderBmDiscernimento(); }
   else if (!s.loading) await bmDiscRefresh();
@@ -53181,7 +53186,7 @@ async function bmDiscRefresh() {
       if (token !== s.token) return;
       s.results = partial;
       renderBmDiscernimento();
-    }, [...(s.ampliamenti || [])]);
+    }, [...new Set([...(s.ampliamenti || []), ...(s.whyExtraEditionId ? [s.whyExtraEditionId] : [])])]);
     if (token !== s.token) return;
     s.results = results;
   } catch (_e) {
@@ -53193,7 +53198,19 @@ async function bmDiscRefresh() {
 function bmDiscHighlightText(card) {
   const text = String(card.text || "");
   const s = bmDiscState();
-  if (!s.highlight || !card.phrase) return escapeHtml(text);
+  if (!s.highlight) return escapeHtml(text);
+  if (Array.isArray(card.highlightTerms) && card.highlightTerms.length) {
+    const wanted = new Set(card.highlightTerms.flatMap(t => [bmAssistantNorm(t), bmAssistantStem(bmAssistantNorm(t))]));
+    let out = "", last = 0;
+    for (const m of text.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu)) {
+      const norm = bmAssistantNorm(m[0]);
+      if (!wanted.has(norm) && !wanted.has(bmAssistantStem(norm))) continue;
+      out += escapeHtml(text.slice(last, m.index)) + `<u class="bm-disc-mark">${escapeHtml(m[0])}</u>`;
+      last = m.index + m[0].length;
+    }
+    return out + escapeHtml(text.slice(last));
+  }
+  if (!card.phrase) return escapeHtml(text);
   const phraseTokens = bmAssistantNorm(card.phrase).split(" ").filter(Boolean);
   if (!phraseTokens.length) return escapeHtml(text);
   const words = [...text.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu)];
@@ -53219,9 +53236,9 @@ function bmDiscCardHtml(card, group, idx) {
     <div class="bm-disc-card-text${card.editionId && isRtlBible(card.editionId) ? " bm-rtl" : ""}"${card.editionId && isRtlBible(card.editionId) ? ' dir="rtl"' : ""}>${bmDiscHighlightText(card)}</div>
     <div class="bm-disc-why">Perché: ${escapeHtml(card.why)}</div>
     <div class="bm-disc-actions">
-      <button type="button" class="bm-assistant-action" data-disc-act="open" data-disc-group="${group}" data-disc-idx="${idx}">Apri</button>
-      ${card.kind === "doc" ? "" : `<button type="button" class="bm-assistant-action" data-disc-act="dialogue" data-disc-group="${group}" data-disc-idx="${idx}">🪞 Dialogo</button>`}
-      ${canExpand ? `<button type="button" class="bm-assistant-action" data-disc-act="expand" data-disc-group="${group}" data-disc-idx="${idx}">Espandi ▸</button>` : ""}
+      <button type="button" class="bm-assistant-action" data-disc-act="open" data-disc-group="${escapeHtml(group)}" data-disc-idx="${idx}">Apri</button>
+      ${card.kind === "doc" ? "" : `<button type="button" class="bm-assistant-action" data-disc-act="dialogue" data-disc-group="${escapeHtml(group)}" data-disc-idx="${idx}">🪞 Dialogo</button>`}
+      ${canExpand ? `<button type="button" class="bm-assistant-action" data-disc-act="expand" data-disc-group="${escapeHtml(group)}" data-disc-idx="${idx}">Espandi ▸</button>` : ""}
     </div>
   </article>`;
 }
@@ -53233,7 +53250,7 @@ function bmDiscGroupHtml(id, title, subtitle, cards) {
     <div class="bm-disc-group-head"><div><div class="bm-disc-group-title">${escapeHtml(title)}</div><div class="bm-disc-group-sub">${escapeHtml(subtitle)}</div></div><span class="bm-disc-count">${cards.length}</span></div>
     ${id === "expression" && cards.length ? `<button type="button" class="bm-assistant-action${s.highlight ? " is-active" : ""}" data-disc-act="highlight" aria-pressed="${s.highlight}">Evidenzia espressione</button>` : ""}
     ${cards.length ? cards.slice(0, shown).map((c, i) => bmDiscCardHtml(c, id, i)).join("") : `<div class="bm-disc-empty">Nessun collegamento in questo gruppo per questo seme.</div>`}
-    ${shown < cards.length ? `<button type="button" class="bm-assistant-action bm-disc-more" data-disc-act="more" data-disc-group="${id}">Mostra gli altri ${cards.length - shown}</button>` : ""}
+    ${shown < cards.length ? `<button type="button" class="bm-assistant-action bm-disc-more" data-disc-act="more" data-disc-group="${escapeHtml(id)}">Mostra gli altri ${cards.length - shown}</button>` : ""}
   </section>`;
 }
 function bmDiscExtraGroupHtml(section, subId, title, cards) {
@@ -53244,7 +53261,7 @@ function bmDiscExtraGroupHtml(section, subId, title, cards) {
   return `<div class="bm-disc-subgroup">
     <div class="bm-disc-subgroup-title">${escapeHtml(title)} · ${cards.length}</div>
     ${cards.slice(0, shown).map((c, i) => bmDiscCardHtml(c, `extra:${section.editionId}:${subId}`, i)).join("")}
-    ${shown < cards.length ? `<button type="button" class="bm-assistant-action bm-disc-more" data-disc-act="more-extra" data-disc-group="extra:${section.editionId}:${subId}">Mostra gli altri ${cards.length - shown}</button>` : ""}
+    ${shown < cards.length ? `<button type="button" class="bm-assistant-action bm-disc-more" data-disc-act="more-extra" data-disc-group="${escapeHtml(`extra:${section.editionId}:${subId}`)}">Mostra gli altri ${cards.length - shown}</button>` : ""}
   </div>`;
 }
 function bmDiscExtraHtml(r) {
@@ -53254,12 +53271,13 @@ function bmDiscExtraHtml(r) {
   if (r.extraLoading) return `<div class="bm-disc-empty">Leggo le Bibbie che hai scelto tu, in sezioni separate…</div>`;
   return (r.extra || []).map(section => {
     const total = Object.values(section.groups).reduce((a, x) => a + x.length, 0);
-    return `<section class="bm-disc-group" aria-label="Ampliamento ${escapeHtml(section.badge)}">
-      <div class="bm-disc-group-head"><div><div class="bm-disc-group-title">Ampliamento — ${escapeHtml(section.badge)} (scelta tua)</div>
+    const whyOnly = section.editionId === s.whyExtraEditionId && !(s.ampliamenti || []).includes(section.editionId);
+    return `<section class="bm-disc-group" aria-label="${whyOnly ? "Verifica collegamento" : "Ampliamento"} ${escapeHtml(section.badge)}">
+      <div class="bm-disc-group-head"><div><div class="bm-disc-group-title">${whyOnly ? `Verifica collegamento — ${escapeHtml(section.badge)} (non aggiunta agli ampliamenti)` : `Ampliamento — ${escapeHtml(section.badge)} (scelta tua)`}</div>
       <div class="bm-disc-group-sub">${escapeHtml(section.name)}${section.lang ? " · " + escapeHtml(section.lang) : ""} · conteggi separati, mai fusi con la bi12</div></div>
       <span class="bm-disc-count">${total}</span></div>
       ${section.notice ? `<div class="bm-disc-why-banner" role="status">${escapeHtml(section.notice)}</div>` : ""}
-      ${Object.values(section.groups).flat().some(c => c.phrase) ? `<button type="button" class="bm-assistant-action${s.highlight ? " is-active" : ""}" data-disc-act="highlight" aria-pressed="${s.highlight}">Evidenzia espressione</button>` : ""}
+      ${Object.values(section.groups).flat().some(c => c.phrase || (c.highlightTerms && c.highlightTerms.length)) ? `<button type="button" class="bm-assistant-action${s.highlight ? " is-active" : ""}" data-disc-act="highlight" aria-pressed="${s.highlight}">Evidenzia espressione</button>` : ""}
       ${bmDiscExtraGroupHtml(section, "same", "Stesso riferimento", section.groups.same)}
       ${bmDiscExtraGroupHtml(section, "expression", "Stessa espressione", section.groups.expression)}
       ${bmDiscExtraGroupHtml(section, "bridge", "Ponte lessicale dichiarato", section.groups.bridge)}
@@ -53317,7 +53335,7 @@ function renderBmDiscernimento() {
       <div>✓ Nucleo incorporato: ${audit.nucleoVersetti} versetti / ${audit.nucleoRiferimenti} riferimenti (campione, non totale)</div>
       <div>${audit.perspicacia ? "✓" : "✗"} Perspicacia: ${audit.perspicacia.toLocaleString("it-IT")} voci · ${audit.tuttaSezioni ? "✓" : "✗"} Tutta la Scrittura: ${audit.tuttaSezioni.toLocaleString("it-IT")} sezioni</div>
       <div>${audit.documenti ? "✓" : "✗"} Documenti Studio italiani: ${audit.documenti.toLocaleString("it-IT")} · Profezie ${audit.profezie} · Ermeneutica ${audit.ermeneutica}</div>
-      <div>Base e seme: sola bi12 italiana.${(s.ampliamenti || []).length ? ` Ampliamenti scelti da te: ${s.ampliamenti.map(id => escapeHtml(getShortBibleBadge(id))).join(", ")} (sezioni separate).` : " Nessun ampliamento acceso."}</div>
+      <div>Base e seme: sola bi12 italiana.${(s.ampliamenti || []).length ? ` Ampliamenti scelti da te: ${s.ampliamenti.map(id => escapeHtml(getShortBibleBadge(id))).join(", ")} (sezioni separate).` : s.whyExtraEditionId ? ` Nessun ampliamento acceso; ${escapeHtml(getShortBibleBadge(s.whyExtraEditionId))} verificata solo per il collegamento.` : " Nessun ampliamento acceso."}</div>
     </div>` : "";
   const whyBanner = (() => {
     if (!s.whyTarget || !r) return "";
@@ -53331,8 +53349,8 @@ function renderBmDiscernimento() {
     const loading = Boolean(r.studioLoading || (target.editionId && target.editionId !== "gb:bi12" && r.extraLoading));
     const line = (label, card, pending) => `<div>${label}: <b>${card ? "SÌ" : pending ? "in caricamento…" : "NO"}</b>${card ? " — " + escapeHtml(card.why) : ""}</div>`;
     const prov = target.editionId && target.editionId !== "gb:bi12"
-      ? `<div>Provenienze: sopra bi12 italiana TNM 1987 · sotto ${escapeHtml(getShortBibleBadge(target.editionId))} (edizione scelta da te in Discernimento).</div>` : "";
-    return `<div class="bm-disc-why-banner" role="status"><b>Perché sono collegati?</b>${prov}${line("Diretto", direct)}${line("Stessa espressione bi12", expr)}${line("Studio", studio, r.studioLoading)}${target.editionId && target.editionId !== "gb:bi12" ? line("Ampliamento scelto", extra, r.extraLoading) : ""}${loading ? "<div>Calcolo ancora in corso: il verdetto si completa a Studio e ampliamenti finiti.</div>" : (!direct && !expr && !studio && !extra ? "<div>Nessun collegamento nelle liste calcolate: Espressione considera i primi 150 candidati e Studio non deduce co-citazioni sopra 8 citazioni per paragrafo.</div>" : "")}</div>`;
+      ? `<div>Provenienze: sopra bi12 italiana TNM 1987 · sotto ${escapeHtml(getShortBibleBadge(target.editionId))} (${(s.ampliamenti || []).includes(target.editionId) ? "edizione scelta da te in Discernimento" : "verificata solo per questo collegamento, non aggiunta agli ampliamenti"}).</div>` : "";
+    return `<div class="bm-disc-why-banner" role="status"><b>Perché sono collegati?</b>${prov}${line("Diretto", direct)}${line("Stessa espressione bi12", expr)}${line("Studio", studio, r.studioLoading)}${target.editionId && target.editionId !== "gb:bi12" ? line((s.ampliamenti || []).includes(target.editionId) ? "Ampliamento scelto" : "Verifica edizione", extra, r.extraLoading) : ""}${loading ? "<div>Calcolo ancora in corso: il verdetto si completa a Studio e ampliamenti finiti.</div>" : (!direct && !expr && !studio && !extra ? "<div>Nessun collegamento nelle liste calcolate: Espressione considera i primi 150 candidati e Studio non deduce co-citazioni sopra 8 citazioni per paragrafo.</div>" : "")}</div>`;
   })();
   box.innerHTML = `<div class="bm-disc-scroll">
     ${s.levelStack.length ? `<div class="bm-disc-path">Percorso: ${s.levelStack.map((x, i) => `<button type="button" class="bm-assistant-action" data-disc-act="path" data-disc-idx="${i}" title="${escapeHtml(x.why || "")}">${escapeHtml(x.seed.ref || x.seed.text || "Seme")}</button>`).join(" ▸ ")} ▸ <b>${escapeHtml(seed ? (seed.ref || seed.text) : "")}</b>
@@ -53348,11 +53366,11 @@ function renderBmDiscernimento() {
       </div>
       <div class="bm-disc-seed-text">${escapeHtml(seed ? (seed.missing || seed.text || "Parti da un versetto, una parola o una voce di studio.") : "Parti da un versetto: vedrai collegamenti diretti, stessa espressione bi12 e studio, ciascuno con il perché.")}</div>
       ${seed && seed.choices && seed.choices.length ? `<div class="bm-disc-actions" role="group" aria-label="Scegli rinvio Perspicacia">${seed.choices.map((c, i) => `<button type="button" class="bm-assistant-action" data-disc-act="cambia-choice" data-disc-idx="${i}">${escapeHtml(c.title)}</button>`).join("")}</div>` : ""}
-      <div class="bm-disc-origin">${seed && seed.origin ? `Da ${escapeHtml(seed.origin)} · ` : ""}${(s.ampliamenti || []).length ? "Base bi12 prima, ampliamenti separati sotto." : "Solo bi12 italiana, come hai scelto."}</div>
+      <div class="bm-disc-origin">${seed && seed.origin ? `Da ${escapeHtml(seed.origin)} · ` : ""}${(s.ampliamenti || []).length ? "Base bi12 prima, ampliamenti separati sotto." : s.whyExtraEditionId ? "Base bi12 prima; edizione sotto verificata solo per il collegamento." : "Solo bi12 italiana, come hai scelto."}</div>
       ${s.fontiOpen ? fonti : ""}
       ${s.cambiaOpen ? `<div class="bm-disc-cambia">
         <input id="bmDiscSeedInput" type="text" autocomplete="off" placeholder="Versetto, parola o voce: es. Rivelazione 21:4, grazia, Morte" value="${escapeHtml(s.cambiaQuery)}" aria-label="Cambia seme Discernimento">
-        <div class="bm-disc-actions" role="group" aria-label="Tipo di seme">${[["auto","Automatico"],["verse","Versetto"],["expression","Espressione"],["insight","Voce Studio"]].map(([id,label]) => `<button type="button" class="bm-assistant-action${(s.cambiaType || "auto") === id ? " is-active" : ""}" data-disc-act="cambia-type" data-disc-group="${id}" aria-pressed="${(s.cambiaType || "auto") === id}">${label}</button>`).join("")}</div>
+        <div class="bm-disc-actions" role="group" aria-label="Tipo di seme">${[["auto","Automatico"],["verse","Versetto"],["expression","Espressione"],["insight","Voce Studio"]].map(([id,label]) => `<button type="button" class="bm-assistant-action${(s.cambiaType || "auto") === id ? " is-active" : ""}" data-disc-act="cambia-type" data-disc-group="${escapeHtml(id)}" aria-pressed="${(s.cambiaType || "auto") === id}">${label}</button>`).join("")}</div>
         <div class="bm-disc-actions"><button type="button" class="bm-assistant-action" data-disc-act="cambia-submit">Usa questo seme</button><button type="button" class="bm-assistant-action" data-disc-act="cambia-close">Annulla</button></div>
         <div class="bm-disc-origin">Il tipo di seme lo dichiari tu: riferimento, espressione nella bi12 o voce Studio (Perspicacia/Tutta la Scrittura). Automatico riconosce i riferimenti col parser canonico.</div>
       </div>` : ""}
@@ -53366,7 +53384,7 @@ function renderBmDiscernimento() {
     ${!seed && !s.loading ? `<div class="bm-disc-empty"><button type="button" class="bm-assistant-action" data-disc-act="current">Usa il versetto che stai leggendo</button></div>` : ""}
     ${r && seed ? `<div class="bm-disc-filters" role="group" aria-label="Gruppi Discernimento">
       ${[["all", "Tutti"], ["direct", `Diretti ${r.direct.length}`], ["expression", `Espressione ${r.expression.length}`], ["studio", `Studio ${r.studioLoading ? "…" : r.studio.length}`]].map(([id, label]) =>
-        `<button type="button" class="bm-assistant-action${s.filter === id ? " is-active" : ""}" data-disc-act="filter" data-disc-group="${id}" aria-pressed="${s.filter === id}">${label}</button>`).join("")}
+        `<button type="button" class="bm-assistant-action${s.filter === id ? " is-active" : ""}" data-disc-act="filter" data-disc-group="${escapeHtml(id)}" aria-pressed="${s.filter === id}">${label}</button>`).join("")}
     </div>
     ${bmDiscGroupHtml("direct", "Collegamenti diretti", "Riferimenti e note che puntano qui", r.direct)}
     ${bmDiscGroupHtml("expression", "Stessa espressione nella bi12", "Le stesse parole caratteristiche", r.expression)}
@@ -53482,10 +53500,11 @@ async function bmDiscPathBack(targetIdx) {
   const target = Number.isInteger(targetIdx) ? targetIdx : s.levelStack.length - 1;
   const entry = s.levelStack[target];
   if (!entry) return;
+  const stale = Boolean(entry.snapshot && entry.snapshot.versionKey && entry.snapshot.versionKey !== bmDiscVersionKey());
+  if (stale) { const token = ++s.token; await bmDiscResolveSeed(entry.seed); if (token !== s.token || !s.open) return; }
   s.levelStack = s.levelStack.slice(0, target);
-  const stale = bmDiscRestoreSnapshot(entry.snapshot);
+  bmDiscRestoreSnapshot(entry.snapshot);
   s.seed = entry.seed;
-  if (stale) await bmDiscResolveSeed(s.seed);
   if (!stale && entry.snapshot && entry.snapshot.results && !entry.snapshot.results.studioLoading && !entry.snapshot.results.extraLoading) {
     s.loading = false; renderBmDiscernimento();
   } else if (!s.loading) await bmDiscRefresh();
@@ -53537,7 +53556,7 @@ async function bmDiscHandleClick(ev) {
   }
   else if (act === "amplia-close") { bmDiscCloseAmplia(); }
   else if (act === "amplia-apply") {
-    s.ampliamenti = [...new Set(s.ampliaDraft || [])];
+    s.ampliamenti = [...new Set(s.ampliaDraft || [])]; s.whyExtraEditionId = null;
     s.ampliaOpen = false; s.filter = "all"; s.expandedExtra = {};
     if (Number.isFinite(s.ampliaReturnScroll)) s.scrollTop = s.ampliaReturnScroll; else bmDiscSaveScroll();
     s.ampliaReturnScroll = null;
@@ -53546,7 +53565,7 @@ async function bmDiscHandleClick(ev) {
   }
   else if (act === "amplia-clear") {
     const wasOpen = s.ampliaOpen;
-    s.ampliamenti = []; s.ampliaDraft = []; s.ampliaOpen = false; s.expandedExtra = {};
+    s.ampliamenti = []; s.whyExtraEditionId = null; s.ampliaDraft = []; s.ampliaOpen = false; s.expandedExtra = {};
     if (wasOpen && Number.isFinite(s.ampliaReturnScroll)) s.scrollTop = s.ampliaReturnScroll; else bmDiscSaveScroll();
     s.ampliaReturnScroll = null;
     bmDiscClearExtraCaches();
@@ -53578,8 +53597,13 @@ async function bmDiscHandleClick(ev) {
     if (s.expandBusy) return;
     s.expandBusy = true; s.notice = "";
     try {
-    s.levelStack.push({ seed: s.seed, why: card.why, snapshot: bmDiscSnapshot() });
-    s.seed = await bmDiscResolveSeed(bmDiscSeedFromCard(card, "espanso da " + (s.levelStack[s.levelStack.length - 1].seed.ref || "seme")));
+    const parentSeed = s.seed;
+    const parentSnapshot = bmDiscSnapshot();
+    const token = ++s.token;
+    const resolved = await bmDiscResolveSeed(bmDiscSeedFromCard(card, "espanso da " + (parentSeed.ref || "seme")));
+    if (token !== s.token || !s.open) return;
+    s.levelStack.push({ seed: parentSeed, why: card.why, snapshot: parentSnapshot });
+    s.seed = resolved; s.whyExtraEditionId = null;
     s.filter = "all"; s.expanded = { direct: 5, expression: 5, studio: 5 }; s.expandedExtra = {}; s.ampliaOpen = false; s.ampliaReturnScroll = null; s.cambiaOpen = false; s.cambiaQuery = ""; s.cambiaType = "auto"; s.scrollTop = 0; s.highlight = false; s.whyTarget = null;
     await bmDiscRefresh();
     } finally { s.expandBusy = false; }
@@ -53600,13 +53624,12 @@ async function bmDiscWhyFromDialogue() {
     renderBmDialogue(); return;
   }
   const disc = bmDiscState();
-  if (bottom.editionId && bottom.editionId !== "gb:bi12" && !(disc.ampliamenti || []).includes(bottom.editionId)) {
-    disc.ampliamenti = [...(disc.ampliamenti || []), bottom.editionId];
-    syncBmDialogueTabs();
-  }
+  const whyExtraEditionId = bottom.editionId && bottom.editionId !== "gb:bi12" && !(disc.ampliamenti || []).includes(bottom.editionId) ? bottom.editionId : null;
   await openBmDiscernimento({
     seed: bmDiscSeedFromRef(top, "Dialogo 🪞"),
     whyTarget: { bookId: bottom.bookId, chapter: bottom.chapter, verse: bottom.verse || bmDiscVerseNumbers(bottom.vSpec)[0] || 1, editionId: bottom.editionId || "gb:bi12" },
+    whyExtraEditionId,
+    notice: whyExtraEditionId ? `Edizione ${getShortBibleBadge(whyExtraEditionId)} verificata solo per questo collegamento: non aggiunta agli ampliamenti scelti da te.` : "",
     preserve: true
   });
 }
