@@ -45878,7 +45878,7 @@ function removeBmAssistantDom() {
   const d = bmAssistantState.dialogue;
   if (d) { d.open = false; d.returnPending = false; d.view = "chat"; d.only = false; d.synthesisOpen = false; d.changeSide = -1; d.highlightMode = "off"; d.busy = false; d.groqToken = (d.groqToken || 0) + 1; }
   const disc = bmAssistantState.discernimento;
-  if (disc) { disc.open = false; disc.returnPending = false; disc.cambiaOpen = false; disc.highlight = false; disc.token++; }
+  if (disc) { disc.open = false; disc.returnPending = false; disc.cambiaOpen = false; disc.ampliaOpen = false; disc.ampliaReturnScroll = null; disc.highlight = false; disc.token++; }
   ["bmAssistantHeaderBtn", "bmAssistantFab", "bmAssistantModal", "bmAssistantReturnBar"].forEach(id => document.getElementById(id)?.remove());
 }
 function bmDialogueLive() {
@@ -46107,12 +46107,16 @@ function restoreBmAssistantFromNative(force = false) {
   bmAssistantState.returnPending = false;
   bmDialogueState().returnPending = false;
   bmDiscState().returnPending = false;
-  if (bmDialogueState().view === "discernimento" && bmDiscState().snapshot) bmDiscRestoreSnapshot(bmDiscState().snapshot);
+  const discSnap = bmDialogueState().view === "discernimento" ? bmDiscState().snapshot : null;
+  const discStale = discSnap ? bmDiscRestoreSnapshot(discSnap) : false;
   bmAssistantState.dragX = bmAssistantState.returnDragX || 0;
   bmAssistantState.dragY = bmAssistantState.returnDragY || 0;
   syncBmAssistantReturnBar();
   openBmAssistantModal({ preserve: true, view: bmDialogueState().view });
-  if (bmDialogueState().view === "discernimento") bmDiscResumeIfStuck();
+  if (bmDialogueState().view === "discernimento") {
+    if (discStale) bmDiscResolveSeed(bmDiscState().seed).then(() => bmDiscRefresh()).catch(err => bmAssistantHandleError(err));
+    else bmDiscResumeIfStuck();
+  }
   return true;
 }
 function closeBmAssistantModal() {
@@ -46122,7 +46126,7 @@ function closeBmAssistantModal() {
   bmDialogueState().groqToken = (bmDialogueState().groqToken || 0) + 1;
   bmAssistantState.returnPending = false;
   bmDialogueState().returnPending = false;
-  bmDiscState().returnPending = false; bmDiscState().open = false; if (typeof bmDiscClearExtraCaches === "function") bmDiscClearExtraCaches(); bmDiscState().cambiaOpen = false; bmDiscState().highlight = false; bmDiscState().loading = false; bmDiscState().token++;
+  bmDiscState().returnPending = false; bmDiscState().open = false; if (typeof bmDiscClearExtraCaches === "function") bmDiscClearExtraCaches(); bmDiscState().cambiaOpen = false; bmDiscState().ampliaOpen = false; bmDiscState().ampliaReturnScroll = null; bmDiscState().highlight = false; bmDiscState().loading = false; bmDiscState().token++;
   bmDialogueState().open = false;
   bmDialogueState().highlightMode = "off";
   syncBmAssistantReturnBar();
@@ -51675,11 +51679,13 @@ async function bmDialogueOpenOriginal(idx) {
     || (side.kind === "si" && Number.isInteger(side.bi) && Number.isInteger(side.ci))
     || (side.kind === "bi12" && side.bookId && side.chapter);
   if (!valid) { d.notice = "Fonte non apribile: coordinate locali assenti."; renderBmDialogue(); return; }
+  // Peek edizione extra (#myReadModal z 1300) sta sopra BM (1280):
+  // non sospendere, così Chiudi (Resta qui) lascia Dialogo dov'era.
+  if (side.kind === "bi12" && side.editionId && side.editionId !== "gb:bi12") { bmDiscOpenEditionPeek(side); return; }
   suspendBmAssistantForNative();
   try {
     if (side.kind === "insight") await showInsightView(side.idx);
     else if (side.kind === "si") await showSiReader(side.siKind || "b", side.bi, side.ci);
-    else if (side.editionId && side.editionId !== "gb:bi12") bmDiscOpenEditionPeek(side);
     else await openRef(side.bookId, side.chapter, side.wholeChapter ? 0 : (side.vSpec || String(side.verse || 1)));
   } catch (_e) { /* vista nativa invariata, Dialogo resta in attesa */ }
 }
@@ -51737,7 +51743,7 @@ async function bmDialogueHandleClick(ev) {
     }
     const ref = typeof parseRefStringToTarget === "function" ? parseRefStringToTarget(refText, false, "it") : bmAssistantExtractReference(refText);
     if (ref && ref.bookId) {
-      if (target && target.kind === "bi12" && Number(target.bookId) === Number(ref.bookId) && Number(target.chapter) === Number(ref.chapter)
+      if (target && target.kind === "bi12" && (target.editionId || "gb:bi12") === "gb:bi12" && Number(target.bookId) === Number(ref.bookId) && Number(target.chapter) === Number(ref.chapter)
         && Boolean(target.wholeChapter) === !ref.vSpec
         && String(target.wholeChapter ? "" : (target.vSpec || target.verse || "")) === String(ref.vSpec || "")) return;
       await bmDialogueSetSide(targetIdx, { kind: "bi12", title: refText, text: "", ...ref }, true,
@@ -51847,7 +51853,7 @@ const bmDiscExtraIncomingCache = new Map(); // LRU max 2 indici entranti margina
 let bmDiscExtraCacheGen = 0;
 function bmDiscClearExtraCaches() { bmDiscExtraCacheGen++; bmDiscExtraIndexCache.clear(); bmDiscExtraIncomingCache.clear(); }
 function bmDiscInvalidate() { bmDiscData = null; bmDiscDataPromise = null; bmDiscStudyPromise = null; bmDiscClearExtraCaches(); if (bmAssistantState.discernimento) bmAssistantState.discernimento.installedEditions = null; }
-function bmDiscVersionKey() { return [bmBibleDataVersion.get("gb:bi12") || 0, bmBibleDataVersion.get("gb:nwtsty") || 0, safeGetStorage("bm_insight_ts") || "", safeGetStorage("bm_si_ts") || "", safeGetStorage("bm_xrefs_ext_ts") || "", safeGetStorage("bm_nwtsty_xrefs_ts") || ""].join("|"); }
+function bmDiscVersionKey() { return [[...bmBibleDataVersion.entries()].sort().map(([id, v]) => `${id}:${v}`).join(","), safeGetStorage("bm_insight_ts") || "", safeGetStorage("bm_si_ts") || "", safeGetStorage("bm_xrefs_ext_ts") || "", safeGetStorage("bm_nwtsty_xrefs_ts") || ""].join("|"); }
 const bmDiscYield = () => new Promise(r => setTimeout(r, 0));
 function bmDiscKey(bookId, chapter, verse) { return `${Number(bookId)}_${Number(chapter)}_${Number(verse)}`; }
 function bmDiscRefLabel(bookId, chapter, vSpec) {
@@ -52581,7 +52587,7 @@ function bmDiscExtraCard(meta, parsed, text, why, weight, phrase = "") {
     key: `${meta.id}|${parsed.bookId}_${parsed.chapter}_${vSpec}`
   };
 }
-async function bmDiscExtraIncoming(meta, xrefs) {
+async function bmDiscExtraIncoming(meta, xrefs, bible = null) {
   const cacheGen = bmDiscExtraCacheGen;
   if (bmDiscExtraIncomingCache.has(meta.id)) {
     const hit = bmDiscExtraIncomingCache.get(meta.id);
@@ -52623,6 +52629,46 @@ async function bmDiscExtraIncoming(meta, xrefs) {
       }
     }
     if (++i % 20000 === 0) await bmDiscYield();
+  }
+  // c.marginal nei capitoli dell'edizione Studio extra: stessa fonte
+  // dei suoi xrefs, fusi e deduplicati come per lo Studio italiano.
+  if (bible) {
+    let ci = 0;
+    for (const b of bibleCollection(bible.books)) {
+      const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
+      if (!bookId) continue;
+      for (const c of bibleCollection(b.chapters)) {
+        const chapter = bmAssistantBibleNumber(c, ["chapter", "ch", "number", "id"]);
+        if (!chapter || !c.marginal || typeof c.marginal !== "object") continue;
+        for (const [verseKey, groups] of Object.entries(c.marginal)) {
+          const verse = Number(verseKey);
+          if (!verse || !Array.isArray(groups)) continue;
+          const anchor = bmDiscKey(bookId, chapter, verse);
+          for (const g of groups) for (const raw of (g && g.refs) || []) {
+            for (const seg of segmentsCached(raw)) {
+              const nums = bmDiscVerseNumbers(seg.vSpec);
+              const targets = seg.endChapter ? [] : nums.length ? nums.slice(0, 200).map(v => [seg.chapter, v])
+                : !String(seg.vSpec || "").trim() ? [[seg.chapter, 0]] : [];
+              if (seg.endChapter) {
+                const lo0 = nums[0] || 1;
+                for (let ch = seg.chapter; ch <= seg.endChapter && targets.length < 3000; ch++) {
+                  const lo = ch === seg.chapter ? lo0 : 1;
+                  const hi = ch === seg.endChapter ? seg.endVerse : 176;
+                  for (let v = lo; v <= hi && targets.length < 3000; v++) targets.push([ch, v]);
+                }
+              }
+              for (const [tChapter, tVerse] of targets) {
+                const tk = bmDiscKey(seg.bookId, tChapter, tVerse);
+                let arr = incoming.get(tk);
+                if (!arr) incoming.set(tk, arr = []);
+                if (!arr.includes(anchor)) arr.push(anchor);
+              }
+            }
+          }
+        }
+        if (++ci % 400 === 0) await bmDiscYield();
+      }
+    }
   }
   if (cacheGen === bmDiscExtraCacheGen) {
     bmDiscExtraIncomingCache.set(meta.id, incoming);
@@ -52697,8 +52743,18 @@ async function bmDiscExtraSection(seed, editionId) {
       section.notice = `Versetto assente alle coordinate ${mapped.mapped ? "mappate" : "del seme"} in ${meta.badge}: dichiarato, nessun versetto vicino sostituito. ${mapped.note}.`;
     }
     // Riferimenti propri dell'edizione (solo archivi marginali suoi).
-    const xrefs = await idbGet(`bm:nwtsty_xrefs:${editionId}`).catch(() => null);
-    if (xrefs && typeof xrefs === "object" && !Array.isArray(xrefs) && Object.keys(xrefs).length) {
+    const xrefsRaw = await idbGet(`bm:nwtsty_xrefs:${editionId}`).catch(() => null);
+    const xrefs = xrefsRaw && typeof xrefsRaw === "object" && !Array.isArray(xrefsRaw) ? xrefsRaw : {};
+    const seedChapter = getOfflineChapterObjFast(bible, seed.bookId, seed.chapter);
+    const marginalGroups = seedChapter && seedChapter.marginal ? (seedChapter.marginal[String(seed.verse)] || seedChapter.marginal[seed.verse] || []) : [];
+    const marginalRefs = [];
+    for (const g of Array.isArray(marginalGroups) ? marginalGroups : []) for (const r of (g && g.refs) || []) marginalRefs.push(r);
+    const incoming = await bmDiscExtraIncoming(meta, xrefs, bible);
+    const anchors = new Set([
+      ...(incoming.get(seed.key) || []),
+      ...(incoming.get(bmDiscKey(seed.bookId, seed.chapter, 0)) || [])
+    ]);
+    if (Object.keys(xrefs).length || marginalRefs.length || anchors.size || incoming.size) {
       const seen = new Set();
       const addRefCard = (parsed, why, weight) => {
         const dedup = `${parsed.bookId}_${parsed.chapter}_${parsed.displayVSpec || parsed.vSpec || ""}`;
@@ -52709,16 +52765,11 @@ async function bmDiscExtraSection(seed, editionId) {
         section.groups.refs.push(bmDiscExtraCard(meta, parsed, hit.text,
           `${why}${hit.missing.length ? ` · assenti in questa edizione: ${hit.missing.join(", ")}` : ""}`, weight));
       };
-      for (const raw of xrefs[seed.key] || []) {
+      for (const raw of [...(xrefs[seed.key] || []), ...marginalRefs]) {
         for (const seg of bmDiscRefSegments(raw, null, meta.langCode)) {
           if (!bmDiscRefContains(seg, seed)) addRefCard(seg, `riferimento marginale proprio di ${meta.badge} dal seme`, 92);
         }
       }
-      const incoming = await bmDiscExtraIncoming(meta, xrefs);
-      const anchors = new Set([
-        ...(incoming.get(seed.key) || []),
-        ...(incoming.get(bmDiscKey(seed.bookId, seed.chapter, 0)) || [])
-      ]);
       for (const anchor of anchors) {
         if (anchor === seed.key) continue;
         const m = anchor.match(/^(\d+)_(\d+)_(\d+)$/);
@@ -52793,27 +52844,26 @@ async function bmDiscExtraSection(seed, editionId) {
       exact: Boolean(exactNorm && ` ${index.verses[c.ord].norm} `.includes(` ${exactNorm} `)),
       bridgeHit: bridgePhrases.find(bp => bmAssistantPhraseStemHit(index.verses[c.ord].norm, bp.phrase)) || null }))
     .filter(c => c.exact || c.bridgeHit || c.queryShared.length >= 2 ||
-      (c.queryShared.length === 1 && index.stemPostings.get(c.queryShared[0]).length <= 300))
+      (queryStems.length === 1 && c.queryShared.length === 1 && index.stemPostings.get(c.queryShared[0]).length <= 300))
     .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || a.ord - b.ord)
     .slice(0, 150);
   for (const c of candidates) {
     const row = index.verses[c.ord];
     const parsed = { bookId: row.bookId, chapter: row.chapter, verse: row.verse, vSpec: String(row.verse) };
-    if (c.bridgeHit && !c.exact && !c.queryShared.length) {
-      section.groups.bridge.push(bmDiscExtraCard(meta, parsed, row.text, c.bridgeHit.why, 84 + Math.min(10, c.score), c.bridgeHit.phrase));
-    } else if (c.exact) {
+    if (c.exact) {
       section.groups.expression.push(bmDiscExtraCard(meta, parsed, row.text,
         `stessa espressione «${query}» in ${meta.badge} (riscontro di wording in questa edizione)`, 95, query));
+    } else if (c.bridgeHit && c.queryShared.length < 2) {
+      // Ponte dichiarato prima del match parziale di una sola parola.
+      section.groups.bridge.push(bmDiscExtraCard(meta, parsed, row.text, c.bridgeHit.why, 84 + Math.min(10, c.score), c.bridgeHit.phrase));
     } else if (c.queryShared.length >= 2) {
       const phrase = bmDiscLongestPhrase(queryTokens, row.tokens);
       section.groups.expression.push(bmDiscExtraCard(meta, parsed, row.text,
         `parole caratteristiche condivise in ${meta.badge}: ${c.queryShared.slice(0, 4).map(st => stemWord.get(st) || st).join(", ")}`, 60 + Math.min(24, c.score * 2), phrase.join(" ")));
-    } else if (c.queryShared.length === 1) {
+    } else if (queryStems.length === 1 && c.queryShared.length === 1) {
       const word = stemWord.get(c.queryShared[0]) || query;
       section.groups.expression.push(bmDiscExtraCard(meta, parsed, row.text,
         `parola caratteristica «${word}» in ${meta.badge}`, 58 + Math.min(20, c.score * 2), word));
-    } else if (c.bridgeHit) {
-      section.groups.bridge.push(bmDiscExtraCard(meta, parsed, row.text, c.bridgeHit.why, 84 + Math.min(10, c.score), c.bridgeHit.phrase));
     }
   }
   for (const key of ["expression", "bridge"]) {
@@ -52855,6 +52905,7 @@ function bmDiscOpenEditionPeek(side) {
     const d = bmDialogueState();
     d.notice = "Anteprima edizione non apribile in questo momento.";
     if (bmAssistantState.modalOpen && d.view === "dialogue") renderBmDialogue();
+    else if (bmAssistantState.modalOpen && d.view === "discernimento") { bmDiscState().notice = "Anteprima edizione non apribile in questo momento."; renderBmDiscernimento(); }
   }
   return opened;
 }
@@ -52906,12 +52957,15 @@ function bmDiscCloseAmplia() {
 }
 function bmDiscSnapshot() {
   const s = bmDiscState();
-  return { seed: s.seed, filter: s.filter, expanded: { ...s.expanded }, levelStack: [...s.levelStack], scrollTop: bmDiscSaveScroll(), highlight: s.highlight, whyTarget: s.whyTarget, results: s.results, notice: s.notice || "", fontiOpen: s.fontiOpen === true, ampliamenti: [...(s.ampliamenti || [])], expandedExtra: { ...(s.expandedExtra || {}) } };
+  return { seed: s.seed, filter: s.filter, expanded: { ...s.expanded }, levelStack: [...s.levelStack], scrollTop: bmDiscSaveScroll(), highlight: s.highlight, whyTarget: s.whyTarget, results: s.results, notice: s.notice || "", fontiOpen: s.fontiOpen === true, ampliamenti: [...(s.ampliamenti || [])], expandedExtra: { ...(s.expandedExtra || {}) }, versionKey: bmDiscVersionKey() };
 }
 function bmDiscRestoreSnapshot(snap) {
-  if (!snap) return;
+  if (!snap) return false;
   const s = bmDiscState();
-  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: snap.expanded || { direct: 5, expression: 5, studio: 5 }, levelStack: snap.levelStack || [], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: snap.results || s.results, notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), expandedExtra: snap.expandedExtra || {}, ampliaOpen: false, ampliaReturnScroll: null, ampliaLoadError: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
+  // Moduli cambiati/eliminati dopo lo snapshot: niente risultati fantasma.
+  const stale = Boolean(snap.versionKey && snap.versionKey !== bmDiscVersionKey());
+  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: snap.expanded || { direct: 5, expression: 5, studio: 5 }, levelStack: snap.levelStack || [], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: stale ? null : (snap.results || s.results), notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), expandedExtra: snap.expandedExtra || {}, ampliaOpen: false, ampliaReturnScroll: null, ampliaLoadError: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
+  return stale;
 }
 function bmDiscResumeIfStuck() {
   const s = bmDiscState();
@@ -52923,10 +52977,11 @@ async function bmDiscReturnFromDialogue() {
   const s = bmDiscState();
   const snap = s.snapshot;
   s.viewStack = ["discernimento"];
-  if (snap) bmDiscRestoreSnapshot(snap);
+  const stale = snap ? bmDiscRestoreSnapshot(snap) : false;
+  if (stale) await bmDiscResolveSeed(s.seed);
   await openBmDiscernimento({
     preserve: true,
-    restore: Boolean(snap && snap.results && !snap.results.studioLoading && !snap.results.extraLoading)
+    restore: Boolean(!stale && snap && snap.results && !snap.results.studioLoading && !snap.results.extraLoading)
   });
 }
 async function openBmDiscernimento(options = {}) {
@@ -52979,12 +53034,20 @@ function bmDiscHighlightText(card) {
   const s = bmDiscState();
   if (!s.highlight || !card.phrase) return escapeHtml(text);
   const phraseTokens = bmAssistantNorm(card.phrase).split(" ").filter(Boolean);
+  if (!phraseTokens.length) return escapeHtml(text);
   const words = [...text.matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu)];
+  const markAt = i => {
+    const from = words[i].index, to = words[i + phraseTokens.length - 1].index + words[i + phraseTokens.length - 1][0].length;
+    return `${escapeHtml(text.slice(0, from))}<u class="bm-disc-mark">${escapeHtml(text.slice(from, to))}</u>${escapeHtml(text.slice(to))}`;
+  };
   for (let i = 0; i + phraseTokens.length <= words.length; i++) {
-    if (phraseTokens.every((t, j) => bmAssistantNorm(words[i + j][0]) === t)) {
-      const from = words[i].index, to = words[i + phraseTokens.length - 1].index + words[i + phraseTokens.length - 1][0].length;
-      return `${escapeHtml(text.slice(0, from))}<u class="bm-disc-mark">${escapeHtml(text.slice(from, to))}</u>${escapeHtml(text.slice(to))}`;
-    }
+    if (phraseTokens.every((t, j) => bmAssistantNorm(words[i + j][0]) === t)) return markAt(i);
+  }
+  // Ponti agganciati per stem (crocifisso -> crocifissi): secondo
+  // passaggio per stem, solo se la forma esatta non ha trovato nulla.
+  const phraseStems = phraseTokens.map(t => bmAssistantStem(t));
+  for (let i = 0; i + phraseTokens.length <= words.length; i++) {
+    if (phraseStems.every((t, j) => bmAssistantStem(bmAssistantNorm(words[i + j][0])) === t)) return markAt(i);
   }
   return escapeHtml(text);
 }
@@ -53158,6 +53221,9 @@ function renderBmDiscernimento() {
 }
 async function bmDiscOpenCard(card) {
   const s = bmDiscState();
+  // Peek edizione extra sopra BM: non sospendere, Chiudi (Resta qui)
+  // lascia Discernimento dov'era.
+  if (card.kind === "extra") { bmDiscOpenEditionPeek(card); return; }
   s.snapshot = bmDiscSnapshot();
   s.viewStack = ["discernimento"];
   suspendBmAssistantForNative();
@@ -53165,7 +53231,6 @@ async function bmDiscOpenCard(card) {
     if (card.kind === "insight") await showInsightView(card.idx);
     else if (card.kind === "si") await showSiReader(card.siKind || "b", card.bi, card.ci);
     else if (card.kind === "doc") await showStudyDocsView(card.docId, false, "gb:nwtsty");
-    else if (card.kind === "extra") bmDiscOpenEditionPeek(card);
     else await openRef(card.bookId, card.chapter, card.endChapter ? String(card.verse || 1) : (card.vSpec || 0));
   } catch (_e) {}
 }
@@ -53244,9 +53309,10 @@ async function bmDiscPathBack(targetIdx) {
   const entry = s.levelStack[target];
   if (!entry) return;
   s.levelStack = s.levelStack.slice(0, target);
-  bmDiscRestoreSnapshot(entry.snapshot);
+  const stale = bmDiscRestoreSnapshot(entry.snapshot);
   s.seed = entry.seed;
-  if (entry.snapshot && entry.snapshot.results && !entry.snapshot.results.studioLoading && !entry.snapshot.results.extraLoading) {
+  if (stale) await bmDiscResolveSeed(s.seed);
+  if (!stale && entry.snapshot && entry.snapshot.results && !entry.snapshot.results.studioLoading && !entry.snapshot.results.extraLoading) {
     s.loading = false; renderBmDiscernimento();
   } else if (!s.loading) await bmDiscRefresh();
   else renderBmDiscernimento();
