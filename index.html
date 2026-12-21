@@ -52992,7 +52992,8 @@ async function bmDiscCompute(seed, onPartial, ampliamenti = []) {
   return { ...withStudio, extra, extraLoading: false };
 }
 function bmDiscSeedFromRef(ref, origin = "") {
-  return { type: "verse", bookId: Number(ref.bookId), chapter: Number(ref.chapter), verse: Number(ref.verse || bmDiscVerseNumbers(ref.vSpec)[0] || 1), vSpec: String(ref.vSpec || ref.verse || 1), key: "", ref: "", text: "", origin };
+  const verse = Number(ref.verse || bmDiscVerseNumbers(ref.vSpec)[0] || 1);
+  return { type: "verse", bookId: Number(ref.bookId), chapter: Number(ref.chapter), verse, vSpec: String(verse), key: "", ref: "", text: "", origin };
 }
 async function bmDiscResolveSeed(seed) {
   const data = await bmDiscLoadData();
