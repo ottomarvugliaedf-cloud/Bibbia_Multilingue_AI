@@ -52670,7 +52670,8 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null) {
       }
     }
   }
-  if (cacheGen === bmDiscExtraCacheGen) {
+  // Mappe vuote (edizioni senza marginali) fuori dall'LRU: non devono sfrattare mappe reali.
+  if (cacheGen === bmDiscExtraCacheGen && incoming.size) {
     bmDiscExtraIncomingCache.set(meta.id, incoming);
     while (bmDiscExtraIncomingCache.size > 2) bmDiscExtraIncomingCache.delete(bmDiscExtraIncomingCache.keys().next().value);
   }
