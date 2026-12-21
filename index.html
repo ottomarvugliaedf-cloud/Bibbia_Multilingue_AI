@@ -8055,8 +8055,13 @@ body.oled-mode .pub-ref-badge {
     .bm-disc-icon svg { width:100%; height:100%; }
     .bm-disc-scroll { padding:10px; }
     .bm-disc-seed,.bm-disc-card,.bm-disc-why-banner { border:1px solid var(--border-color); border-radius:14px; padding:11px 12px; margin-bottom:10px; background:color-mix(in srgb, var(--bg-main) 72%, transparent); }
-    .bm-disc-seed-row { display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
-    .bm-disc-seed-title { flex:1 1 150px; min-width:0; font-weight:900; font-size:16px; overflow-wrap:anywhere; }
+    /* Riga seme: titolo intero sopra, controlli sotto in ordine
+       Fonti · Amplia a…/+N Bibbie ✕ · Cambia (a destra): nessuna
+       compressione del titolo né wrap casuale su Pixel stretti. */
+    .bm-disc-seed-row { display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin-top:8px; }
+    .bm-disc-seed-row .bm-assistant-action { flex:0 0 auto; min-height:34px; min-width:34px; padding:4px 10px; font-size:12.5px; white-space:nowrap; }
+    .bm-disc-seed-row .bm-disc-cambia-btn { margin-left:auto; }
+    .bm-disc-seed-title { font-weight:900; font-size:16px; overflow-wrap:anywhere; }
     .bm-disc-seed-text,.bm-disc-card-text { margin-top:7px; line-height:1.5; font-size:15px; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; }
     .bm-disc-origin { margin-top:6px; font-size:12px; color:var(--text-muted); font-weight:700; }
     .bm-disc-fonti { margin-top:9px; line-height:1.55; font-size:13px; border-top:1px solid var(--border-color); padding-top:8px; }
@@ -8088,7 +8093,7 @@ body.oled-mode .pub-ref-badge {
     .bm-disc-amplia-lang { font-size:12px; color:var(--text-muted); font-weight:700; }
     .bm-disc-subgroup { margin-top:10px; }
     .bm-disc-subgroup-title { font-weight:900; font-size:13px; margin-bottom:7px; }
-    #bmDiscAmpliaSheet { scroll-margin-top:64px; }
+    #bmDiscAmpliaSheet { scroll-margin-top:10px; }
     body.bm-paper-on .bm-dialogue-side { background:rgba(255,250,240,.72); border-color:#ccb996; }
     body.bm-paper-on .bm-dialogue-picker input { background:#fffdf7; color:#2b2118; border-color:#bfa984; }
     body.bm-paper-on .bm-dialogue-picker input::placeholder { color:#5c4a38; opacity:1; }
@@ -51682,7 +51687,7 @@ function bmDialogueBackOrClose() {
   const d = bmDialogueState();
   if (d.view === "discernimento") {
     const disc = bmDiscState();
-    if (disc.ampliaOpen) { disc.ampliaOpen = false; renderBmDiscernimento(); return "bmDiscernimentoAmplia"; }
+    if (disc.ampliaOpen) { bmDiscCloseAmplia(); return "bmDiscernimentoAmplia"; }
     if (disc.cambiaOpen) { disc.cambiaOpen = false; clearBmDialogueKbState(); renderBmDiscernimento(); return "bmDiscernimentoCambia"; }
     if (disc.levelStack.length) { bmDiscPathBack().catch(err => bmAssistantHandleError(err)); return "bmDiscernimentoLevel"; }
     closeBmAssistantModal(); return "bmAssistantModal";
@@ -51830,7 +51835,7 @@ function bmDiscState() {
     open: false, returnPending: false, seed: null, filter: "all", expanded: { direct: 5, expression: 5, studio: 5 },
     levelStack: [], scrollTop: 0, fontiOpen: false, highlight: false, cambiaOpen: false, cambiaQuery: "",
     loading: false, error: "", results: null, whyTarget: null, viewStack: [], snapshot: null, token: 0, notice: "",
-    ampliamenti: [], ampliaOpen: false, ampliaDraft: [], installedEditions: null, expandedExtra: {}
+    ampliamenti: [], ampliaOpen: false, ampliaDraft: [], ampliaReturnScroll: null, ampliaLoadError: false, installedEditions: null, expandedExtra: {}
   };
   return bmAssistantState.discernimento;
 }
@@ -52892,6 +52897,13 @@ function bmDiscSaveScroll() {
   if (view) s.scrollTop = view.scrollTop;
   return s.scrollTop;
 }
+function bmDiscCloseAmplia() {
+  const s = bmDiscState();
+  s.ampliaOpen = false;
+  if (Number.isFinite(s.ampliaReturnScroll)) s.scrollTop = s.ampliaReturnScroll;
+  s.ampliaReturnScroll = null;
+  renderBmDiscernimento();
+}
 function bmDiscSnapshot() {
   const s = bmDiscState();
   return { seed: s.seed, filter: s.filter, expanded: { ...s.expanded }, levelStack: [...s.levelStack], scrollTop: bmDiscSaveScroll(), highlight: s.highlight, whyTarget: s.whyTarget, results: s.results, notice: s.notice || "", fontiOpen: s.fontiOpen === true, ampliamenti: [...(s.ampliamenti || [])], expandedExtra: { ...(s.expandedExtra || {}) } };
@@ -52899,7 +52911,7 @@ function bmDiscSnapshot() {
 function bmDiscRestoreSnapshot(snap) {
   if (!snap) return;
   const s = bmDiscState();
-  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: snap.expanded || { direct: 5, expression: 5, studio: 5 }, levelStack: snap.levelStack || [], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: snap.results || s.results, notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), expandedExtra: snap.expandedExtra || {}, ampliaOpen: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
+  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: snap.expanded || { direct: 5, expression: 5, studio: 5 }, levelStack: snap.levelStack || [], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: snap.results || s.results, notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), expandedExtra: snap.expandedExtra || {}, ampliaOpen: false, ampliaReturnScroll: null, ampliaLoadError: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
 }
 function bmDiscResumeIfStuck() {
   const s = bmDiscState();
@@ -52924,7 +52936,7 @@ async function openBmDiscernimento(options = {}) {
   d.open = true; d.only = !bmAssistantEnabled(); d.view = "discernimento";
   if (options.seed) {
     s.seed = options.seed; s.levelStack = []; s.filter = "all"; s.expanded = { direct: 5, expression: 5, studio: 5 }; s.expandedExtra = {};
-    s.highlight = false; s.whyTarget = options.whyTarget || null; s.scrollTop = 0; s.viewStack = []; s.snapshot = null; s.fontiOpen = false; s.ampliaOpen = false; s.notice = options.notice || ""; s.results = null; s.loading = true;
+    s.highlight = false; s.whyTarget = options.whyTarget || null; s.scrollTop = 0; s.viewStack = []; s.snapshot = null; s.fontiOpen = false; s.ampliaOpen = false; s.ampliaReturnScroll = null; s.notice = options.notice || ""; s.results = null; s.loading = true;
     if (s.seed.type === "verse" && !s.seed.ref) s.seed.ref = bmDiscRefLabel(s.seed.bookId, s.seed.chapter, String(s.seed.verse));
   }
   ensureBmAssistantDom();
@@ -53037,20 +53049,26 @@ function bmDiscAmpliaHtml() {
   if (!s.ampliaOpen) return "";
   const list = s.installedEditions;
   const seedIsExpression = s.seed && s.seed.type !== "verse";
-  const rows = !list
-    ? `<div class="bm-disc-empty">Leggo l'elenco delle Bibbie installate…</div>`
-    : !list.length
-      ? `<div class="bm-disc-empty">Nessun'altra Bibbia installata su questo telefono: resta la sola bi12.</div>`
-      : list.map(ed => `<div class="bm-disc-amplia-row">
+  const missingDraft = list ? (s.ampliaDraft || []).filter(id => !list.some(ed => ed.id === id)) : [];
+  const rows = s.ampliaLoadError
+    ? `<div class="bm-disc-empty">Non sono riuscito a leggere l'elenco delle Bibbie installate: chiudi e riprova da Amplia a… La base resta la sola bi12.</div>`
+    : !list
+      ? `<div class="bm-disc-empty">Leggo l'elenco delle Bibbie installate…</div>`
+      : (!list.length && !missingDraft.length
+        ? `<div class="bm-disc-empty">Nessun'altra Bibbia installata su questo telefono: resta la sola bi12.</div>`
+        : list.map(ed => `<div class="bm-disc-amplia-row">
           <div class="bm-disc-amplia-name">${escapeHtml(ed.name)}<div class="bm-disc-amplia-lang">${escapeHtml(ed.lang || ed.langCode)} · ${escapeHtml(ed.badge)}${seedIsExpression && !ed.italian ? " · seme italiano: parti da un versetto" : ""}</div></div>
           <label class="bm-switch"><input type="checkbox" data-disc-amplia="${escapeHtml(ed.id)}" ${(s.ampliaDraft || []).includes(ed.id) ? "checked" : ""} aria-label="Cerca anche in ${escapeHtml(ed.badge)}"><span class="bm-slider"></span></label>
-        </div>`).join("");
+        </div>`).join("") + missingDraft.map(id => `<div class="bm-disc-amplia-row">
+          <div class="bm-disc-amplia-name">${escapeHtml(getShortBibleBadge(id))}<div class="bm-disc-amplia-lang">non più installata su questo telefono: spegni per rimuoverla dagli ampliamenti</div></div>
+          <label class="bm-switch"><input type="checkbox" data-disc-amplia="${escapeHtml(id)}" checked aria-label="Rimuovi ${escapeHtml(getShortBibleBadge(id))} dagli ampliamenti"><span class="bm-slider"></span></label>
+        </div>`).join(""));
   return `<div class="bm-disc-card" id="bmDiscAmpliaSheet" role="group" aria-label="Amplia a altre Bibbie installate">
     <div class="bm-disc-card-title">Amplia a…</div>
     <div class="bm-disc-why">La bi12 italiana resta base, seme e prima sezione. Accendi solo le Bibbie installate dove vuoi cercare anche: sezioni e conteggi separati, nessun ripiego silenzioso.</div>
     ${rows}
     <div class="bm-disc-actions">
-      <button type="button" class="bm-assistant-action" data-disc-act="amplia-apply">Cerca anche qui</button>
+      <button type="button" class="bm-assistant-action" data-disc-act="amplia-apply"${!list || s.ampliaLoadError ? " disabled" : ""}>Cerca anche qui</button>
       <button type="button" class="bm-assistant-action" data-disc-act="amplia-clear">Torna solo bi12</button>
       <button type="button" class="bm-assistant-action" data-disc-act="amplia-close">Annulla</button>
     </div>
@@ -53095,14 +53113,16 @@ function renderBmDiscernimento() {
     ${s.levelStack.length ? `<div class="bm-disc-path">Percorso: ${s.levelStack.map((x, i) => `<button type="button" class="bm-assistant-action" data-disc-act="path" data-disc-idx="${i}" title="${escapeHtml(x.why || "")}">${escapeHtml(x.seed.ref || x.seed.text || "Seme")}</button>`).join(" ▸ ")} ▸ <b>${escapeHtml(seed ? (seed.ref || seed.text) : "")}</b>
       <button type="button" class="bm-assistant-action" data-disc-act="path-back">← Indietro</button><button type="button" class="bm-assistant-action" data-disc-act="path-root">Torna al seme</button></div>` : ""}
     <div class="bm-disc-seed">
+      <div class="bm-disc-seed-title">${BM_DISC_ICON}<span>${escapeHtml(seed ? (seed.ref || seed.text || seed.title || "Discernimento") : "Discernimento")}</span></div>
       <div class="bm-disc-seed-row">
-        <div class="bm-disc-seed-title">${BM_DISC_ICON}<span>${escapeHtml(seed ? (seed.ref || seed.text || seed.title || "Discernimento") : "Discernimento")}</span></div>
         <button type="button" class="bm-assistant-action" data-disc-act="fonti" aria-expanded="${s.fontiOpen}">Fonti ${audit && audit.bi12Verses ? "✓" : "!"} ${s.fontiOpen ? "▴" : "▾"}</button>
-        <button type="button" class="bm-assistant-action" data-disc-act="cambia">Cambia</button>
-        ${(s.ampliamenti || []).length ? `<button type="button" class="bm-assistant-action is-active" data-disc-act="amplia-open" aria-label="Ampliamenti attivi: modifica">+${s.ampliamenti.length} ${s.ampliamenti.length === 1 ? "Bibbia" : "Bibbie"}</button><button type="button" class="bm-assistant-action" data-disc-act="amplia-clear" aria-label="Spegni ampliamenti e torna solo bi12">✕</button>` : ""}
+        ${(s.ampliamenti || []).length
+          ? `<button type="button" class="bm-assistant-action is-active" data-disc-act="amplia-open" aria-expanded="${s.ampliaOpen}" aria-controls="bmDiscAmpliaSheet" title="Ampliamenti attivi: tocca per modificare le Bibbie scelte" aria-label="Ampliamenti attivi, ${s.ampliamenti.length} ${s.ampliamenti.length === 1 ? "Bibbia" : "Bibbie"}: modifica">+${s.ampliamenti.length} ${s.ampliamenti.length === 1 ? "Bibbia" : "Bibbie"}</button><button type="button" class="bm-assistant-action" data-disc-act="amplia-clear" title="Spegni ampliamenti e torna solo bi12" aria-label="Spegni ampliamenti e torna solo bi12">✕</button>`
+          : `<button type="button" class="bm-assistant-action" data-disc-act="amplia-open" aria-expanded="${s.ampliaOpen}" aria-controls="bmDiscAmpliaSheet" title="Cerca anche in altre Bibbie installate (ora solo bi12)">Amplia a…</button>`}
+        <button type="button" class="bm-assistant-action bm-disc-cambia-btn" data-disc-act="cambia">Cambia</button>
       </div>
       <div class="bm-disc-seed-text">${escapeHtml(seed ? (seed.missing || seed.text || "Parti da un versetto, una parola o una voce di studio.") : "Parti da un versetto: vedrai collegamenti diretti, stessa espressione bi12 e studio, ciascuno con il perché.")}</div>
-      ${seed && seed.origin ? `<div class="bm-disc-origin">Da ${escapeHtml(seed.origin)}</div>` : ""}
+      <div class="bm-disc-origin">${seed && seed.origin ? `Da ${escapeHtml(seed.origin)} · ` : ""}${(s.ampliamenti || []).length ? "Base bi12 prima, ampliamenti separati sotto." : "Solo bi12 italiana, come hai scelto."}</div>
       ${s.fontiOpen ? fonti : ""}
       ${s.cambiaOpen ? `<div class="bm-disc-cambia">
         <input id="bmDiscSeedInput" type="text" autocomplete="off" placeholder="Versetto, parola o voce: es. Rivelazione 21:4, grazia, Morte" value="${escapeHtml(s.cambiaQuery)}" aria-label="Cambia seme Discernimento">
@@ -53110,6 +53130,7 @@ function renderBmDiscernimento() {
         <div class="bm-disc-origin">Il tipo di seme lo dichiari tu: riferimento, espressione nella bi12 o voce Perspicacia.</div>
       </div>` : ""}
     </div>
+    ${bmDiscAmpliaHtml()}
     ${whyBanner}
     ${s.notice ? `<div class="bm-disc-why-banner" role="status">${escapeHtml(s.notice)}</div>` : ""}
     ${r && r.expressionNotice ? `<div class="bm-disc-why-banner" role="status">${escapeHtml(r.expressionNotice)}</div>` : ""}
@@ -53123,9 +53144,7 @@ function renderBmDiscernimento() {
     ${bmDiscGroupHtml("direct", "Collegamenti diretti", "Riferimenti e note che puntano qui", r.direct)}
     ${bmDiscGroupHtml("expression", "Stessa espressione nella bi12", "Le stesse parole caratteristiche", r.expression)}
     ${bmDiscGroupHtml("studio", "Studio", r.studioLoading ? "Costruisco l'indice citazioni Perspicacia/Tutta…" : "Perspicacia e Tutta la Scrittura", r.studio)}
-    ${bmDiscExtraHtml(r)}
-    ${bmDiscAmpliaHtml()}
-    <div class="bm-disc-actions"><button type="button" class="bm-assistant-action" data-disc-act="amplia-open">Amplia a…</button><span class="bm-disc-origin">${(s.ampliamenti || []).length ? "Base bi12 prima, ampliamenti separati sotto." : "Solo bi12 italiana, come hai scelto."}</span></div>` : (seed ? bmDiscAmpliaHtml() : "")}
+    ${bmDiscExtraHtml(r)}` : ""}
   </div>`;
   box.scrollTop = s.scrollTop || 0;
   if (s.cambiaOpen) {
@@ -53257,29 +53276,39 @@ async function bmDiscHandleClick(ev) {
     return section ? section.groups[m[2]][idx] || null : null;
   })();
   if (act === "amplia-open") {
-    bmDiscSaveScroll();
+    if (s.ampliaOpen) { bmDiscCloseAmplia(); return; }
+    s.ampliaReturnScroll = bmDiscSaveScroll();
     s.ampliaDraft = [...(s.ampliamenti || [])];
-    s.ampliaOpen = true;
+    s.ampliaOpen = true; s.ampliaLoadError = false;
+    if (s.cambiaOpen) { s.cambiaOpen = false; clearBmDialogueKbState(); }
     renderBmDiscernimento();
-    const scrollAmplia = () => {
-      document.getElementById("bmDiscAmpliaSheet")?.scrollIntoView({ block: "start" });
-      const view = document.getElementById("bmDiscernimentoView");
-      if (view) s.scrollTop = view.scrollTop;
+    document.getElementById("bmDiscAmpliaSheet")?.scrollIntoView({ block: "start" });
+    const view = document.getElementById("bmDiscernimentoView");
+    if (view) s.scrollTop = view.scrollTop;
+    const draftRef = s.ampliaDraft;
+    const settleAmplia = () => {
+      if (!s.ampliaOpen || s.ampliaDraft !== draftRef) return;
+      const v = document.getElementById("bmDiscernimentoView");
+      const cur = v ? v.scrollTop : null;
+      renderBmDiscernimento();
+      if (v && cur !== null) { v.scrollTop = cur; s.scrollTop = cur; }
     };
-    scrollAmplia();
-    bmDiscInstalledEditions().then(() => { if (s.ampliaOpen) { renderBmDiscernimento(); scrollAmplia(); } }).catch(() => {});
+    bmDiscInstalledEditions().then(settleAmplia).catch(() => { if (s.ampliaOpen && s.ampliaDraft === draftRef) s.ampliaLoadError = true; settleAmplia(); });
   }
-  else if (act === "amplia-close") { bmDiscSaveScroll(); s.ampliaOpen = false; renderBmDiscernimento(); }
+  else if (act === "amplia-close") { bmDiscCloseAmplia(); }
   else if (act === "amplia-apply") {
-    bmDiscSaveScroll();
-    s.ampliamenti = [...(s.ampliaDraft || [])];
+    s.ampliamenti = [...new Set(s.ampliaDraft || [])];
     s.ampliaOpen = false; s.filter = "all"; s.expandedExtra = {};
+    if (Number.isFinite(s.ampliaReturnScroll)) s.scrollTop = s.ampliaReturnScroll; else bmDiscSaveScroll();
+    s.ampliaReturnScroll = null;
     syncBmDialogueTabs();
     await bmDiscRefresh();
   }
   else if (act === "amplia-clear") {
-    bmDiscSaveScroll();
+    const wasOpen = s.ampliaOpen;
     s.ampliamenti = []; s.ampliaDraft = []; s.ampliaOpen = false; s.expandedExtra = {};
+    if (wasOpen && Number.isFinite(s.ampliaReturnScroll)) s.scrollTop = s.ampliaReturnScroll; else bmDiscSaveScroll();
+    s.ampliaReturnScroll = null;
     bmDiscClearExtraCaches();
     syncBmDialogueTabs();
     await bmDiscRefresh();
@@ -53294,7 +53323,7 @@ async function bmDiscHandleClick(ev) {
   else if (act === "filter") { s.filter = group; s.scrollTop = 0; renderBmDiscernimento(); }
   else if (act === "more") { bmDiscSaveScroll(); s.expanded[group] = (s.expanded[group] || 5) + 10; renderBmDiscernimento(); }
   else if (act === "highlight") { bmDiscSaveScroll(); s.highlight = !s.highlight; renderBmDiscernimento(); }
-  else if (act === "cambia") { bmDiscSaveScroll(); s.cambiaOpen = true; s.cambiaQuery = ""; s.cambiaFocusOnce = true; renderBmDiscernimento(); }
+  else if (act === "cambia") { bmDiscSaveScroll(); s.ampliaOpen = false; s.ampliaReturnScroll = null; s.cambiaOpen = true; s.cambiaQuery = ""; s.cambiaFocusOnce = true; renderBmDiscernimento(); }
   else if (act === "cambia-close") { bmDiscSaveScroll(); s.cambiaOpen = false; clearBmDialogueKbState(); renderBmDiscernimento(); }
   else if (act === "current") {
     const ref = bmDialogueCurrentRef();
@@ -53304,7 +53333,7 @@ async function bmDiscHandleClick(ev) {
   } else if (act === "expand" && card) {
     s.levelStack.push({ seed: s.seed, why: card.why, snapshot: bmDiscSnapshot() });
     s.seed = await bmDiscResolveSeed(bmDiscSeedFromRef(card, "espanso da " + (s.levelStack[s.levelStack.length - 1].seed.ref || "seme")));
-    s.filter = "all"; s.expanded = { direct: 5, expression: 5, studio: 5 }; s.expandedExtra = {}; s.ampliaOpen = false; s.scrollTop = 0; s.highlight = false; s.whyTarget = null;
+    s.filter = "all"; s.expanded = { direct: 5, expression: 5, studio: 5 }; s.expandedExtra = {}; s.ampliaOpen = false; s.ampliaReturnScroll = null; s.scrollTop = 0; s.highlight = false; s.whyTarget = null;
     await bmDiscRefresh();
   } else if (act === "path-back" || act === "path" || act === "path-root") {
     await bmDiscPathBack(act === "path-root" ? 0 : act === "path" ? idx : undefined);
