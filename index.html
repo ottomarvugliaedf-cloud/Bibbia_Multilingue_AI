@@ -3458,6 +3458,9 @@ body.oled-mode .pub-ref-badge {
     transition: none;
     --bm-bulb-min-bottom: 0px;
   }
+  #bmProphecyWidget.bm-no-transition {
+    transition: none;
+  }
   body.bm-miniplayer-open #bmProphecyWidget:not(.bm-dragging-bulb),
   body.bm-actionbar-open #bmProphecyWidget:not(.bm-dragging-bulb) {
     --bm-bulb-min-bottom: calc(154px + env(safe-area-inset-bottom, 0px));
@@ -19032,24 +19035,8 @@ function openThreeWitnessesSynopsis(otRef, ntRef, titleStr = "", noteStr = "") {
     const eff = transId || state.trans1;
     if (eff === "gb:lxx" || eff === "gb:wlc" || eff === "gb:aleppo") {
       const p = parseRefStringToTarget(otRef, false, "it");
-      if (p && Number(p.bookId) === 29 && Number(p.chapter) === 2) {
-        const vs = parseVerseSpecToArray(p.vSpec);
-        if (vs.length && vs.every(v => v >= 28 && v <= 32)) {
-          return `Gioele 3:${shiftSplitPsalmVerseSpec(p.vSpec, -27)}`;
-        }
-      }
-      if (p && Number(p.bookId) === 32 && Number(p.chapter) === 1) {
-        const vs = parseVerseSpecToArray(p.vSpec);
-        if (vs.length === 1 && vs[0] === 17) {
-          return "Giona 2:1";
-        }
-      }
-      if (p && Number(p.bookId) === 39 && Number(p.chapter) === 4) {
-        const vs = parseVerseSpecToArray(p.vSpec);
-        if (vs.length && vs.every(v => v >= 1 && v <= 6)) {
-          return `Malachia 3:${shiftSplitPsalmVerseSpec(p.vSpec, 18)}`;
-        }
-      }
+      const mapped = p ? mapModernToOriginalVersification(p.bookId, p.chapter, p.vSpec) : null;
+      if (mapped && mapped.vSpec) return `${getBook(Number(p.bookId)).name} ${mapped.chapter}:${mapped.vSpec}`;
     }
     return otRef;
   };
@@ -19242,6 +19229,57 @@ function shiftSplitPsalmVerseSpec(vSpec, delta) {
   return isContiguous ? `${shifted[0]}-${shifted[shifted.length - 1]}` : shifted.join(", ");
 }
 
+// Fonte unica di versificazione MT/LXX ↔ Bibbie moderne (Gioele, Giona,
+// Malachia): Sinossi e Discernimento leggono le stesse coordinate mappate,
+// mai copie locali divergenti. Ritorna null se nessuna mappatura si applica
+// o se un capitolo intero si divide tra due capitoli dell'altro sistema.
+function mapModernToOriginalVersification(bookId, chapter, vSpec) {
+  const nums = parseVerseSpecToArray(vSpec);
+  const spec = String(vSpec || "").trim();
+  const shifted = (ch, delta, emptySpec = "") => ({
+    chapter: ch,
+    vSpec: nums.length ? shiftSplitPsalmVerseSpec(spec, delta) : emptySpec
+  });
+  if (Number(bookId) === 29) { // Gioele: moderno 2:28-32 = MT/LXX 3:1-5; moderno 3 = MT/LXX 4
+    if (chapter === 2 && nums.length && nums.every(v => v >= 28 && v <= 32)) return shifted(3, -27);
+    if (chapter === 3) return shifted(4, 0);
+    return null;
+  }
+  if (Number(bookId) === 32) { // Giona: moderno 1:17 = MT/LXX 2:1; moderno 2 = MT/LXX 2:2-11
+    if (chapter === 1 && nums.length === 1 && nums[0] === 17) return { chapter: 2, vSpec: "1" };
+    if (chapter === 2) return shifted(2, 1, "2-11");
+    return null;
+  }
+  if (Number(bookId) === 39) { // Malachia: moderno 4:1-6 = MT/LXX 3:19-24
+    if (chapter === 4 && (!nums.length || nums.every(v => v >= 1 && v <= 6))) return shifted(3, 18, "19-24");
+    return null;
+  }
+  return null;
+}
+function mapOriginalToModernVersification(bookId, chapter, vSpec) {
+  const nums = parseVerseSpecToArray(vSpec);
+  const spec = String(vSpec || "").trim();
+  const shifted = (ch, delta, emptySpec = "") => ({
+    chapter: ch,
+    vSpec: nums.length ? shiftSplitPsalmVerseSpec(spec, delta) : emptySpec
+  });
+  if (Number(bookId) === 29) {
+    if (chapter === 3 && nums.length && nums.every(v => v >= 1 && v <= 5)) return shifted(2, 27);
+    if (chapter === 4) return shifted(3, 0);
+    return null;
+  }
+  if (Number(bookId) === 32) {
+    if (chapter === 2 && nums.length === 1 && nums[0] === 1) return { chapter: 1, vSpec: "17" };
+    if (chapter === 2 && nums.length && nums.every(v => v >= 2)) return shifted(2, -1);
+    return null;
+  }
+  if (Number(bookId) === 39) {
+    if (chapter === 3 && nums.length && nums.every(v => v >= 19 && v <= 24)) return shifted(4, -18);
+    return null;
+  }
+  return null;
+}
+
 function getSynopsisLxxPsalmToggleInfo(col) {
   if (!col) return null;
   const effTrans = col.transId || state.trans1;
@@ -19253,76 +19291,55 @@ function getSynopsisLxxPsalmToggleInfo(col) {
   const psalmTitle = "Alterna numerazione Salmi Masoretica ↔ Settanta (LXX; nei Salmi con soprascritta il versetto LXX può slittare di +1)";
   // Supporto versificazione Gioele: MT/LXX (4 capitoli: 3:1-5) ↔ Bibbie IT/EN (3 capitoli: 2:28-32)
   if (Number(parsed.bookId) === 29) {
-    const jCh = Number(parsed.chapter) || 0;
-    const jVerses = parseVerseSpecToArray(parsed.vSpec);
     const isOrigFourCh = effTrans === "gb:lxx" || effTrans === "gb:wlc" || effTrans === "gb:aleppo";
-    if (isOrigFourCh && jCh === 2 && jVerses.length && jVerses.every(v => v >= 28 && v <= 32)) {
-      const shiftedSpec = shiftSplitPsalmVerseSpec(parsed.vSpec, -27);
-      return {
-        altRef: `Gioele 3:${shiftedSpec}`,
-        label: `⇄ ${effTrans === "gb:lxx" ? "LXX" : "MT"} Gl 3:${shiftedSpec}`,
-        title: joelTitle,
-        nextShifted: true
-      };
-    }
-    if (!isOrigFourCh && jCh === 3 && jVerses.length && jVerses.every(v => v >= 1 && v <= 5)) {
-      const shiftedSpec = shiftSplitPsalmVerseSpec(parsed.vSpec, 27);
-      return {
-        altRef: `Gioele 2:${shiftedSpec}`,
-        label: `⇄ IT Gl 2:${shiftedSpec}`,
-        title: joelTitle,
-        nextShifted: false
-      };
-    }
-    return null;
+    const mapped = isOrigFourCh
+      ? mapModernToOriginalVersification(29, Number(parsed.chapter) || 0, parsed.vSpec)
+      : mapOriginalToModernVersification(29, Number(parsed.chapter) || 0, parsed.vSpec);
+    // In Sinossi il toggle scatta solo sul passo che cambia capitolo tra i
+    // due sistemi (2:28-32 ↔ 3:1-5), come prima: il resto è già allineato.
+    if (!mapped || !mapped.vSpec || mapped.chapter === Number(parsed.chapter)) return null;
+    if (isOrigFourCh && mapped.chapter !== 3) return null;
+    if (!isOrigFourCh && mapped.chapter !== 2) return null;
+    return {
+      altRef: `Gioele ${mapped.chapter}:${mapped.vSpec}`,
+      label: isOrigFourCh
+        ? `⇄ ${effTrans === "gb:lxx" ? "LXX" : "MT"} Gl ${mapped.chapter}:${mapped.vSpec}`
+        : `⇄ IT Gl ${mapped.chapter}:${mapped.vSpec}`,
+      title: joelTitle,
+      nextShifted: isOrigFourCh
+    };
   }
   // Supporto versificazione Giona: MT/LXX (2:1) ↔ Bibbie IT/EN (1:17)
   if (Number(parsed.bookId) === 32) {
-    const gCh = Number(parsed.chapter) || 0;
-    const gVerses = parseVerseSpecToArray(parsed.vSpec);
     const isOrigJonah = effTrans === "gb:lxx" || effTrans === "gb:wlc" || effTrans === "gb:aleppo";
-    if (isOrigJonah && gCh === 1 && gVerses.length === 1 && gVerses[0] === 17) {
-      return {
-        altRef: "Giona 2:1",
-        label: `⇄ ${effTrans === "gb:lxx" ? "LXX" : "MT"} Gio 2:1`,
-        title: jonahTitle,
-        nextShifted: true
-      };
-    }
-    if (!isOrigJonah && gCh === 2 && gVerses.length === 1 && gVerses[0] === 1) {
-      return {
-        altRef: "Giona 1:17",
-        label: "⇄ IT Gio 1:17",
-        title: jonahTitle,
-        nextShifted: false
-      };
-    }
-    return null;
+    const mapped = isOrigJonah
+      ? mapModernToOriginalVersification(32, Number(parsed.chapter) || 0, parsed.vSpec)
+      : mapOriginalToModernVersification(32, Number(parsed.chapter) || 0, parsed.vSpec);
+    if (!mapped || mapped.chapter === Number(parsed.chapter)) return null;
+    return {
+      altRef: `Giona ${mapped.chapter}:${mapped.vSpec}`,
+      label: isOrigJonah
+        ? `⇄ ${effTrans === "gb:lxx" ? "LXX" : "MT"} Gio ${mapped.chapter}:${mapped.vSpec}`
+        : `⇄ IT Gio ${mapped.chapter}:${mapped.vSpec}`,
+      title: jonahTitle,
+      nextShifted: isOrigJonah
+    };
   }
   // Supporto versificazione Malachia: MT/LXX (3 capitoli: 3:19-24) ↔ Bibbie IT/EN (4 capitoli: 4:1-6)
   if (Number(parsed.bookId) === 39) {
-    const mCh = Number(parsed.chapter) || 0;
-    const mVerses = parseVerseSpecToArray(parsed.vSpec);
     const isOrigThreeCh = effTrans === "gb:lxx" || effTrans === "gb:wlc" || effTrans === "gb:aleppo";
-    if (isOrigThreeCh && mCh === 4 && mVerses.length && mVerses.every(v => v >= 1 && v <= 6)) {
-      const shiftedSpec = shiftSplitPsalmVerseSpec(parsed.vSpec, 18);
-      return {
-        altRef: `Malachia 3:${shiftedSpec}`,
-        label: `⇄ ${effTrans === "gb:lxx" ? "LXX" : "MT"} Mal 3:${shiftedSpec}`,
-        title: malTitle,
-        nextShifted: true
-      };
-    }
-    if (!isOrigThreeCh && mCh === 3 && mVerses.length && mVerses.every(v => v >= 19 && v <= 24)) {
-      const shiftedSpec = shiftSplitPsalmVerseSpec(parsed.vSpec, -18);
-      return {
-        altRef: `Malachia 4:${shiftedSpec}`,
-        label: `⇄ IT Mal 4:${shiftedSpec}`,
-        title: malTitle,
-        nextShifted: false
-      };
-    }
-    return null;
+    const mapped = isOrigThreeCh
+      ? mapModernToOriginalVersification(39, Number(parsed.chapter) || 0, parsed.vSpec)
+      : mapOriginalToModernVersification(39, Number(parsed.chapter) || 0, parsed.vSpec);
+    if (!mapped || !mapped.vSpec || mapped.chapter === Number(parsed.chapter)) return null;
+    return {
+      altRef: `Malachia ${mapped.chapter}:${mapped.vSpec}`,
+      label: isOrigThreeCh
+        ? `⇄ ${effTrans === "gb:lxx" ? "LXX" : "MT"} Mal ${mapped.chapter}:${mapped.vSpec}`
+        : `⇄ IT Mal ${mapped.chapter}:${mapped.vSpec}`,
+      title: malTitle,
+      nextShifted: isOrigThreeCh
+    };
   }
   if (effTrans !== "gb:lxx") return null;
   if (Number(parsed.bookId) !== 19) return null;
@@ -42121,11 +42138,11 @@ function applySavedBulbPosition() {
     try { if (orb.hasPointerCapture(e.pointerId)) orb.releasePointerCapture(e.pointerId); } catch (err) { console.debug(err); }
     if (e.type === "pointercancel") {
       if (liftedAtStart && Math.abs(lastDy) < 14) {
-        widget.style.transition = "none";
+        widget.classList.add("bm-no-transition");
         widget.style.setProperty("--bm-bulb-bottom", baseBottomAtStart + "px");
         widget.classList.remove("bm-dragging-bulb");
         void widget.offsetHeight;
-        widget.style.transition = "";
+        widget.classList.remove("bm-no-transition");
       } else {
         widget.classList.remove("bm-dragging-bulb");
       }
@@ -42137,7 +42154,7 @@ function applySavedBulbPosition() {
       const targetBottom = keepPreferredBaseBottom
         ? baseBottomAtStart
         : (finalPending ? finalPending.bottom : (window.innerHeight - orb.getBoundingClientRect().bottom));
-      if (keepPreferredBaseBottom) widget.style.transition = "none";
+      if (keepPreferredBaseBottom) widget.classList.add("bm-no-transition");
       const savedCoords = placeBulbAtOrbCoords(targetLeft, targetBottom) || {
         orbLeft: Math.round(targetLeft),
         right: Math.round(Math.max(8, window.innerWidth - (targetLeft + 56))),
@@ -42147,7 +42164,7 @@ function applySavedBulbPosition() {
       widget.classList.remove("bm-dragging-bulb");
       if (keepPreferredBaseBottom) {
         void widget.offsetHeight;
-        widget.style.transition = "";
+        widget.classList.remove("bm-no-transition");
       }
       safeSaveStorage("bm_bulb_pos_v1", JSON.stringify(savedCoords));
     } else {
@@ -51961,6 +51978,47 @@ function bmDiscRefSegments(text, defaultBookId = null, lang = "it", pure = false
 function bmDiscPlain(value) {
   return bmAssistantBiblePlainText(value, 8000).replace(/\s+/g, " ").trim();
 }
+
+// Espansione unica segmento → coppie [capitolo, versetto]: singolo, lista,
+// capitolo intero (0 = marcatore, oppure versetti installati se byKey è
+// dato e wholeChapterAsZero è false) e intervallo tra capitoli. Usata da
+// entranti bi12, indice Studio e marginali extra: comportamento identico.
+const bmDiscChapterTargetsCache = new WeakMap();
+function bmDiscSegmentTargets(seg, byKey = null, wholeChapterAsZero = true) {
+  if (!seg || !seg.bookId || !seg.chapter) return [];
+  const targets = [];
+  if (seg.endChapter) {
+    const startVerse = bmDiscVerseNumbers(seg.vSpec)[0] || 1;
+    for (let ch = Number(seg.chapter); ch <= Number(seg.endChapter) && targets.length < 3000; ch++) {
+      const lo = ch === Number(seg.chapter) ? startVerse : 1;
+      const hi = ch === Number(seg.endChapter) ? Number(seg.endVerse) : 176;
+      for (let verse = lo; verse <= hi && targets.length < 3000; verse++) {
+        if (!byKey || byKey.has(bmDiscKey(seg.bookId, ch, verse))) targets.push([ch, verse]);
+      }
+    }
+    return targets;
+  }
+  const nums = bmDiscVerseNumbers(seg.vSpec);
+  if (nums.length) return nums.slice(0, 200).map(verse => [Number(seg.chapter), verse]);
+  if (String(seg.vSpec || "").trim()) return []; // composto/non valido: nessun falso capitolo
+  if (wholeChapterAsZero) return [[Number(seg.chapter), 0]];
+  if (!byKey) return [];
+  let chapterCache = bmDiscChapterTargetsCache.get(byKey);
+  if (!chapterCache) {
+    chapterCache = new Map();
+    for (const key of byKey.keys()) {
+      const m = key.match(/^(\d+)_(\d+)_(\d+)$/);
+      if (!m) continue;
+      const ck = `${m[1]}_${m[2]}`;
+      let arr = chapterCache.get(ck);
+      if (!arr) chapterCache.set(ck, arr = []);
+      arr.push([Number(m[2]), Number(m[3])]);
+    }
+    for (const arr of chapterCache.values()) arr.sort((a, b) => a[1] - b[1]);
+    bmDiscChapterTargetsCache.set(byKey, chapterCache);
+  }
+  return [...(chapterCache.get(`${Number(seg.bookId)}_${Number(seg.chapter)}`) || [])];
+}
 async function bmDiscBuildIncomingIndex(xrefsStudio, xrefsExt, studio, byKey = null) {
   // Preindice inverso una volta sola: sigle ufficiali e libri a 1 capitolo
   // (Gda 3, Flm 5, Abd 4) risolti dal parser canonico, niente scansione
@@ -51973,23 +52031,7 @@ async function bmDiscBuildIncomingIndex(xrefsStudio, xrefsExt, studio, byKey = n
     return segmentCache.get(key);
   };
   const addTarget = (parsed, anchorKey, source) => {
-    if (!parsed || !parsed.bookId || !parsed.chapter) return;
-    const targets = [];
-    if (parsed.endChapter) {
-      const startVerse = bmDiscVerseNumbers(parsed.vSpec)[0] || 1;
-      for (let ch = Number(parsed.chapter); ch <= Number(parsed.endChapter) && targets.length < 3000; ch++) {
-        const lo = ch === Number(parsed.chapter) ? startVerse : 1;
-        const hi = ch === Number(parsed.endChapter) ? Number(parsed.endVerse) : 176;
-        for (let verse = lo; verse <= hi && targets.length < 3000; verse++) {
-          if (!byKey || byKey.has(bmDiscKey(parsed.bookId, ch, verse))) targets.push([ch, verse]);
-        }
-      }
-    } else {
-      const nums = bmDiscVerseNumbers(parsed.vSpec);
-      if (nums.length) targets.push(...nums.slice(0, 200).map(verse => [Number(parsed.chapter), verse]));
-      else if (!String(parsed.vSpec || "").trim()) targets.push([Number(parsed.chapter), 0]); // 0 = capitolo intero dichiarato
-      else return; // composto/non valido già segmentato a monte: nessun falso capitolo
-    }
+    const targets = bmDiscSegmentTargets(parsed, byKey);
     for (const [chapter, verse] of targets) {
       const tk = bmDiscKey(parsed.bookId, chapter, verse);
       let arr = incoming.get(tk);
@@ -52138,21 +52180,7 @@ async function bmDiscBuildStudyIndex(data) {
 }
 async function bmDiscBuildStudyIndexNow(data) {
   if (data.studyBuilt) return;
-  let chapterKeyCache = null;
-  const chapterKeys = (bookId, chapter) => {
-    if (!chapterKeyCache) {
-      chapterKeyCache = new Map();
-      for (const key of data.byKey.keys()) {
-        const m = key.match(/^(\d+)_(\d+)_(\d+)$/);
-        if (!m) continue;
-        const ck = `${m[1]}_${m[2]}`;
-        let arr = chapterKeyCache.get(ck);
-        if (!arr) chapterKeyCache.set(ck, arr = []);
-        arr.push(key);
-      }
-    }
-    return chapterKeyCache.get(`${Number(bookId)}_${Number(chapter)}`) || [];
-  };
+  data.studyByVerse.clear(); // retry dopo fallimento a metà: mai hit duplicati
   const addParagraph = (unit, text, defaultBookId) => {
     const refs = [];
     const seen = new Set();
@@ -52161,23 +52189,9 @@ async function bmDiscBuildStudyIndexNow(data) {
         const nums = bmDiscVerseNumbers(seg.vSpec);
         const displayVSpec = seg.displayVSpec || seg.vSpec;
         const label = bmDiscRefLabel(seg.bookId, seg.chapter, displayVSpec);
-        const targets = [];
-        if (seg.endChapter) {
-          const startVerse = nums[0] || 1;
-          for (let ch = seg.chapter; ch <= seg.endChapter && targets.length < 3000; ch++) {
-            const lo = ch === seg.chapter ? startVerse : 1;
-            const hi = ch === seg.endChapter ? seg.endVerse : 176;
-            for (let verse = lo; verse <= hi && targets.length < 3000; verse++) targets.push([ch, verse]);
-          }
-        } else if (nums.length) {
-          targets.push(...nums.map(verse => [seg.chapter, verse]));
-        } else if (!seg.vSpec) {
-          // Capitolo intero dichiarato: versetti installati del capitolo,
-          // mai il solo versetto 1 come falso rappresentante.
-          for (const key of chapterKeys(seg.bookId, seg.chapter)) {
-            targets.push([seg.chapter, Number(key.split("_")[2])]);
-          }
-        }
+        // Capitolo intero dichiarato: versetti installati del capitolo,
+        // mai il solo versetto 1 come falso rappresentante.
+        const targets = bmDiscSegmentTargets(seg, data.byKey, false);
         for (const [chapter, verse] of targets) {
           const key = bmDiscKey(seg.bookId, chapter, verse);
           if (!data.byKey.has(key) || seen.has(key)) continue;
@@ -52531,7 +52545,7 @@ async function bmDiscInstalledEditions() {
     const meta = bmGlobalCatalogMap.get(id) || {};
     list.push({
       id, name: meta.name || getShortBibleBadge(id) || id, lang: meta.lang || "",
-      langCode: getLangCodeForTransId(id), italian: isItalianBible(id),
+      langCode: getTransLangIsoCode(id), italian: isItalianBible(id),
       badge: getShortBibleBadge(id)
     });
   }
@@ -52543,33 +52557,40 @@ function bmDiscEditionMeta(editionId) {
   const meta = bmGlobalCatalogMap.get(editionId) || {};
   return {
     id: editionId, name: meta.name || editionId, lang: meta.lang || "",
-    langCode: getLangCodeForTransId(editionId), italian: isItalianBible(editionId),
+    langCode: getTransLangIsoCode(editionId), italian: isItalianBible(editionId),
     badge: getShortBibleBadge(editionId)
   };
 }
 function bmDiscMappedRef(editionId, seed) {
-  const base = { bookId: Number(seed.bookId), chapter: Number(seed.chapter), verse: Number(seed.verse), vSpec: String(seed.vSpec || seed.verse) };
+  const vSpec = seed.vSpec == null ? String(seed.verse || "") : String(seed.vSpec);
+  const base = {
+    bookId: Number(seed.bookId), chapter: Number(seed.chapter),
+    verse: Number(seed.verse || bmDiscVerseNumbers(vSpec)[0] || 1), vSpec
+  };
   if (["gb:lxx", "gb:wlc", "gb:aleppo"].includes(editionId)) {
-    const nums = bmDiscVerseNumbers(base.vSpec);
-    const shift = (chapter, delta) => nums.length ? {
-      bookId: base.bookId, chapter, verse: nums[0] + delta,
-      vSpec: nums.map(v => v + delta).join(","), mapped: true,
-      note: "mappa Sinossi dichiarata (versificazione MT/LXX): coordinate mappate, non grezze"
-    } : null;
-    if (base.bookId === 29 && base.chapter === 3) { const m = shift(4, 0); if (m) return m; }
-    if (base.bookId === 32 && base.chapter === 2) { const m = shift(2, 1); if (m) return m; }
-  }
-  if (["gb:lxx", "gb:wlc", "gb:aleppo"].includes(editionId) && typeof getSynopsisLxxPsalmToggleInfo === "function") {
-    const info = getSynopsisLxxPsalmToggleInfo({ transId: editionId, parsed: { ...base } });
-    if (info && info.altRef) {
-      const parsed = bmDiscParseRef(info.altRef);
-      if (parsed) {
-        return {
-          bookId: Number(parsed.bookId), chapter: Number(parsed.chapter),
-          verse: bmDiscVerseNumbers(parsed.vSpec)[0] || 1, vSpec: String(parsed.vSpec || ""),
-          mapped: true,
-          note: `mappa Sinossi dichiarata (${info.label || "versificazione"}): coordinate mappate, non grezze${editionId === "gb:lxx" && Number(seed.bookId) === 19 ? "; nei Salmi con soprascritta il versetto LXX può slittare di +1" : ""}`
-        };
+    // Fonte unica condivisa con Sinossi, capitolo intero incluso
+    // (Gioele 3 → 4, Giona 2 → 2:2-11, Malachia 4 → 3:19-24).
+    const mapped = mapModernToOriginalVersification(base.bookId, base.chapter, base.vSpec);
+    if (mapped) {
+      return {
+        bookId: base.bookId, chapter: mapped.chapter,
+        verse: bmDiscVerseNumbers(mapped.vSpec)[0] || 1, vSpec: mapped.vSpec,
+        mapped: true,
+        note: "mappa di versificazione condivisa con Sinossi (MT/LXX): coordinate mappate, non grezze"
+      };
+    }
+    if (editionId === "gb:lxx" && typeof getSynopsisLxxPsalmToggleInfo === "function") {
+      const info = getSynopsisLxxPsalmToggleInfo({ transId: editionId, parsed: { ...base } });
+      if (info && info.altRef) {
+        const parsed = bmDiscParseRef(info.altRef);
+        if (parsed) {
+          return {
+            bookId: Number(parsed.bookId), chapter: Number(parsed.chapter),
+            verse: bmDiscVerseNumbers(parsed.vSpec)[0] || 1, vSpec: String(parsed.vSpec || ""),
+            mapped: true,
+            note: `mappa Sinossi dichiarata (${info.label || "versificazione"}): coordinate mappate, non grezze${Number(seed.bookId) === 19 ? "; nei Salmi con soprascritta il versetto LXX può slittare di +1" : ""}`
+          };
+        }
       }
     }
   }
@@ -52655,21 +52676,7 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null, markEmpty = true) 
     if (!/^\d+_\d+_\d+$/.test(anchor) || !Array.isArray(refs)) continue;
     for (const raw of refs) {
       for (const seg of segmentsCached(raw)) {
-        const nums = bmDiscVerseNumbers(seg.vSpec);
-        const targets = seg.endChapter
-          ? [[seg.chapter, nums[0] || 1]]
-          : nums.length ? nums.slice(0, 200).map(v => [seg.chapter, v])
-            : !String(seg.vSpec || "").trim() ? [[seg.chapter, 0]] : [];
-        // Intervallo tra capitoli: chiavi per ogni versetto contenuto.
-        if (seg.endChapter) {
-          targets.length = 0;
-          for (let ch = seg.chapter; ch <= seg.endChapter && targets.length < 3000; ch++) {
-            const lo = ch === seg.chapter ? (nums[0] || 1) : 1;
-            const hi = ch === seg.endChapter ? seg.endVerse : 176;
-            for (let v = lo; v <= hi && targets.length < 3000; v++) targets.push([ch, v]);
-          }
-        }
-        for (const [chapter, verse] of targets) {
+        for (const [chapter, verse] of bmDiscSegmentTargets(seg)) {
           const tk = bmDiscKey(seg.bookId, chapter, verse);
           let arr = incoming.get(tk);
           if (!arr) incoming.set(tk, arr = []);
@@ -52695,18 +52702,7 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null, markEmpty = true) 
           const anchor = bmDiscKey(bookId, chapter, verse);
           for (const g of groups) for (const raw of (g && g.refs) || []) {
             for (const seg of segmentsCached(raw)) {
-              const nums = bmDiscVerseNumbers(seg.vSpec);
-              const targets = seg.endChapter ? [] : nums.length ? nums.slice(0, 200).map(v => [seg.chapter, v])
-                : !String(seg.vSpec || "").trim() ? [[seg.chapter, 0]] : [];
-              if (seg.endChapter) {
-                const lo0 = nums[0] || 1;
-                for (let ch = seg.chapter; ch <= seg.endChapter && targets.length < 3000; ch++) {
-                  const lo = ch === seg.chapter ? lo0 : 1;
-                  const hi = ch === seg.endChapter ? seg.endVerse : 176;
-                  for (let v = lo; v <= hi && targets.length < 3000; v++) targets.push([ch, v]);
-                }
-              }
-              for (const [tChapter, tVerse] of targets) {
+              for (const [tChapter, tVerse] of bmDiscSegmentTargets(seg)) {
                 const tk = bmDiscKey(seg.bookId, tChapter, tVerse);
                 let arr = incoming.get(tk);
                 if (!arr) incoming.set(tk, arr = []);
@@ -53129,7 +53125,7 @@ function bmDiscRestoreSnapshot(snap) {
   const s = bmDiscState();
   // Moduli cambiati/eliminati dopo lo snapshot: niente risultati fantasma.
   const stale = Boolean(snap.versionKey && snap.versionKey !== bmDiscVersionKey());
-  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: snap.expanded || { direct: 5, expression: 5, studio: 5 }, levelStack: snap.levelStack || [], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: stale ? null : (snap.results || s.results), notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), whyExtraEditionId: snap.whyExtraEditionId || null, expandedExtra: snap.expandedExtra || {}, ampliaOpen: false, ampliaReturnScroll: null, ampliaLoadError: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
+  Object.assign(s, { seed: snap.seed, filter: snap.filter || "all", expanded: { ...(snap.expanded || { direct: 5, expression: 5, studio: 5 }) }, levelStack: [...(snap.levelStack || [])], scrollTop: snap.scrollTop || 0, highlight: snap.highlight === true, whyTarget: snap.whyTarget || null, results: stale ? null : (snap.results || s.results), notice: snap.notice || "", fontiOpen: snap.fontiOpen === true, ampliamenti: Array.isArray(snap.ampliamenti) ? [...snap.ampliamenti] : (s.ampliamenti || []), whyExtraEditionId: snap.whyExtraEditionId || null, expandedExtra: { ...(snap.expandedExtra || {}) }, ampliaOpen: false, ampliaReturnScroll: null, ampliaLoadError: false, loading: false, error: "" }); s.token++; // invalida calcoli in corso per altri semi
   return stale;
 }
 function bmDiscResumeIfStuck() {
@@ -53625,11 +53621,27 @@ async function bmDiscWhyFromDialogue() {
   }
   const disc = bmDiscState();
   const whyExtraEditionId = bottom.editionId && bottom.editionId !== "gb:bi12" && !(disc.ampliamenti || []).includes(bottom.editionId) ? bottom.editionId : null;
+  // Capitolo intero o intervallo: l'ancoraggio al primo versetto va
+  // dichiarato, mai un troncamento silenzioso del confronto.
+  const anchored = side => {
+    const nums = bmDiscVerseNumbers(side.vSpec);
+    if (side.wholeChapter || !String(side.vSpec || "").trim()) return "capitolo intero";
+    if (side.endChapter || /[-,]/.test(String(side.vSpec)) || nums.length > 1) return "intervallo";
+    return "";
+  };
+  const anchorNotes = [];
+  const topKind = anchored(top), bottomKind = anchored(bottom);
+  if (topKind) anchorNotes.push(`sopra confronti un ${topKind} (${top.title || ""}): Discernimento parte dal primo versetto`);
+  if (bottomKind) anchorNotes.push(`sotto confronti un ${bottomKind} (${bottom.title || ""}): il collegamento è verificato sul primo versetto`);
+  const notices = [
+    anchorNotes.length ? `Ancoraggio dichiarato: ${anchorNotes.join("; ")}.` : "",
+    whyExtraEditionId ? `Edizione ${getShortBibleBadge(whyExtraEditionId)} verificata solo per questo collegamento: non aggiunta agli ampliamenti scelti da te.` : ""
+  ].filter(Boolean);
   await openBmDiscernimento({
     seed: bmDiscSeedFromRef(top, "Dialogo 🪞"),
     whyTarget: { bookId: bottom.bookId, chapter: bottom.chapter, verse: bottom.verse || bmDiscVerseNumbers(bottom.vSpec)[0] || 1, editionId: bottom.editionId || "gb:bi12" },
     whyExtraEditionId,
-    notice: whyExtraEditionId ? `Edizione ${getShortBibleBadge(whyExtraEditionId)} verificata solo per questo collegamento: non aggiunta agli ampliamenti scelti da te.` : "",
+    notice: notices.join(" "),
     preserve: true
   });
 }
