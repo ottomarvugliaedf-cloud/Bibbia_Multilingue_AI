@@ -32728,6 +32728,18 @@ function applyStudioBackupObject(parsed, mode = "replace") {
   syncParallelAndDiffUI();
   syncHighlightLabelsToDOM();
   syncManualFrameTheme();
+  // r194: sostituzione con un backup senza appunto #sessione-bm: cade
+  // anche la copia localStorage del Tavolo, nessuna resurrezione del
+  // tavolo precedente dopo il ripristino. In unione non si tocca nulla.
+  if (!isMerge) {
+    const hasSessionNote = (Array.isArray(state.notes) ? state.notes : []).some(n => n
+      && (n.bmSession || (Array.isArray(n.tags) && n.tags.includes("sessione-bm"))
+        || String(n.text || "").includes("#sessione-bm")));
+    if (!hasSessionNote) {
+      try { localStorage.removeItem("bm_session_table_v1"); } catch (_e) {}
+      if (typeof bmAssistantState !== "undefined" && bmAssistantState) bmAssistantState.tableChipShownFor = "";
+    }
+  }
   return { ok: failedKeys.length === 0, failedKeys };
 }
 
@@ -49432,10 +49444,55 @@ function bmPersonalBacklinkSources(ref) {
   return out;
 }
 function bmDialogueRootsOf(side) {
-  // Mappa radici di UN lato (r193: Discernimento la calcola una volta per
-  // il seme e la riusa su tutti i candidati, niente ricalcolo 150x).
-  if (!bmDialogueSharedRoots._rootsOf) bmDialogueSharedRoots(side, side);
-  return bmDialogueSharedRoots._rootsOf(side);
+  // Mappa radici di UN lato (r194 funzione nativa autonoma, nessuna
+  // proprieta' nascosta: Discernimento la calcola una volta per il seme
+  // e la riusa su tutti i candidati, niente calcolo a vuoto).
+  const map = new Map();
+  if (!side || !side.text) return map;
+  const textWords = new Set(bmAssistantNorm(side.text).split(/\s+/).filter(Boolean));
+  const merge = (hit, italianWord) => {
+    if (!hit || !hit.code) return;
+    let cur = map.get(hit.code);
+    if (!cur) {
+      cur = { code: hit.code, word: hit.word || "", orig: hit.orig || "", def: hit.def || "",
+        via: hit.via || "", certified: Boolean(hit.certified), italianWord: "", italianWords: [] };
+      map.set(hit.code, cur);
+    }
+    if (hit.certified && !cur.certified) {
+      cur.certified = true; cur.word = hit.word || cur.word; cur.via = hit.via || cur.via;
+    }
+    if (!cur.orig && hit.orig) cur.orig = hit.orig;
+    if (!cur.def && hit.def) cur.def = hit.def;
+    if (!cur.word && hit.word) cur.word = hit.word;
+    const iw = italianWord ? bmAssistantNorm(italianWord) : "";
+    if (iw && textWords.has(iw) && !cur.italianWords.includes(iw)) cur.italianWords.push(iw);
+    if (!cur.italianWord && cur.italianWords.length) cur.italianWord = cur.italianWords[0];
+    // Glossa certificata presente nella resa bi12: incrocio dichiarato,
+    // solo parole piene (>=5) davvero nel testo, mai inventate.
+    if (cur.certified && cur.def) {
+      for (const gw of bmAssistantNorm(cur.def).split(/\s+/)) {
+        if (gw.length >= 5 && textWords.has(gw) && !cur.italianWords.includes(gw)) cur.italianWords.push(gw);
+      }
+      if (!cur.italianWord && cur.italianWords.length) cur.italianWord = cur.italianWords[0];
+    }
+  };
+  if (side.bookId && side.chapter) {
+    const verses = (typeof bmAssistantVerseSpecNumbers === "function"
+      ? bmAssistantVerseSpecNumbers(side.vSpec || String(side.verse || "")) : null) || [side.verse || 1];
+    for (const v of verses.slice(0, 12)) {
+      for (const hit of bmMorphVerseCodesSync(side.bookId, side.chapter, v))
+        merge({ ...hit, certified: true }, "");
+    }
+  }
+  for (const hit of bmMorphCodesForText(side.text)) merge(hit, hit.word);
+  // Flessioni: ogni parola risolta al lemma, cosi' rese diverse convergono.
+  const words = [...new Set(bmAssistantNorm(side.text).split(/\s+/).filter(w => w.length >= 5))].slice(0, 60);
+  for (const w of words) {
+    const r = bmMorphResolveItalianWord(w);
+    if (r && r.code) merge({ code: r.code, word: w, orig: r.lemma || r.orig || "",
+      def: r.gloss || r.def || "", via: r.via || "flessione" }, w);
+  }
+  return map;
 }
 function bmDialogueSharedRoots(a, b, precomputedA) {
   // Lente Radici & Strong r192: radici certificate MorphGNT/MorphHB nel
@@ -49443,56 +49500,7 @@ function bmDialogueSharedRoots(a, b, precomputedA) {
   // word resta la superficie originale attestata, italianWord/italianWords
   // sono le parole bi12 corrispondenti, cosi' i pannelli italiani possono
   // sottolineare e la legenda dichiara codice e lemma senza rumore.
-  const rootsOf = bmDialogueSharedRoots._rootsOfImpl || (bmDialogueSharedRoots._rootsOfImpl = side => {
-    const map = new Map();
-    if (!side || !side.text) return map;
-    const textWords = new Set(bmAssistantNorm(side.text).split(/\s+/).filter(Boolean));
-    const merge = (hit, italianWord) => {
-      if (!hit || !hit.code) return;
-      let cur = map.get(hit.code);
-      if (!cur) {
-        cur = { code: hit.code, word: hit.word || "", orig: hit.orig || "", def: hit.def || "",
-          via: hit.via || "", certified: Boolean(hit.certified), italianWord: "", italianWords: [] };
-        map.set(hit.code, cur);
-      }
-      if (hit.certified && !cur.certified) {
-        cur.certified = true; cur.word = hit.word || cur.word; cur.via = hit.via || cur.via;
-      }
-      if (!cur.orig && hit.orig) cur.orig = hit.orig;
-      if (!cur.def && hit.def) cur.def = hit.def;
-      if (!cur.word && hit.word) cur.word = hit.word;
-      const iw = italianWord ? bmAssistantNorm(italianWord) : "";
-      if (iw && textWords.has(iw) && !cur.italianWords.includes(iw)) cur.italianWords.push(iw);
-      if (!cur.italianWord && cur.italianWords.length) cur.italianWord = cur.italianWords[0];
-      // Glossa certificata presente nella resa bi12: incrocio dichiarato,
-      // solo parole piene (>=5) davvero nel testo, mai inventate.
-      if (cur.certified && cur.def) {
-        for (const gw of bmAssistantNorm(cur.def).split(/\s+/)) {
-          if (gw.length >= 5 && textWords.has(gw) && !cur.italianWords.includes(gw)) cur.italianWords.push(gw);
-        }
-        if (!cur.italianWord && cur.italianWords.length) cur.italianWord = cur.italianWords[0];
-      }
-    };
-    if (side.bookId && side.chapter) {
-      const verses = (typeof bmAssistantVerseSpecNumbers === "function"
-        ? bmAssistantVerseSpecNumbers(side.vSpec || String(side.verse || "")) : null) || [side.verse || 1];
-      for (const v of verses.slice(0, 12)) {
-        for (const hit of bmMorphVerseCodesSync(side.bookId, side.chapter, v))
-          merge({ ...hit, certified: true }, "");
-      }
-    }
-    for (const hit of bmMorphCodesForText(side.text)) merge(hit, hit.word);
-    // Flessioni: ogni parola risolta al lemma, cosi' rese diverse convergono.
-    const words = [...new Set(bmAssistantNorm(side.text).split(/\s+/).filter(w => w.length >= 5))].slice(0, 60);
-    for (const w of words) {
-      const r = bmMorphResolveItalianWord(w);
-      if (r && r.code) merge({ code: r.code, word: w, orig: r.lemma || r.orig || "",
-        def: r.gloss || r.def || "", via: r.via || "flessione" }, w);
-    }
-    return map;
-  });
-  bmDialogueSharedRoots._rootsOf = rootsOf;
-  const ma = precomputedA || rootsOf(a), mb = rootsOf(b);
+  const ma = precomputedA || bmDialogueRootsOf(a), mb = bmDialogueRootsOf(b);
   return [...ma.values()].filter(x => mb.has(x.code))
     .map(x => { const y = mb.get(x.code); return { ...x, wordB: y.word, orig: x.orig || y.orig,
       def: x.def || y.def, certifiedB: y.certified, viaB: y.via,
@@ -49690,10 +49698,12 @@ function bmGraphKeyOfRef(ref) {
   return ref && ref.bookId ? `${Number(ref.bookId)}_${Number(ref.chapter) || 1}_${Number(ref.verse) || parseInt(String(ref.vSpec || "1"), 10) || 1}` : "";
 }
 function bmAssistantSortSourcesByScore(sources) {
-  // r193: dopo bookBounds/grafo i punteggi devono riorganizzare davvero
-  // le card dello stesso kind (explicitRefs promossi, fuori-arco
-  // declassati, centralita' visibile), senza mescolare i gruppi: l'ordine
-  // dei kind resta quello di costruzione, dentro il kind vince lo score.
+  // r194 (audit Gemini r193): dentro lo stesso kind decide prima
+  // l'autorita', mai lo score grezzo: riferimento esplicito, poi
+  // fuori-arco canonico penalizzato, poi nativeTier (citazione diretta
+  // batte sempre un match BM25 generico), infine score, dove
+  // bookBounds e centralita' del grafo si esprimono a parita' di livello.
+  // L'ordine dei kind resta quello di costruzione.
   if (!Array.isArray(sources) || sources.length < 2) return sources;
   const kindOrder = new Map();
   sources.forEach(src => {
@@ -49707,11 +49717,13 @@ function bmAssistantSortSourcesByScore(sources) {
     if (kx !== ky) return kindOrder.get(kx) - kindOrder.get(ky);
     const ex = x.src.explicitRef ? 1 : 0, ey = y.src.explicitRef ? 1 : 0;
     if (ex !== ey) return ey - ex;
+    const ox = x.src.outsideBookBounds ? 1 : 0, oy = y.src.outsideBookBounds ? 1 : 0;
+    if (ox !== oy) return ox - oy;
+    const tx = x.src.nativeTier || 0, ty = y.src.nativeTier || 0;
+    if (tx !== ty) return ty - tx;
     const sx = typeof x.src.score === "number" ? x.src.score : 0;
     const sy = typeof y.src.score === "number" ? y.src.score : 0;
     if (sx !== sy) return sy - sx;
-    const tx = x.src.nativeTier || 0, ty = y.src.nativeTier || 0;
-    if (tx !== ty) return ty - tx;
     return x.i - y.i;
   });
   decorated.forEach((d, i) => { sources[i] = d.src; });
@@ -49992,18 +50004,6 @@ async function bmReopenSessionTable(noteId) {
   session.query = snap.query || ""; session.topic = snap.topic || ""; session.theme = snap.topic || "";
   session.refs = Array.isArray(snap.refs) ? snap.refs.slice(0, 12) : [];
   session.study = Array.isArray(snap.study) ? snap.study.slice(0, 6) : [];
-  // r193: la striscia percorso condivisa rinasce col tavolo (prima restava
-  // spenta): contesto dichiarato da tavolo salvato, scelta nei tab.
-  if (typeof bmContextNew === "function") {
-    bmAssistantState.lastAnswerContext = bmContextNew({
-      query: session.query, topic: session.topic, theme: session.theme,
-      originView: "chat", originLabel: "tavolo di studio salvato",
-      refs: session.refs, study: session.study,
-      pending: { dialogue: Boolean(snap.seed), discernimento: Boolean(snap.seed) },
-      applied: snap.seed ? { discernimento: true } : {}
-    });
-    if (typeof bmRenderChatContextBar === "function") bmRenderChatContextBar();
-  }
   // Lati Dialogo di OGNI kind (Perspicacia/Tutta/appunto personale hanno
   // bookId 0: il vecchio filtro li perdeva in silenzio).
   const dial = bmDialogueState();
@@ -50016,6 +50016,20 @@ async function bmReopenSessionTable(noteId) {
         try { if (await bmDialogueSetSide(i, side, false, { preserveSplit: true })) restoredSides++; } catch (_e) {}
       }
     }
+  }
+  // r193/r194: la striscia percorso condivisa rinasce col tavolo, ma il
+  // contesto nasce DOPO il ripristino dei lati: coppia Dialogo gia'
+  // ripristinata = applicata, niente banner «Da dove partiamo?» sopra
+  // testi gia' scelti; pending Dialogo solo se c'e' un seme e nessun lato.
+  if (typeof bmContextNew === "function") {
+    bmAssistantState.lastAnswerContext = bmContextNew({
+      query: session.query, topic: session.topic, theme: session.theme,
+      originView: "chat", originLabel: "tavolo di studio salvato",
+      refs: session.refs, study: session.study,
+      pending: { dialogue: Boolean(snap.seed) && !restoredSides, discernimento: Boolean(snap.seed) },
+      applied: { ...(snap.seed ? { discernimento: true } : {}), ...(restoredSides > 0 ? { dialogue: true } : {}) }
+    });
+    if (typeof bmRenderChatContextBar === "function") bmRenderChatContextBar();
   }
   if (snap.seed && typeof openBmDiscernimento === "function") {
     await openBmDiscernimento({ seed: { ...snap.seed, ref: snap.seed.title },
@@ -51693,13 +51707,16 @@ function bmAssistantExtractiveSynthesis(query, sources, options = {}) {
     const ka = bmAssistantSourceKindOf(a), kb = bmAssistantSourceKindOf(b);
     const ra = rankMap[ka] ?? 12, rb = rankMap[kb] ?? 12;
     if (ra !== rb) return ra - rb;
-    // r193: dentro lo stesso kind lo score (bounds/grafo/explicit) decide
-    // la sintesi, non il solo nativeTier.
+    // r194: stessa catena del riordino card dentro lo stesso kind:
+    // esplicito, fuori-arco penalizzato, nativeTier, poi score
+    // (bounds/grafo decidono a parita' di autorita', mai contro di essa).
     const exa = a.explicitRef ? 1 : 0, exb = b.explicitRef ? 1 : 0;
     if (exa !== exb) return exb - exa;
+    const oa = a.outsideBookBounds ? 1 : 0, ob = b.outsideBookBounds ? 1 : 0;
+    if (oa !== ob) return oa - ob;
+    if ((a.nativeTier || 0) !== (b.nativeTier || 0)) return (b.nativeTier || 0) - (a.nativeTier || 0);
     const sa = typeof a.score === "number" ? a.score : 0, sb = typeof b.score === "number" ? b.score : 0;
-    if (sa !== sb) return sb - sa;
-    return (b.nativeTier || 0) - (a.nativeTier || 0);
+    return sb - sa;
   });
   const diverseSources = [];
   const seenKinds = new Set();
@@ -52281,7 +52298,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   }
   if (refVerse) {
     sources.push({
-      kind: "bi12", editionId: refVerse.editionId, bookId: refVerse.bookId, chapter: refVerse.chapter, verse: refVerse.verse, vSpec: refVerse.vSpec, nativeTier: 6, label: `Passo richiesto · ${refVerse.editionLabel}`, title: refVerse.ref, text: refVerse.text,
+      kind: "bi12", editionId: refVerse.editionId, bookId: refVerse.bookId, chapter: refVerse.chapter, verse: refVerse.verse, vSpec: refVerse.vSpec, nativeTier: 6, score: 660, label: `Passo richiesto · ${refVerse.editionLabel}`, title: refVerse.ref, text: refVerse.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", refVerse), bmAssistantActionButton("Leggi", "read_ref", refVerse)]
     });
     bmAssistantState.lastRef = refVerse;
@@ -52289,7 +52306,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const refVerseCmp = settled.refVerseCompare;
   if (refVerseCmp && !refVerseCmp.missing && (!refVerse || refVerseCmp.editionId !== refVerse.editionId)) {
     sources.push({
-      kind: "bi12", editionId: refVerseCmp.editionId, bookId: refVerseCmp.bookId, chapter: refVerseCmp.chapter, verse: refVerseCmp.verse, vSpec: refVerseCmp.vSpec, nativeTier: 5, label: `Confronto · ${refVerseCmp.editionLabel}`, title: refVerseCmp.ref, text: refVerseCmp.text,
+      kind: "bi12", editionId: refVerseCmp.editionId, bookId: refVerseCmp.bookId, chapter: refVerseCmp.chapter, verse: refVerseCmp.verse, vSpec: refVerseCmp.vSpec, nativeTier: 5, score: 550, label: `Confronto · ${refVerseCmp.editionLabel}`, title: refVerseCmp.ref, text: refVerseCmp.text,
       actions: [bmAssistantActionButton("Apri", "open_ref", refVerseCmp)]
     });
   }
@@ -52298,7 +52315,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const studyNotesArr = Array.isArray(settled.studyNotes) ? settled.studyNotes : [];
   studyNotesArr.forEach(sn => {
     sources.push({
-      kind: "study_note", nativeTier: 5, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
+      kind: "study_note", nativeTier: 5, score: 550, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
       actions: [bmAssistantActionButton("Apri Note Studio", "open_study_note", { bookId: sn.bookId, chapter: sn.chapter, verse: sn.verse, bibleId: sn.bibleId })]
     });
   });
@@ -52353,7 +52370,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
         const entry = insData && Array.isArray(insData.entries) ? insData.entries[r.idx] : null;
         const excerpt = entry && entry.body ? bmAssistantExcerptAround(entry.body, bmAssistantTokens(r.title || cleanQuery), 520) : "";
         sources.push({
-          kind: "insight", idx: r.idx, nativeTier: 4, label: "Citato in Perspicacia locale", title: r.title || (entry && entry.title) || "Voce Perspicacia", text: excerpt,
+          kind: "insight", idx: r.idx, nativeTier: 4, score: 440, label: "Citato in Perspicacia locale", title: r.title || (entry && entry.title) || "Voce Perspicacia", text: excerpt,
           actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })]
         });
       }
@@ -52443,7 +52460,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       seenVerseRefs.add(fetched.ref);
       citedSources.push({
         kind: "bi12", editionId: fetched.editionId, bookId: fetched.bookId, chapter: fetched.chapter, verse: fetched.verse, vSpec: fetched.vSpec,
-        nativeTier: 3, bi12BridgeHit: Boolean(matchedInfo.bridgeHit),
+        nativeTier: 3, score: 330, bi12BridgeHit: Boolean(matchedInfo.bridgeHit),
         label: `Citato dalle fonti · ${fetched.editionLabel}`,
         title: fetched.ref, text: fetched.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", fetched), bmAssistantActionButton("Leggi", "read_ref", fetched)]
@@ -52455,7 +52472,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
           const noteMatched = bmAssistantMatchedWithBridges(bmAssistantNorm(sn.title + " " + sn.text), thematicTokens, bi12Bridges);
           if (!bmAssistantResultRelevant({ matchedTokens: noteMatched.matched, title: sn.title, text: sn.text }, thematicQuery || cleanQuery)) return;
           citedSources.push({
-            kind: "study_note", nativeTier: 3, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
+            kind: "study_note", nativeTier: 3, score: 330, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
             actions: [bmAssistantActionButton("Apri Note Studio", "open_study_note", { bookId: sn.bookId, chapter: sn.chapter, verse: sn.verse, bibleId: sn.bibleId })]
           });
         });
@@ -52627,7 +52644,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       const orientNumeric = orientTokens.filter(t => /^\d{2,6}$/.test(t));
       if ((orientTokens.length >= 2 && !orientMatched.length) || (orientNumeric.length && !orientNumeric.some(t => orientMatched.includes(t)))) { orientationDiscrepancies.push(`${refText} esiste nella bi12 locale ma non è pertinente alla domanda`); continue; }
       if (sources.some(x => x.kind === "bi12" && x.title === fetched.ref)) continue;
-      verifiedRefs.push({ kind: "bi12", editionId: fetched.editionId, bookId: fetched.bookId, chapter: fetched.chapter, verse: fetched.verse, vSpec: fetched.vSpec, nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
+      verifiedRefs.push({ kind: "bi12", editionId: fetched.editionId, bookId: fetched.bookId, chapter: fetched.chapter, verse: fetched.verse, vSpec: fetched.vSpec, nativeTier: 3, score: 330, label: `Candidato ${orientProviderLabel} · testo verificato · ${fetched.editionLabel}`, title: fetched.ref, text: fetched.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", fetched), bmAssistantActionButton("Leggi", "read_ref", fetched)] });
     }
     const insertAfterLocalBi12 = (items) => {
@@ -52651,10 +52668,10 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       });
       if (!hit) { orientationDiscrepancies.push(`voce suggerita non verificata: ${term}`); return; }
       if (kind === "insight") {
-        if (!sources.some(x => x.kind === "insight" && x.title === hit.title)) sources.push({ kind: "insight", idx: hit.idx, nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Perspicacia locale`, title: hit.title, text: hit.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: hit.idx })] });
+        if (!sources.some(x => x.kind === "insight" && x.title === hit.title)) sources.push({ kind: "insight", idx: hit.idx, nativeTier: 3, score: 330, label: `Candidato ${orientProviderLabel} · voce verificata in Perspicacia locale`, title: hit.title, text: hit.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: hit.idx })] });
       } else {
         const siTitle = `${hit.label}${hit.title && hit.title !== hit.label ? " — " + hit.title : ""}${hit.page ? " · p. " + hit.page : ""}`;
-        if (!sources.some(x => x.kind === "si" && x.title === siTitle)) sources.push({ kind: "si", siKind: hit.kind, bi: hit.bi, ci: hit.ci, nativeTier: 3, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: siTitle, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
+        if (!sources.some(x => x.kind === "si" && x.title === siTitle)) sources.push({ kind: "si", siKind: hit.kind, bi: hit.bi, ci: hit.ci, nativeTier: 3, score: 330, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: siTitle, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
       }
     };
     const verifiedTermRefs = [];
@@ -52665,7 +52682,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       if (!kept.length) { orientationDiscrepancies.push(`termine bi12 suggerito non verificato: ${term}`); continue; }
       kept.slice(0, 2).forEach(r => {
         if (!sources.some(x => x.kind === "bi12" && x.title === r.ref) && !verifiedTermRefs.some(x => x.title === r.ref)) {
-          verifiedTermRefs.push({ kind: "bi12", editionId: r.editionId, bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec || String(r.verse || ""), nativeTier: 3, label: `Candidato ${orientProviderLabel} · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
+          verifiedTermRefs.push({ kind: "bi12", editionId: r.editionId, bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec || String(r.verse || ""), nativeTier: 3, score: 330, label: `Candidato ${orientProviderLabel} · testo verificato · ${r.editionLabel || "TNM 1987 (bi12) locale"}`, title: r.ref, text: r.text, actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)] });
         }
       });
     }
