@@ -7998,7 +7998,7 @@ body.oled-mode .pub-ref-badge {
     #bmAssistantModal.is-dialogue #bmDialogueView { display:flex; }
     #bmDiscernimentoView { display:none; flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
     #bmAssistantModal.is-discernimento #bmDiscernimentoView { display:block; }
-    #bmAssistantModal:is(.is-dialogue,.is-discernimento) :is(.bm-assistant-messages,.bm-assistant-voicebar,.bm-assistant-footer,.bm-assistant-origin-status) { display:none; }
+    #bmAssistantModal:is(.is-dialogue,.is-discernimento) :is(.bm-assistant-messages,.bm-assistant-voicebar,.bm-assistant-footer,.bm-assistant-origin-status,#bmContextChatBar) { display:none; }
     #bmAssistantModal:is(.is-dialogue,.is-discernimento) .bm-assistant-head { cursor:default; touch-action:auto; padding:9px 12px; }
     #bmAssistantModal:is(.is-dialogue,.is-discernimento) .bm-assistant-card {
       /* Espanso con margini verticali pari sopra/sotto nel visualViewport: margine unico
@@ -8040,6 +8040,18 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-message { margin-top:8px; font-size:13px; line-height:1.4; color:var(--text-muted); }
     .bm-dialogue-notice .bm-assistant-action { min-height:30px; padding:2px 10px; font-size:12px; margin-right:7px; }
     .bm-dialogue-notice { flex-shrink:0; margin:6px 10px 0; padding:7px 10px; border:1px solid var(--border-color); border-radius:10px; font-size:13px; line-height:1.35; color:var(--text-main); background:color-mix(in srgb, var(--bg-main) 82%, transparent); }
+    /* Contesto condiviso r180: percorso a tappe cliccabili, pillole native
+       bm-assistant-action (Liquid Glass/Carta/OLED ereditati), compatto. */
+    .bm-context-bar { flex-shrink:0; }
+    .bm-dialogue-notice.bm-context-bar { max-height:36dvh; overflow-y:auto; overscroll-behavior:contain; }
+    .bm-context-chat { margin:8px 10px 0; padding:8px 10px; border:1px solid var(--border-color); border-radius:12px; font-size:13px; line-height:1.35; color:var(--text-main); background:color-mix(in srgb, var(--bg-main) 82%, transparent); max-height:38dvh; overflow-y:auto; overscroll-behavior:contain; }
+    body.bm-paper-on .bm-context-chat { background:#fff3cd; border-color:#c99a2e; color:#3a2a00; }
+    body.oled-mode:not(.bm-paper-on) .bm-context-chat { background:#060606; }
+    .bm-context-chips { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:7px; }
+    .bm-context-chips .bm-context-chip { min-height:32px; padding:3px 10px; font-size:12.5px; white-space:nowrap; }
+    .bm-context-hint { font-size:12px; color:var(--text-muted); font-weight:700; }
+    .bm-context-trunc { font-size:12px; color:var(--text-muted); font-weight:700; }
+    .bm-context-actions { margin-top:7px; }
     .bm-dialogue-empty { padding:14px 12px; line-height:1.5; color:var(--text-muted); }
     .bm-dialogue-synthesis { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:12px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
     .bm-dialogue-synthesis-head { flex-shrink:0; display:flex; gap:7px; align-items:center; padding:9px 10px 0; }
@@ -45105,19 +45117,70 @@ function bmShellActive() {
   const disc = bmAssistantState.discernimento;
   return bmAssistantEnabled() || Boolean(d && (d.open || d.returnPending)) || Boolean(disc && (disc.open || disc.returnPending));
 }
-/* Ponte di contesto Chat BM -> Dialogo/Discernimento (r179).
-   Una risposta fresca non viene mai imposta in silenzio ai tab e il tab
-   non ricade piu' in silenzio sul versetto in lettura/stato precedente:
-   all'ingresso compare una scelta dichiarata e decide l'utente. */
+/* Contesto condiviso Chat BM · Dialogo 🪞 · Discernimento (r180, oltre il
+   ponte r179). Un solo oggetto di sessione, mai persistito, mai online:
+   tema, percorso di riferimenti da schede locali verificate in ordine
+   biblico, voci Perspicacia/Tutta con identità preservata, provenienza
+   dichiarata, scelta pendente per vista. Nessuna semina silenziosa, nessun
+   invio/Groq automatico: ogni passaggio è un tocco dichiarato dell'utente. */
+function bmContextVersionKey() {
+  try { return typeof bmDiscVersionKey === "function" ? bmDiscVersionKey() : ""; } catch (_e) { return ""; }
+}
+function bmContextSortRefs(refs) {
+  return [...refs].sort((a, b) => a.bookId - b.bookId || a.chapter - b.chapter || a.verse - b.verse
+    || String(a.vSpec || "").localeCompare(String(b.vSpec || "")));
+}
+function bmContextRefKey(r) {
+  return `${Number(r.bookId)}_${Number(r.chapter)}_${r.wholeChapter ? "whole" : String(r.vSpec ?? r.verse)}_${r.endChapter || ""}`;
+}
+function bmContextStudyKey(s) {
+  return [s.kind, s.idx ?? "", s.siKind || "", s.bi ?? "", s.ci ?? "", bmAssistantNorm(s.title || "")].join("|");
+}
+function bmContextMergeRefs(base, extra) {
+  const map = new Map();
+  [...(base || []), ...(extra || [])].forEach(r => {
+    if (!r || !Number(r.bookId) || !Number(r.chapter)) return;
+    const key = bmContextRefKey(r);
+    const prev = map.get(key);
+    // Stesse coordinate: la bi12 vince su un'edizione extra, mai il contrario.
+    if (!prev || (prev.editionId && prev.editionId !== "gb:bi12" && (!r.editionId || r.editionId === "gb:bi12"))) map.set(key, r);
+  });
+  const sorted = bmContextSortRefs([...map.values()]);
+  // Oltre 12 tappe: prima e ultima restano (il percorso non perde la meta),
+  // il centro troncato è dichiarato in UI.
+  return { refs: sorted.length > 12 ? [...sorted.slice(0, 11), sorted[sorted.length - 1]] : sorted, truncated: Math.max(0, sorted.length - 12) };
+}
+function bmContextMergeStudy(base, extra) {
+  const map = new Map();
+  [...(base || []), ...(extra || [])].forEach(s => { if (s && s.title && !map.has(bmContextStudyKey(s))) map.set(bmContextStudyKey(s), s); });
+  const all = [...map.values()];
+  return { study: all.slice(0, 6), truncated: Math.max(0, all.length - 6) };
+}
+function bmContextNew(fields) {
+  const mergedRefs = bmContextMergeRefs(fields.refs, []);
+  const mergedStudy = bmContextMergeStudy(fields.study, []);
+  return {
+    id: ++bmAssistantState.answerContextSeq,
+    query: String(fields.query || "").trim(),
+    topic: String(fields.topic || "").trim(),
+    theme: String(fields.theme || fields.topic || "").trim(),
+    originView: fields.originView || "chat",
+    originLabel: fields.originLabel || "risposta Chat BM",
+    refs: mergedRefs.refs, refsTruncated: mergedRefs.truncated + (fields.refsTruncated || 0),
+    study: mergedStudy.study, studyTruncated: mergedStudy.truncated + (fields.studyTruncated || 0),
+    pending: { chat: false, dialogue: false, discernimento: false, ...(fields.pending || {}) },
+    applied: { ...(fields.applied || {}) },
+    dismissed: {},
+    picks: { dialogue: [] },
+    versionKey: bmContextVersionKey()
+  };
+}
 function bmCaptureAnswerContext(text, sources, options = {}) {
-  const refs = [], study = [], seenRef = new Set(), seenStudy = new Set();
+  const refs = [], study = [];
   const addRef = r => {
     if (!r || !Number(r.bookId) || !Number(r.chapter)) return;
     const verse = Number(r.verse || (typeof bmDiscVerseNumbers === "function" ? bmDiscVerseNumbers(r.vSpec)[0] : 0) || 1);
-    const key = `${Number(r.bookId)}_${Number(r.chapter)}_${verse}`;
-    if (seenRef.has(key) || refs.length >= 12) return;
-    seenRef.add(key);
-    refs.push({ bookId: Number(r.bookId), chapter: Number(r.chapter), verse, vSpec: r.wholeChapter ? "" : String(r.vSpec ?? verse), wholeChapter: Boolean(r.wholeChapter), editionId: String(r.editionId || ""), title: String(r.title || "") });
+    refs.push({ bookId: Number(r.bookId), chapter: Number(r.chapter), verse, vSpec: r.wholeChapter ? "" : String(r.vSpec ?? verse), wholeChapter: Boolean(r.wholeChapter), endChapter: Number(r.endChapter) || 0, endVerse: Number(r.endVerse) || 0, displayVSpec: String(r.displayVSpec || ""), editionId: String(r.editionId || ""), title: String(r.title || "") });
   };
   (sources || []).forEach(src => {
     if (!src || src.isMissingModule || src.isEmptyModule) return;
@@ -45126,109 +45189,375 @@ function bmCaptureAnswerContext(text, sources, options = {}) {
       if (src.bookId) addRef(src);
       else if (typeof bmDiscCitedRefs === "function") bmDiscCitedRefs(src.title || "").forEach(addRef);
     } else if ((kind === "insight" || kind === "si") && src.text) {
-      const key = kind + "|" + (src.idx ?? "") + "|" + (src.siKind || "") + "|" + (src.bi ?? "") + "|" + (src.ci ?? "") + "|" + bmAssistantNorm(src.title || "");
-      if (!seenStudy.has(key) && study.length < 6) {
-        seenStudy.add(key);
-        study.push({ kind, idx: Number.isInteger(src.idx) ? src.idx : null, siKind: src.siKind || "", bi: Number.isInteger(src.bi) ? src.bi : null, ci: Number.isInteger(src.ci) ? src.ci : null, title: String(src.title || src.label || ""), text: String(src.text || "") });
-      }
+      study.push({ kind, idx: Number.isInteger(src.idx) ? src.idx : null, siKind: src.siKind || "", bi: Number.isInteger(src.bi) ? src.bi : null, ci: Number.isInteger(src.ci) ? src.ci : null, title: String(src.title || src.label || ""), text: String(src.text || "") });
     }
   });
   // Sintesi: riferimenti solo se ci sono schede locali (niente semi da
   // aiuto/esempi) e mai da testo online non verificato.
   if ((sources || []).length && options.originKind !== "online" && typeof bmDiscCitedRefs === "function") bmDiscCitedRefs(text || "").forEach(addRef);
-  if (!refs.length && !study.length && !(sources || []).length) { bmAssistantState.lastAnswerContext = null; return; }
-  bmAssistantState.lastAnswerContext = {
-    id: ++bmAssistantState.answerContextSeq,
-    query: String(bmAssistantState.lastQuery || "").trim(),
-    topic: String(bmAssistantState.lastTopic || "").trim(),
-    refs, study,
-    pending: { dialogue: true, discernimento: true }
-  };
+  if (!refs.length && !study.length && !(sources || []).length) { bmAssistantState.lastAnswerContext = null; bmRenderChatContextBar(); return; }
+  bmAssistantState.lastAnswerContext = bmContextNew({
+    query: bmAssistantState.lastQuery, topic: bmAssistantState.lastTopic,
+    theme: bmAssistantState.lastTopic || bmAssistantState.lastStudyQuery || "",
+    originView: "chat", originLabel: "risposta Chat BM", refs, study,
+    pending: { dialogue: true, discernimento: true }, applied: { chat: true }
+  });
+  bmRenderChatContextBar();
+}
+function bmContextCurrent() {
+  const c = bmAssistantState.lastAnswerContext;
+  if (!c) return null;
+  // Moduli importati/eliminati dopo la cattura: contesto stale, dichiarato
+  // caduto invece di seminare identità che non esistono più.
+  if (c.versionKey && bmContextVersionKey() && c.versionKey !== bmContextVersionKey()) {
+    bmAssistantState.lastAnswerContext = null;
+    bmRenderChatContextBar();
+    return null;
+  }
+  return c;
+}
+function bmContextClear() {
+  bmAssistantState.lastAnswerContext = null;
+  bmRenderChatContextBar();
 }
 function bmContextPending(view) {
-  const c = bmAssistantState.lastAnswerContext;
+  const c = bmContextCurrent();
   return Boolean(c && c.pending && c.pending[view]);
 }
-function bmContextConsume(view) {
+function bmContextConsume(view, keepBar = false) {
   const c = bmAssistantState.lastAnswerContext;
-  if (c && c.pending) c.pending[view] = false;
+  if (!c) return;
+  if (c.pending) c.pending[view] = false;
+  // Ingresso esplicito estraneo al contesto: la barra percorso non deve
+  // restare come residuo; se il contesto è già applicato qui, resta.
+  if (!keepBar && !c.applied[view]) c.dismissed[view] = true;
 }
 function bmContextRefLabel(ref) {
   if (!ref) return "";
-  const base = bmDiscRefLabel(ref.bookId, ref.chapter, ref.wholeChapter ? "" : (ref.vSpec || String(ref.verse)));
-  return ref.editionId && ref.editionId !== "gb:bi12" ? `${base} · ${getShortBibleBadge(ref.editionId)}` : base;
+  const base = bmDiscRefLabel(ref.bookId, ref.chapter, ref.wholeChapter ? "" : (ref.displayVSpec || ref.vSpec || String(ref.verse)));
+  const ranged = ref.endChapter && ref.endVerse && !ref.displayVSpec ? `${bmDiscRefLabel(ref.bookId, ref.chapter, String(ref.verse))}-${ref.endChapter}:${ref.endVerse}` : base;
+  return ref.editionId && ref.editionId !== "gb:bi12" ? `${ranged} · ${getShortBibleBadge(ref.editionId)}` : ranged;
 }
 function bmContextStudyTitle(title) {
   return String(title || "").replace(/^[^—]+—\s*/, "").replace(/^[«"“']|[»"”']$/g, "").replace(/\s*·\s*p\.\s*[\d\-–]+\s*$/i, "").trim();
 }
-function bmContextAnswerLabel() {
-  const c = bmAssistantState.lastAnswerContext;
-  if (!c) return "";
-  const first = c.refs[0] ? bmContextRefLabel(c.refs[0]) : (c.study[0] ? c.study[0].title : "");
-  const topic = c.topic || c.query;
-  return [first, topic && bmAssistantNorm(topic) !== bmAssistantNorm(first) ? `«${topic.length > 64 ? topic.slice(0, 64).trim() + "…" : topic}»` : ""].filter(Boolean).join(" · ");
+function bmContextStudyLabel(s) {
+  return `${s.kind === "si" ? "Tutta la Scrittura" : "Perspicacia"} «${bmContextStudyTitle(s.title)}»`;
+}
+function bmContextThemeSeedable(c) {
+  const theme = String((c && c.theme) || "").trim();
+  return theme.length >= 3 && theme.length <= 60 && theme.split(/\s+/).length <= 6 ? theme : "";
+}
+function bmContextHeadline(c) {
+  const theme = bmContextThemeSeedable(c) || c.topic || c.query;
+  return theme ? `«${theme.length > 90 ? theme.slice(0, 90).trim() + "…" : theme}»` : "";
+}
+function bmContextChipsHtml(view, c) {
+  const picks = c.picks.dialogue || [];
+  const discSeed = view === "discernimento" ? bmDiscState().seed : null;
+  const refChips = c.refs.map((r, i) => {
+    const pickAt = view === "dialogue" ? picks.indexOf("r" + i) : -1;
+    const isSeed = Boolean(discSeed && discSeed.type === "verse" && Number(discSeed.bookId) === r.bookId && Number(discSeed.chapter) === r.chapter && Number(discSeed.verse) === r.verse);
+    const active = pickAt >= 0 || isSeed;
+    return `${i ? '<span aria-hidden="true">→</span>' : ""}<button type="button" class="bm-assistant-action bm-context-chip${active ? " is-active" : ""}" data-context-pick="r${i}" data-context-view="${view}" data-context-id="${c.id}" aria-pressed="${active}" title="${view === "dialogue" ? "Tocca per scegliere sopra/sotto (① poi ②)" : view === "discernimento" ? "Seme Discernimento da questa tappa" : "Inserisci il riferimento nella bozza"}">${pickAt >= 0 ? (pickAt ? "② " : "① ") : ""}${escapeHtml(bmContextRefLabel(r))}</button>`;
+  }).join("");
+  const studyChips = c.study.map((s, i) => {
+    const pickAt = view === "dialogue" ? picks.indexOf("s" + i) : -1;
+    const isSeed = Boolean(discSeed && discSeed.type === "insight" && ((s.kind === "insight" && discSeed.kind === "insight" && Number(discSeed.idx) === Number(s.idx)) || (s.kind === "si" && discSeed.kind === "si" && discSeed.siKind === s.siKind && Number(discSeed.bi) === Number(s.bi) && Number(discSeed.ci) === Number(s.ci))));
+    const active = pickAt >= 0 || isSeed;
+    return `<button type="button" class="bm-assistant-action bm-context-chip${active ? " is-active" : ""}" data-context-pick="s${i}" data-context-view="${view}" data-context-id="${c.id}" aria-pressed="${active}" title="${view === "dialogue" ? "Tocca per scegliere sopra/sotto (① poi ②)" : view === "discernimento" ? "Seme Discernimento da questa voce Studio" : "Inserisci la voce nella bozza"}">${pickAt >= 0 ? (pickAt ? "② " : "① ") : ""}${escapeHtml(bmContextStudyLabel(s))}</button>`;
+  }).join("");
+  const trunc = (c.refsTruncated || c.studyTruncated)
+    ? `<span class="bm-context-trunc">+${(c.refsTruncated || 0) + (c.studyTruncated || 0)} oltre le tappe mostrate, dichiarate non seminate</span>` : "";
+  return `${refChips ? `<div class="bm-context-chips" role="group" aria-label="Percorso in ordine biblico">${refChips}${trunc}</div>` : trunc ? `<div class="bm-context-chips">${trunc}</div>` : ""}${studyChips ? `<div class="bm-context-chips" role="group" aria-label="Voci Studio del contesto">${studyChips}</div>` : ""}`;
 }
 function bmContextChoiceHtml(view) {
-  if (!bmContextPending(view)) return "";
+  const c = bmContextCurrent();
+  if (!c || c.dismissed[view]) return "";
+  const hasSeed = Boolean(c.refs.length || c.study.length);
+  const headline = bmContextHeadline(c);
+  const wrapClass = view === "dialogue" ? "bm-dialogue-notice" : "bm-disc-why-banner";
+  if (!c.pending[view]) {
+    // Barra percorso compatta: solo dove il contesto è nato o è stato
+    // portato dall'utente; tappe sempre cliccabili, chiusura sempre sua.
+    if (!hasSeed) return "";
+    const cross = view !== "chat" && bmAssistantEnabled()
+      ? `<button type="button" class="bm-assistant-action" data-context-choice="to-chat" data-context-view="${view}" data-context-id="${c.id}">→ Chat BM</button>` : "";
+    const applyBtn = view === "dialogue"
+      ? `<button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}" ${(c.picks.dialogue || []).length ? "" : "disabled"}>Metti in Dialogo${(c.picks.dialogue || []).length ? ` (${c.picks.dialogue.length}/2)` : ""}</button>` : "";
+    return `<div class="${wrapClass} bm-context-bar" data-context-banner="${view}" role="group" aria-label="Percorso del contesto condiviso">
+      <div><b>Percorso</b> da ${escapeHtml(c.originLabel)}${headline ? ` · ${escapeHtml(headline)}` : ""} <span class="bm-context-hint">${view === "dialogue" ? "tocca ① sopra, ② sotto" : "tocca una tappa per farne il seme"}</span></div>
+      ${bmContextChipsHtml(view, c)}
+      <div class="bm-disc-actions bm-context-actions">${applyBtn}${cross}<button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="${view}" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕ Contesto</button></div>
+    </div>`;
+  }
   const d = bmDialogueState(), disc = bmDiscState();
   const existing = view === "dialogue"
     ? (d.sides[0] || d.sides[1] ? `Stato precedente: ${escapeHtml((d.sides[0] && d.sides[0].title) || (d.sides[1] && d.sides[1].title) || "Dialogo già aperto")}` : `Versetto in lettura: ${escapeHtml(bmContextRefLabel(bmDialogueCurrentRef()))}`)
     : (disc.seed ? `Seme precedente: ${escapeHtml(disc.seed.ref || disc.seed.title || disc.seed.text || "Discernimento già aperto")}` : `Versetto in lettura: ${escapeHtml(bmContextRefLabel(bmDialogueCurrentRef()))}`);
-  const c = bmAssistantState.lastAnswerContext;
-  const hasSeed = Boolean(c && (c.refs.length || c.study.length));
-  return `<div class="${view === "dialogue" ? "bm-dialogue-notice" : "bm-disc-why-banner"}" role="group" aria-label="Scelta contesto ${view === "dialogue" ? "Dialogo" : "Discernimento"}">
-    <div><b>Da dove partiamo?</b> ${hasSeed ? "Hai una risposta Chat BM fresca; non la imposto e non ricado in silenzio sulla lettura." : "La risposta Chat BM fresca non ha semi locali verificati (online o altre fonti): non invento un seme e non ricado in silenzio sulla lettura."}</div>
-    <div class="bm-disc-actions" style="margin-top:7px;">
-      ${hasSeed ? `<button type="button" class="bm-assistant-action" data-context-choice="answer" data-context-view="${view}" data-context-id="${c.id}">Dalla risposta BM: ${escapeHtml(bmContextAnswerLabel())}</button>` : ""}
+  const theme = bmContextThemeSeedable(c);
+  const discActions = view === "discernimento" && hasSeed
+    ? `<div class="bm-context-hint">Tocca una tappa o una voce per farne il seme, oppure:</div>
+       <div class="bm-disc-actions bm-context-actions">
+         ${c.refs.length ? `<button type="button" class="bm-assistant-action" data-context-pick="r0" data-context-view="discernimento" data-context-id="${c.id}">Prima tappa: ${escapeHtml(bmContextRefLabel(c.refs[0]))}</button>` : ""}
+         ${theme ? `<button type="button" class="bm-assistant-action" data-context-choice="theme" data-context-view="discernimento" data-context-id="${c.id}">Tema: «${escapeHtml(theme)}»</button>` : ""}
+       </div>` : "";
+  const dialogueActions = view === "dialogue" && hasSeed
+    ? `<div class="bm-context-hint">Tocca ① il testo sopra e ② quello sotto (tappe e/o voci), oppure un preset dichiarato:</div>
+       <div class="bm-disc-actions bm-context-actions">
+         ${c.refs.length >= 2 ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-ends" data-context-view="dialogue" data-context-id="${c.id}">Primo ↔ ultimo del percorso</button>` : ""}
+         ${c.refs.length && c.study.length ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-study" data-context-view="dialogue" data-context-id="${c.id}">Passo + voce Studio</button>` : ""}
+         <button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}" ${(c.picks.dialogue || []).length ? "" : "disabled"}>Metti in Dialogo${(c.picks.dialogue || []).length ? ` (${c.picks.dialogue.length}/2)` : ""}</button>
+       </div>` : "";
+  return `<div class="${wrapClass} bm-context-bar" data-context-banner="${view}" role="group" aria-label="Scelta contesto ${view === "dialogue" ? "Dialogo" : "Discernimento"}">
+    <div><b>Da dove partiamo?</b> ${hasSeed
+      ? `Contesto fresco da ${escapeHtml(c.originLabel)}${headline ? ` ${escapeHtml(headline)}` : ""}: percorso in ordine biblico, non lo imposto e non ricado in silenzio sulla lettura.`
+      : `Il contesto fresco da ${escapeHtml(c.originLabel)} non ha semi locali verificati (online o altre fonti): non invento un seme e non ricado in silenzio sulla lettura.`}</div>
+    ${hasSeed ? bmContextChipsHtml(view, c) : ""}
+    ${discActions}${dialogueActions}
+    <div class="bm-disc-actions bm-context-actions">
       <button type="button" class="bm-assistant-action" data-context-choice="current" data-context-view="${view}" data-context-id="${c.id}">${existing}</button>
       <button type="button" class="bm-assistant-action" data-context-choice="dismiss" data-context-view="${view}" data-context-id="${c.id}" aria-label="Chiudi scelta contesto e resta qui">✕ Resta qui</button>
     </div>
   </div>`;
 }
-async function bmApplyContextChoice(view, choice, contextId) {
-  const c = bmAssistantState.lastAnswerContext;
+function bmContextRefreshBanner(view) {
+  const old = document.querySelector(`[data-context-banner="${view}"]`);
+  if (!old) return;
+  const html = bmContextChoiceHtml(view);
+  if (!html) { old.remove(); return; }
+  const tpl = document.createElement("template");
+  tpl.innerHTML = html.trim();
+  old.replaceWith(tpl.content.firstElementChild);
+}
+function bmRenderChatContextBar() {
+  const bar = document.getElementById("bmContextChatBar");
+  if (!bar) return;
+  const c = bmContextCurrent();
+  if (!c || c.dismissed.chat || (!c.refs.length && !c.study.length && !bmContextHeadline(c))) { bar.innerHTML = ""; bar.hidden = true; return; }
+  const headline = bmContextHeadline(c);
+  const pendingChat = Boolean(c.pending.chat);
+  bar.hidden = false;
+  bar.innerHTML = `<div class="bm-context-bar bm-context-chat" data-context-banner="chat" role="group" aria-label="Contesto condiviso in Chat BM">
+    <div><b>${pendingChat ? "Contesto da portare in Chat?" : "Percorso"}</b> da ${escapeHtml(c.originLabel)}${headline ? ` · ${escapeHtml(headline)}` : ""} <span class="bm-context-hint">${pendingChat ? "nessun invio automatico: preparo solo la bozza se tocchi tu" : "tocca una tappa per citarla nella prossima domanda"}</span></div>
+    ${bmContextChipsHtml("chat", c)}
+    <div class="bm-disc-actions bm-context-actions">
+      <button type="button" class="bm-assistant-action" data-context-choice="use-chat" data-context-view="chat" data-context-id="${c.id}">Usa come contesto</button>
+      ${pendingChat ? `<button type="button" class="bm-assistant-action" data-context-choice="dismiss" data-context-view="chat" data-context-id="${c.id}">✕ Resta qui</button>` : ""}
+      <button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="chat" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕ Contesto</button>
+    </div>
+  </div>`;
+}
+function bmContextSideFromPick(c, pick) {
+  const idx = Number(String(pick).slice(1));
+  if (pick[0] === "r" && c.refs[idx]) {
+    const r = c.refs[idx];
+    return { side: { kind: "bi12", title: "", text: "", ...r }, label: bmContextRefLabel(r) };
+  }
+  if (pick[0] === "s" && c.study[idx]) {
+    const s = c.study[idx];
+    return { side: { kind: s.kind, title: s.title, text: s.text, ...(Number.isInteger(s.idx) ? { idx: s.idx } : {}), ...(s.siKind ? { siKind: s.siKind, bi: s.bi, ci: s.ci } : {}) }, label: bmContextStudyLabel(s) };
+  }
+  return null;
+}
+async function bmContextApplyDialogue(c) {
+  const picks = [...(c.picks.dialogue || [])];
+  const chosen = picks.map(p => bmContextSideFromPick(c, p)).filter(Boolean);
+  if (!chosen.length) return;
+  const contextId = c.id;
+  c.pending.dialogue = false;
+  c.applied.dialogue = true;
+  const originNote = `Contesto da ${c.originLabel}${c.query ? ` alla domanda «${c.query.length > 90 ? c.query.slice(0, 90).trim() + "…»" : c.query + "»"}` : ""}`;
+  if (chosen.length >= 2) {
+    await openBmDialogue({ top: chosen[0].side, bottom: chosen[1].side, preserve: true, keepContextBar: true });
+    if (!bmAssistantState.lastAnswerContext || bmAssistantState.lastAnswerContext.id !== contextId) return;
+    bmDialogueState().notice = `${originNote}: sopra ${chosen[0].label}, sotto ${chosen[1].label}, scelti da te nel percorso.`;
+    renderBmDialogue();
+    return;
+  }
+  const only = chosen[0];
+  if (only.side.kind === "bi12") {
+    bmDialogueState().sides[1] = null; // niente lato sotto precedente mescolato in silenzio
+    await openBmDialogue({ top: only.side, preserve: true, keepContextBar: true });
+    if (!bmAssistantState.lastAnswerContext || bmAssistantState.lastAnswerContext.id !== contextId) return;
+    bmDialogueState().changeSide = 1; bmDialogueState().changeKind = "insight"; bmDialogueState().pickerQuery = "";
+    bmDialogueState().notice = `${originNote}: sopra ${only.label}; sotto da scegliere tu, nessuna voce precedente tenuta.`;
+    renderBmDialogue();
+  } else {
+    const ref = bmDialogueCurrentRef();
+    await openBmDialogue({ top: { kind: "bi12", title: "", text: "", ...ref }, bottom: only.side, preserve: true, keepContextBar: true });
+    if (!bmAssistantState.lastAnswerContext || bmAssistantState.lastAnswerContext.id !== contextId) return;
+    bmDialogueState().notice = `${originNote}: sotto ${only.label}; sopra ho tenuto il versetto in lettura (${bmContextRefLabel(ref)}), dichiarato.`;
+    renderBmDialogue();
+  }
+}
+async function bmContextApplyDiscPick(c, pick) {
+  const contextId = c.id;
+  c.pending.discernimento = false;
+  c.applied.discernimento = true;
+  let seed = null, detail = "";
+  if (pick === "theme") {
+    const theme = bmContextThemeSeedable(c);
+    if (!theme) return;
+    seed = { type: "expression", query: theme, text: theme, title: theme, ref: `«${theme}»`, origin: c.originLabel };
+    detail = `tema «${theme}» come espressione nella bi12`;
+  } else if (pick[0] === "r") {
+    const idx = Number(pick.slice(1)), r = c.refs[idx];
+    if (!r) return;
+    seed = bmDiscSeedFromRef(r, c.originLabel);
+    detail = `tappa ${idx + 1} di ${c.refs.length} del percorso (${bmContextRefLabel(r)})`;
+    if (r.wholeChapter || r.endChapter || /[-,]/.test(String(r.vSpec || ""))) detail += `; il seme è un versetto, parto dal primo (${bmContextRefLabel({ ...r, vSpec: String(r.verse), displayVSpec: "", wholeChapter: false, endChapter: 0, endVerse: 0 })})`;
+    if (r.editionId && r.editionId !== "gb:bi12") detail += `; la scheda era ${getShortBibleBadge(r.editionId)}, Discernimento parte dalla bi12 italiana come hai scelto`;
+  } else if (pick[0] === "s") {
+    const s = c.study[Number(pick.slice(1))];
+    if (!s) return;
+    const title = bmContextStudyTitle(s.title);
+    seed = { type: "insight", query: title, title, seedSource: s.kind, seedIdx: s.idx, seedSiKind: s.siKind || undefined, seedBi: s.bi, seedCi: s.ci, ref: s.title, text: "", origin: c.originLabel };
+    detail = `voce Studio ${bmContextStudyLabel(s)}, identità preservata`;
+  }
+  if (!seed) return;
+  await openBmDiscernimento({ seed, preserve: true, keepContextBar: true, notice: `Contesto da ${c.originLabel}${c.query ? ` alla domanda «${c.query.length > 90 ? c.query.slice(0, 90).trim() + "…»" : c.query + "»"}` : ""}: seme da ${detail}.` });
+  if (bmAssistantState.lastAnswerContext && bmAssistantState.lastAnswerContext.id === contextId) bmContextRefreshBanner("discernimento");
+}
+function bmContextFromDiscernimento() {
+  const s = bmDiscState(), seed = s.seed;
+  if (!seed) return null;
+  const prev = bmContextCurrent();
+  const refs = [], study = [];
+  let theme = "";
+  if (seed.type === "verse") refs.push({ bookId: seed.bookId, chapter: seed.chapter, verse: seed.verse, vSpec: String(seed.verse), wholeChapter: false, endChapter: 0, editionId: "gb:bi12", title: seed.ref || "" });
+  else if (seed.type === "insight" && seed.kind === "insight") study.push({ kind: "insight", idx: seed.idx, siKind: "", bi: null, ci: null, title: `Perspicacia — «${seed.title}»`, text: seed.text || "" });
+  else if (seed.type === "insight" && seed.kind === "si") study.push({ kind: "si", idx: null, siKind: seed.siKind, bi: seed.bi, ci: seed.ci, title: `Tutta la Scrittura — «${seed.title}»`, text: seed.text || "" });
+  else theme = String(seed.query || seed.title || seed.text || "").trim();
+  const mergedRefs = bmContextMergeRefs(prev ? prev.refs : [], refs);
+  const mergedStudy = bmContextMergeStudy(prev ? prev.study : [], study);
+  const c = bmContextNew({
+    query: prev ? prev.query : "", topic: prev ? prev.topic : "",
+    theme: theme || (prev ? prev.theme : "") || (seed.type === "verse" ? seed.ref : seed.title) || "",
+    originView: "discernimento", originLabel: "Discernimento",
+    refs: mergedRefs.refs, refsTruncated: mergedRefs.truncated + (prev ? prev.refsTruncated || 0 : 0),
+    study: mergedStudy.study, studyTruncated: mergedStudy.truncated + (prev ? prev.studyTruncated || 0 : 0),
+    pending: { chat: true, dialogue: true }, applied: { discernimento: true }
+  });
+  bmAssistantState.lastAnswerContext = c;
+  return c;
+}
+function bmContextFromDialogue() {
+  const d = bmDialogueState();
+  const prev = bmContextCurrent();
+  const refs = [], study = [];
+  d.sides.forEach(side => {
+    if (!side) return;
+    if (side.kind === "bi12" && side.bookId) refs.push({ bookId: side.bookId, chapter: side.chapter, verse: side.verse || bmDiscVerseNumbers(side.vSpec)[0] || 1, vSpec: side.wholeChapter ? "" : String(side.vSpec ?? side.verse ?? 1), wholeChapter: Boolean(side.wholeChapter), endChapter: Number(side.endChapter) || 0, editionId: side.editionId || "gb:bi12", title: side.title || "" });
+    else if (side.kind === "insight") study.push({ kind: "insight", idx: Number.isInteger(side.idx) ? side.idx : null, siKind: "", bi: null, ci: null, title: side.title || "", text: side.text || "" });
+    else if (side.kind === "si") study.push({ kind: "si", idx: null, siKind: side.siKind || "b", bi: Number.isInteger(side.bi) ? side.bi : null, ci: Number.isInteger(side.ci) ? side.ci : null, title: side.title || "", text: side.text || "" });
+  });
+  if (!refs.length && !study.length) return null;
+  const mergedRefs = bmContextMergeRefs(prev ? prev.refs : [], refs);
+  const mergedStudy = bmContextMergeStudy(prev ? prev.study : [], study);
+  const c = bmContextNew({
+    query: prev ? prev.query : "", topic: prev ? prev.topic : "", theme: prev ? prev.theme : "",
+    originView: "dialogue", originLabel: "Dialogo 🪞",
+    refs: mergedRefs.refs, refsTruncated: mergedRefs.truncated + (prev ? prev.refsTruncated || 0 : 0),
+    study: mergedStudy.study, studyTruncated: mergedStudy.truncated + (prev ? prev.studyTruncated || 0 : 0),
+    pending: { chat: true, discernimento: true }, applied: { dialogue: true }
+  });
+  bmAssistantState.lastAnswerContext = c;
+  return c;
+}
+function bmContextChatDraft(c) {
+  const parts = [];
+  const theme = bmContextThemeSeedable(c) || c.topic;
+  if (theme) parts.push(`Tema: «${theme}»`);
+  else if (c.query) parts.push(`Contesto da ${c.originLabel} (domanda: «${c.query.length > 140 ? c.query.slice(0, 140).trim() + "…" : c.query}»)`);
+  else parts.push(`Contesto da ${c.originLabel}`);
+  if (c.refs.length) parts.push(`Percorso: ${c.refs.map(r => bmContextRefLabel(r)).join(" → ")}`);
+  if (c.study.length) parts.push(`Voci: ${c.study.map(bmContextStudyLabel).join("; ")}`);
+  return parts.join(". ") + ". Domanda: ";
+}
+async function bmApplyContextChoice(view, choice, contextId, pick = "") {
+  const c = bmContextCurrent();
   if (!c || (contextId && Number(contextId) !== c.id)) return;
-  c.pending[view] = false;
+  if (choice === "clear") {
+    bmContextClear();
+    if (view === "dialogue") renderBmDialogue();
+    else if (view === "discernimento") renderBmDiscernimento();
+    return;
+  }
   if (choice === "dismiss") {
-    if (view === "dialogue") renderBmDialogue(); else renderBmDiscernimento();
+    c.pending[view] = false;
+    c.dismissed[view] = true;
+    if (view === "chat") bmRenderChatContextBar();
+    else bmContextRefreshBanner(view);
+    return;
+  }
+  if (choice === "pick") {
+    if (view === "discernimento") { await bmContextApplyDiscPick(c, pick); return; }
+    if (view === "chat") {
+      const chosen = bmContextSideFromPick(c, pick);
+      const input = document.getElementById("bmAssistantInput");
+      if (chosen && input) {
+        const insert = pick[0] === "r" ? bmContextRefLabel(c.refs[Number(pick.slice(1))]) : chosen.label;
+        input.value = (input.value.trim() ? input.value.replace(/\s+$/, "") + " " : "") + insert + " ";
+        syncBmAssistantClearBtn(); syncBmAssistantInputHeight();
+        input.focus();
+        try { input.setSelectionRange(input.value.length, input.value.length); } catch (_e) {}
+      }
+      return;
+    }
+    // Dialogo: selezione ordinata ①②, terzo tocco sostituisce il più vecchio.
+    const picks = c.picks.dialogue || (c.picks.dialogue = []);
+    const at = picks.indexOf(pick);
+    if (at >= 0) picks.splice(at, 1);
+    else { picks.push(pick); if (picks.length > 2) picks.shift(); }
+    bmContextRefreshBanner("dialogue");
+    document.querySelector(`[data-context-banner="dialogue"] [data-context-pick="${pick}"]`)?.focus({ preventScroll: true });
+    return;
+  }
+  if (choice === "theme") { await bmContextApplyDiscPick(c, "theme"); return; }
+  if (choice === "preset-ends") {
+    c.picks.dialogue = ["r0", "r" + (c.refs.length - 1)];
+    await bmContextApplyDialogue(c);
+    return;
+  }
+  if (choice === "preset-study") {
+    c.picks.dialogue = ["r0", "s0"];
+    await bmContextApplyDialogue(c);
+    return;
+  }
+  if (choice === "apply-dialogue") { await bmContextApplyDialogue(c); return; }
+  if (choice === "to-chat") {
+    const fresh = view === "discernimento" ? bmContextFromDiscernimento() : bmContextFromDialogue();
+    if (!fresh) return;
+    setBmDialogueView("chat");
+    bmRenderChatContextBar();
+    return;
+  }
+  if (choice === "use-chat") {
+    c.pending.chat = false;
+    c.applied.chat = true;
+    const input = document.getElementById("bmAssistantInput");
+    if (input) {
+      const draft = bmContextChatDraft(c);
+      input.value = draft + input.value.trim();
+      syncBmAssistantClearBtn(); syncBmAssistantInputHeight();
+      input.focus();
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (_e) {}
+    }
+    bmRenderChatContextBar();
     return;
   }
   if (choice === "current") {
+    c.pending[view] = false;
+    c.dismissed[view] = true;
     if (view === "dialogue") {
       if (!bmDialogueState().sides[0] && !bmDialogueState().sides[1]) await openBmDialogueFromChapter();
-      else renderBmDialogue(); // resta qui: viewStack/ritorno Discernimento intatti
+      else bmContextRefreshBanner("dialogue"); // resta qui: viewStack/ritorno Discernimento intatti
     } else {
       if (!bmDiscState().seed) await openBmDiscernimento({ seed: bmDiscSeedFromRef(bmDialogueCurrentRef(), "versetto in lettura"), preserve: true });
-      else renderBmDiscernimento();
+      else bmContextRefreshBanner("discernimento");
     }
-    return;
   }
-  // choice === "answer": origine sempre dichiarata, mai automatismo muto.
-  if (view === "discernimento") {
-    const seed = c.refs[0]
-      ? bmDiscSeedFromRef(c.refs[0], "risposta Chat BM")
-      : { type: "insight", query: bmContextStudyTitle(c.study[0].title), title: bmContextStudyTitle(c.study[0].title), seedSource: c.study[0].kind, seedIdx: c.study[0].idx, seedSiKind: c.study[0].siKind || undefined, seedBi: c.study[0].bi, seedCi: c.study[0].ci, ref: c.study[0].title, text: "", origin: "risposta Chat BM" };
-    const trunc = c.refs[0] && (c.refs[0].wholeChapter || /[-,]/.test(String(c.refs[0].vSpec || ""))) ? ` Il seme Discernimento è un versetto: parto dal primo (${bmContextRefLabel({ ...c.refs[0], vSpec: String(c.refs[0].verse), wholeChapter: false })}), dichiarato.` : "";
-    const edNote = c.refs[0] && c.refs[0].editionId && c.refs[0].editionId !== "gb:bi12" ? ` La scheda era ${getShortBibleBadge(c.refs[0].editionId)}: Discernimento parte dalla bi12 italiana, come hai scelto.` : "";
-    await openBmDiscernimento({ seed, preserve: true, notice: `Ponte di contesto: seme dalla risposta Chat BM${c.query ? ` alla domanda «${c.query.length > 90 ? c.query.slice(0, 90).trim() + "…" : c.query}»` : ""}.${trunc}${edNote}` });
-    return;
-  }
-  const top = c.refs[0] ? { kind: "bi12", title: "", text: "", ...c.refs[0] } : null;
-  const bottom = c.study[0] ? { kind: c.study[0].kind, title: c.study[0].title, text: c.study[0].text, ...(Number.isInteger(c.study[0].idx) ? { idx: c.study[0].idx } : {}), ...(c.study[0].siKind ? { siKind: c.study[0].siKind, bi: c.study[0].bi, ci: c.study[0].ci } : {}) } : null;
-  if (top && bottom) await openBmDialogue({ top, bottom });
-  else if (top) {
-    bmDialogueState().sides[1] = null; // niente lato sotto precedente mescolato in silenzio
-    await openBmDialogue({ top });
-    bmDialogueState().changeSide = 1; bmDialogueState().changeKind = "insight"; bmDialogueState().pickerQuery = "";
-  }
-  else if (bottom) {
-    const ref = bmDialogueCurrentRef();
-    await openBmDialogue({ top: { kind: "bi12", title: "", text: "", ...ref }, bottom });
-    bmDialogueState().notice = "Ponte di contesto: voce sotto dalla risposta Chat BM; sopra ho tenuto il versetto in lettura, dichiarato.";
-    renderBmDialogue(); return;
-  }
-  bmDialogueState().notice = `Ponte di contesto: ${top ? "passo sopra" : "voce sotto"} dalla risposta Chat BM${top && !bottom ? "; sotto da scegliere tu, nessuna voce precedente tenuta" : ""}${c.query ? ` alla domanda «${c.query.length > 90 ? c.query.slice(0, 90).trim() + "…" : c.query}»` : ""}.`;
-  renderBmDialogue();
 }
 // Stato tastiera Dialogo: unico punto di pulizia. Rimuovere dal DOM l'input
 // a fuoco (render) non garantisce focusout su Chromium Android: senza questa
@@ -45942,6 +46271,7 @@ function ensureBmAssistantDom() {
         </div>
         <div id="bmDialogueView" aria-label="Dialogo: passo sopra, voce sotto"></div>
         <div id="bmDiscernimentoView" aria-label="Discernimento: collegamenti spiegati del seme"></div>
+        <div id="bmContextChatBar" hidden></div>
         <div class="bm-assistant-messages" id="bmAssistantMessages" role="log" aria-live="off" aria-label="Conversazione con BM"></div>
         <div class="bm-assistant-voicebar" role="group" aria-label="Controlli voce BM">
           <button type="button" class="bm-assistant-voice-btn" id="bmAssistantVoiceToggleBtn" aria-pressed="false" title="Attiva o disattiva le risposte vocali">🔈 Voce: No</button>
@@ -46068,8 +46398,8 @@ function ensureBmAssistantDom() {
     }
     modal.addEventListener("pointerdown", ev => { bmDialogueState().pointer = { x: ev.clientX, y: ev.clientY, t: Date.now() }; }, { passive: true });
     modal.addEventListener("click", ev => {
-      const ctxBtn = ev.target.closest ? ev.target.closest("[data-context-choice]") : null;
-      if (ctxBtn) { bmApplyContextChoice(ctxBtn.getAttribute("data-context-view"), ctxBtn.getAttribute("data-context-choice"), ctxBtn.getAttribute("data-context-id")).catch(err => bmAssistantHandleError(err)); return; }
+      const ctxBtn = ev.target.closest ? ev.target.closest("[data-context-choice],[data-context-pick]") : null;
+      if (ctxBtn) { bmApplyContextChoice(ctxBtn.getAttribute("data-context-view"), ctxBtn.getAttribute("data-context-choice") || "pick", ctxBtn.getAttribute("data-context-id"), ctxBtn.getAttribute("data-context-pick") || "").catch(err => bmAssistantHandleError(err)); return; }
       const cardBtn = ev.target.closest ? ev.target.closest("[data-bm-dialogue-card]") : null;
       if (cardBtn) { openBmDialogueFromCard(cardBtn).catch(err => bmAssistantHandleError(err)); return; }
       const tab = ev.target.closest ? ev.target.closest("[data-dialogue-tab]") : null;
@@ -46259,7 +46589,7 @@ function setBmAssistantEnabled(on) {
   bmAssistantState.token++;
   bmAssistantState.compoundRunId++;
   abortBmOnlineRequest();
-  if (!next) { resetBmDialogueGroqBusy(); bmAssistantState.lastAnswerContext = null; }
+  if (!next) { resetBmDialogueGroqBusy(); bmContextClear(); }
   if (!next) {
     resetBmVoiceRepliesSession();
     stopBmRecognition();
@@ -46479,7 +46809,7 @@ function closeBmAssistantModal() {
   bmAssistantState.fabVisible = false;
   bmAssistantState.lastSystemText = "";
   bmAssistantState.conversationHistory = [];
-  bmAssistantState.lastAnswerContext = null; // chiusura: nessuna risposta "fresca" residua
+  bmContextClear(); // chiusura: nessuna risposta "fresca" residua
   bmAssistantState.token++;
   bmAssistantState.compoundRunId++;
   stopBmRecognition();
@@ -50268,7 +50598,7 @@ async function submitBmAssistantText(rawText, source = "text") {
   bmAssistantState.lastSystemText = "";
   if (source !== "compound") bmAssistantAppendMessage("user", escapeHtml(original));
   bmAssistantState.lastQuery = original;
-  if (source !== "compound") bmAssistantState.lastAnswerContext = null; // nuova domanda: il contesto fresco precedente non deve inquinare i tab
+  if (source !== "compound") bmContextClear(); // nuova domanda: il contesto fresco precedente non deve inquinare i tab
   const speak = bmVoiceRepliesEnabled(); // domanda vocale non implica risposta vocale
   let text = original.replace(/^(?:ehi\s+)?(?:bm|bi\s*emme)[,:\s-]*/i, "").trim();
   if (source === "voice") text = text.replace(/\bdue punti\b/gi, ":").replace(/\bpunto interrogativo\b/gi, "?");
@@ -51247,6 +51577,7 @@ function renderBmDialogue() {
     <div class="bm-dialogue-divider" id="bmDialogueDivider" role="separator" tabindex="0" aria-orientation="horizontal" aria-valuemin="18" aria-valuemax="82" aria-valuenow="${Math.round(d.split)}" aria-label="Divisore: trascina o usa frecce su e giù per dare più spazio sopra o sotto">
       ${a && b && a.kind === "bi12" && b.kind === "bi12" ? `<button type="button" class="bm-assistant-action" data-dialogue-act="why-connected">Perché collegati?</button>` : ""}
       <button type="button" class="bm-assistant-action" data-dialogue-act="synthesis" ${a && b && a.text && b.text ? "" : "disabled"}>Sintesi</button>
+      ${bmAssistantEnabled() && (a || b) ? `<button type="button" class="bm-assistant-action" data-dialogue-act="to-chat" title="Porta i due testi in Chat BM come contesto dichiarato (nessun invio automatico)">→ Chat BM</button>` : ""}
       <button type="button" class="bm-assistant-action${d.highlightMode === "common" ? " is-active" : ""}" data-dialogue-act="common" aria-pressed="${d.highlightMode === "common"}" aria-label="Parole comuni: sottolinea le parole in comune" title="Sottolineato = parola in comune" ${a && b && a.text && b.text ? "" : "disabled"}>Parole comuni</button>
       <button type="button" class="bm-assistant-action${d.highlightMode === "diff" ? " is-active" : ""}" data-dialogue-act="diff" aria-pressed="${d.highlightMode === "diff"}" aria-label="Differenze: sottolinea solo sopra in ambra e solo sotto in azzurro tratteggiato" title="Sottolineato = solo sopra (ambra) o solo sotto (azzurro tratteggiato)" ${a && b && a.text && b.text ? "" : "disabled"}>Differenze</button>
     </div>
@@ -51295,7 +51626,7 @@ function setBmDialogueView(view) {
   d.view = ["dialogue","discernimento"].includes(view) ? view : (!bmAssistantEnabled() ? "dialogue" : "chat");
   if (d.view !== "chat") { stopBmRecognition(); if (typeof bmAssistantRestoreMicDraft === "function") bmAssistantRestoreMicDraft(); }
   syncBmDialogueTabs();
-  if (d.view === "chat") { const st = document.getElementById("bmAssistantStatus"); if (st) st.textContent = bmAssistantState.mode === "thinking" ? st.textContent : "Pronto"; }
+  if (d.view === "chat") { const st = document.getElementById("bmAssistantStatus"); if (st) st.textContent = bmAssistantState.mode === "thinking" ? st.textContent : "Pronto"; bmRenderChatContextBar(); }
   if (d.view === "dialogue") {
     if (d.sides[0] && !d.sides[1] && d.changeSide < 0) { d.changeSide = 1; d.changeKind = "insight"; d.pickerQuery = ""; }
     else if (!d.sides[0] && d.sides[1] && d.changeSide < 0) { d.changeSide = 0; d.changeKind = "bi12"; d.pickerQuery = ""; }
@@ -51364,7 +51695,7 @@ function bmDialogueCurrentRef() {
   return { bookId, chapter, verse: verse || 1, vSpec: String(verse || 1) };
 }
 async function openBmDialogue(options = {}) {
-  if (options.top || options.bottom) bmContextConsume("dialogue"); // ingresso esplicito: niente banner sopra lo stato scelto
+  if (options.top || options.bottom) bmContextConsume("dialogue", options.keepContextBar === true || options.fromDiscernimento === true); // ingresso esplicito: niente banner sopra lo stato scelto
   if (!options.fromDiscernimento) bmDiscState().viewStack = [];
   const d = bmDialogueState();
   d.open = true;
@@ -52128,6 +52459,10 @@ async function bmDialogueHandleClick(ev) {
     document.querySelector(`[data-dialogue-act="${act}"]`)?.focus({ preventScroll: true });
   }
   else if (act === "why-connected") await bmDiscWhyFromDialogue();
+  else if (act === "to-chat") {
+    if (bmContextFromDialogue()) { setBmDialogueView("chat"); bmRenderChatContextBar(); }
+    else { d.notice = "Nessun testo in Dialogo da portare in Chat BM."; renderBmDialogue(); }
+  }
   else if (act === "back-discernimento") await bmDiscReturnFromDialogue();
   else if (act === "synthesis") { d.synthesis = bmDialogueLocalSynthesis(); d.synthesisOpen = true; renderBmDialogue(); }
   else if (act === "back-texts") { d.synthesisOpen = false; renderBmDialogue(); }
@@ -52201,7 +52536,7 @@ let bmDiscExtraCacheGen = 0;
 let bmDiscDataGen = 0;
 const bmDiscExtraNoMarginals = new Set(); // edizioni verificate senza marginali: niente ri-scansione a ogni seme
 function bmDiscClearExtraCaches() { bmDiscExtraCacheGen++; bmDiscExtraIndexCache.clear(); bmDiscExtraIncomingCache.clear(); bmDiscExtraNoMarginals.clear(); }
-function bmDiscInvalidate() { bmDiscDataGen++; bmDiscData = null; bmDiscDataPromise = null; bmDiscStudyPromise = null; bmDiscClearExtraCaches(); if (bmAssistantState.discernimento) bmAssistantState.discernimento.installedEditions = null; }
+function bmDiscInvalidate() { bmDiscDataGen++; bmDiscData = null; bmDiscDataPromise = null; bmDiscStudyPromise = null; bmDiscClearExtraCaches(); if (bmAssistantState.discernimento) bmAssistantState.discernimento.installedEditions = null; try { if (typeof bmContextClear === "function") bmContextClear(); } catch (_e) {} }
 function bmDiscVersionKey() { return [[...bmBibleDataVersion.entries()].sort().map(([id, v]) => `${id}:${v}`).join(","), safeGetStorage("bm_insight_ts") || "", safeGetStorage("bm_si_ts") || "", safeGetStorage("bm_xrefs_ext_ts") || "", safeGetStorage("bm_nwtsty_xrefs_ts") || ""].join("|"); }
 const bmDiscYield = () => new Promise(r => setTimeout(r, 0));
 function bmDiscKey(bookId, chapter, verse) { return `${Number(bookId)}_${Number(chapter)}_${Number(verse)}`; }
@@ -53468,7 +53803,7 @@ async function bmDiscReturnFromDialogue() {
   });
 }
 async function openBmDiscernimento(options = {}) {
-  if (options.seed) bmContextConsume("discernimento");
+  if (options.seed) bmContextConsume("discernimento", options.keepContextBar === true);
   const s = bmDiscState();
   const d = bmDialogueState();
   s.open = true; s.returnPending = false;
@@ -53680,6 +54015,7 @@ function renderBmDiscernimento() {
         ${(s.ampliamenti || []).length
           ? `<button type="button" class="bm-assistant-action is-active" data-disc-act="amplia-open" aria-expanded="${s.ampliaOpen}" aria-controls="bmDiscAmpliaSheet" title="Ampliamenti attivi: tocca per modificare le Bibbie scelte" aria-label="Ampliamenti attivi, ${s.ampliamenti.length} ${s.ampliamenti.length === 1 ? "Bibbia" : "Bibbie"}: modifica">+${s.ampliamenti.length} ${s.ampliamenti.length === 1 ? "Bibbia" : "Bibbie"}</button><button type="button" class="bm-assistant-action" data-disc-act="amplia-clear" title="Spegni ampliamenti e torna solo bi12" aria-label="Spegni ampliamenti e torna solo bi12">✕</button>`
           : `<button type="button" class="bm-assistant-action" data-disc-act="amplia-open" aria-expanded="${s.ampliaOpen}" aria-controls="bmDiscAmpliaSheet" title="Cerca anche in altre Bibbie installate (ora solo bi12)">Amplia a…</button>`}
+        ${bmAssistantEnabled() ? `<button type="button" class="bm-assistant-action" data-disc-act="to-chat" title="Porta seme, percorso e voci in Chat BM come contesto dichiarato (nessun invio automatico)">→ Chat BM</button>` : ""}
         <button type="button" class="bm-assistant-action bm-disc-cambia-btn" data-disc-act="cambia">Cambia</button>
       </div>
       <div class="bm-disc-seed-text">${escapeHtml(seed ? (seed.missing || seed.text || "Parti da un versetto, una parola o una voce di studio.") : "Parti da un versetto: vedrai collegamenti diretti, stessa espressione bi12 e studio, ciascuno con il perché.")}</div>
@@ -53927,6 +54263,8 @@ async function bmDiscHandleClick(ev) {
     } finally { s.expandBusy = false; }
   } else if (act === "path-back" || act === "path" || act === "path-root") {
     await bmDiscPathBack(act === "path-root" ? 0 : act === "path" ? idx : undefined);
+  } else if (act === "to-chat") {
+    if (bmContextFromDiscernimento()) { setBmDialogueView("chat"); bmRenderChatContextBar(); }
   } else if (act === "open" && card) await bmDiscOpenCard(card);
   else if (act === "dialogue" && card) await bmDiscToDialogue(card);
 }
@@ -53964,7 +54302,7 @@ async function bmDiscWhyFromDialogue() {
     whyTarget: { bookId: bottom.bookId, chapter: bottom.chapter, verse: bottom.verse || bmDiscVerseNumbers(bottom.vSpec)[0] || 1, editionId: bottom.editionId || "gb:bi12" },
     whyExtraEditionId,
     notice: notices.join(" "),
-    preserve: true
+    preserve: true, keepContextBar: true
   });
 }
 
