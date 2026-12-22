@@ -55999,7 +55999,22 @@ function bmDiscDirectResults(data, seed) {
             `chiasmo «${ch.title}»: fulcro ${pivot.code} — ${pivot.label}`, 93, "Chiasmi"));
     }
   } catch (_e) {}
-  try{ for(const chain of (typeof getAllThematicChains==="function"?getAllThematicChains():[])){ const idx=(chain.links||[]).findIndex(l=>{const pp=parseRefStringToTarget(l.ref,false,"it"); return pp&&pp.bookId===seed.bookId&&pp.chapter===seed.chapter&&bmDiscVerseNumbers(pp.vSpec).includes(seed.verse);}); if(idx<0)continue; [chain.links[idx-1],chain.links[idx+1]].filter(Boolean).forEach(l=>{ for(const seg of bmDiscRefSegments(l.ref)) bmDiscMergeCard(map,bmDiscCardFromRef(data,seg,`anello adiacente nella Catena «${chain.title}»`,91,"Catene Tematiche")); }); } }catch(_e){}
+  try {
+    // Catene Tematiche r198: anello riconosciuto anche se il link e' un
+    // intervallo tra capitoli, un capitolo intero o un intervallo iniziato
+    // in un capitolo precedente che copre il seme (catene personalizzate):
+    // segmenti canonici + contenimento, mai solo numeri nello stesso capitolo.
+    for (const chain of (typeof getAllThematicChains === "function" ? getAllThematicChains() : [])) {
+      const idx = (chain.links || []).findIndex(l =>
+        bmDiscRefSegments(l.ref).some(seg => bmDiscRefContains(seg, seed)));
+      if (idx < 0) continue;
+      [chain.links[idx - 1], chain.links[idx + 1]].filter(Boolean).forEach(l => {
+        for (const seg of bmDiscRefSegments(l.ref))
+          bmDiscMergeCard(map, bmDiscCardFromRef(data, seg,
+            `anello adiacente nella Catena «${chain.title}»`, 91, "Catene Tematiche"));
+      });
+    }
+  } catch (_e) {}
   return [...map.values()].filter(c => !(c.kind === "bi12" && c.bookId === seed.bookId && c.chapter === seed.chapter && c.verse === seed.verse && c.vSpec === String(seed.verse)))
     .sort((a, b) => b.weight - a.weight || String(a.title).localeCompare(String(b.title), "it"));
 }
@@ -56334,9 +56349,15 @@ function bmDiscEditionVerseText(bible, bookId, chapter, vSpec) {
   const cross = spec.match(/^(\d+)[a-z]?\s*-\s*(\d+)\s*:\s*(\d+)[a-z]?$/i);
   if (cross) {
     const startV = +cross[1], endCh = +cross[2], endV = +cross[3];
-    if (endCh < Number(chapter) || endCh - Number(chapter) > 10) return null;
+    if (endCh < Number(chapter)) return null;
+    // r198: intervallo tra capitoli oltre 10 capitoli mai scartato in
+    // silenzio: scheda con i primi 11 capitoli e troncamento dichiarato
+    // in missing (finisce nel Perche'), testo intero dal riferimento.
+    const lastCh = Math.min(endCh, Number(chapter) + 10);
     const rows = [], present = [], missing = [];
-    for (let chNum = Number(chapter); chNum <= endCh; chNum++) {
+    if (lastCh < endCh)
+      missing.push(`intervallo oltre il capitolo ${lastCh} non mostrato in scheda (dichiarato: apri il riferimento per il testo intero fino a ${endCh}:${endV})`);
+    for (let chNum = Number(chapter); chNum <= lastCh; chNum++) {
       const byNum = chapterMap(chNum);
       if (!byNum.size) { missing.push(`${chNum}:capitolo assente`); continue; }
       const maxV = Math.max(...byNum.keys());
@@ -56565,11 +56586,16 @@ async function bmDiscExtraSection(seed, editionId) {
         section.groups.refs.push(card);
       };
       const pointsAtSeed = seg => {
+        // r198: interno solo se l'intero segmento sta nei versetti seme.
+        // Un intervallo tra capitoli (endChapter, normalizzato fuori dal
+        // capitolo seme) o un capitolo intero sforano oltre il seme anche
+        // quando cominciano sullo stesso versetto: restano schede reali,
+        // mai scartati come auto-riferimenti.
         if (Number(seg.bookId) !== Number(mapped.bookId) || Number(seg.chapter) !== Number(mapped.chapter)) return false;
+        if (seg.endChapter) return false;
+        if (!String(seg.vSpec || "").trim()) return false;
         const nums = bmDiscVerseNumbers(seg.vSpec);
-        return nums.length
-          ? nums.every(v => targetVerses.includes(Number(v)))
-          : targetVerses.some(v => bmDiscRefContains(seg, { ...mapped, verse: v }));
+        return nums.length > 0 && nums.every(v => targetVerses.includes(Number(v)));
       };
       for (const v of targetVerses) {
         const fromLabel = bmDiscRefLabel(mapped.bookId, mapped.chapter, String(v));
@@ -56854,6 +56880,18 @@ async function bmDiscFrameResults(data, seed) {
     return { frame: [...(seed.nativeFrameCards || [])], personal };
   if (!seed || seed.type !== "verse" || seed.missing) return { frame, personal };
   const ref = { bookId: seed.bookId, chapter: seed.chapter, verse: seed.verse, vSpec: seed.vSpec };
+  // r198: su seme pericope, metrologia e Cartine HD leggono il testo
+  // concatenato di TUTTI i versetti presenti dell'intervallo, non solo
+  // il versetto ancora: unita' o luogo nel versetto 2..5 non si perdono.
+  // Versetti assenti/omessi esclusi e gia' dichiarati in partialNotice;
+  // ripiego sul testo seme risolto se le righe locali non sono in data.
+  const framePericope = bmDiscPericopeVerses(seed);
+  const frameSeedVerses = framePericope.length ? framePericope : [seed.verse];
+  const frameSeedRows = data && data.byKey
+    ? frameSeedVerses.map(v => data.byKey.get(bmDiscKey(seed.bookId, seed.chapter, v))).filter(Boolean)
+    : [];
+  const frameSeedText = frameSeedRows.map(row => String(row.text || "")).filter(Boolean).join("\n")
+    || String(seed.text || "");
   try {
     const chrono = typeof bmRetrieveChrono === "function" ? bmRetrieveChrono(seed.bookId, seed.chapter) : null;
     if (chrono && chrono.text) frame.push({
@@ -56874,9 +56912,7 @@ async function bmDiscFrameResults(data, seed) {
     });
   } catch (_e) {}
   try {
-    const verseRow = data && data.byKey ? data.byKey.get(bmDiscKey(seed.bookId, seed.chapter, seed.verse)) : null;
-    const verseText = verseRow ? String(verseRow.text || "") : String(seed.text || "");
-    const norm = bmAssistantNorm(verseText);
+    const norm = bmAssistantNorm(frameSeedText);
     const units = typeof BM_BIBLICAL_UNITS !== "undefined" ? BM_BIBLICAL_UNITS : [];
     units.filter(u => (u.forms || []).some(f => {
       const fn = bmAssistantNorm(f);
@@ -56887,25 +56923,27 @@ async function bmDiscFrameResults(data, seed) {
         kind: "frame", key: `frame_unit_${u.id}`,
         title: `Metrologia · ${u.name} (${u.orig})`,
         text: `${conv.primary}${conv.secondary ? " · " + conv.secondary : ""}. ${u.eq}. ${u.desc}`,
-        why: "unita' metrologica nativa presente nel testo bi12 del seme", weight: 74,
+        why: framePericope.length
+          ? "unita' metrologica nativa presente nel testo bi12 della pericope seme"
+          : "unita' metrologica nativa presente nel testo bi12 del seme", weight: 74,
         frameAction: "unit", unitId: u.id,
         bookId: seed.bookId, chapter: seed.chapter, verse: seed.verse
       });
     });
     const chains = typeof getAllThematicChains === "function" ? getAllThematicChains() : [];
     chains.forEach(chain => {
-      const idx = (chain.links || []).findIndex(l => {
-        const p = typeof parseRefStringToTarget === "function" ? parseRefStringToTarget(l.ref, false, "it") : null;
-        return p && Number(p.bookId) === Number(seed.bookId) && Number(p.chapter) === Number(seed.chapter)
-          && bmDiscVerseNumbers(p.vSpec).includes(Number(seed.verse));
-      });
+      const idx = (chain.links || []).findIndex(l =>
+        bmDiscRefSegments(l.ref).some(seg => frameSeedVerses.some(v =>
+          bmDiscRefContains(seg, { bookId: seed.bookId, chapter: seed.chapter, verse: v }))));
       if (idx < 0) return;
       const prev = chain.links[idx - 1], next = chain.links[idx + 1];
       frame.push({
         kind: "frame", key: `frame_chain_${chain.id}`,
         title: `Catena Tematica · ${chain.title}`,
         text: `${chain.desc || ""}${prev ? ` Anello precedente: ${prev.ref}.` : ""}${next ? ` Anello successivo: ${next.ref}.` : ""}`,
-        why: "il seme e' un anello di questa catena curata/personale locale", weight: 76,
+        why: framePericope.length
+          ? "un versetto della pericope seme e' un anello di questa catena curata/personale locale"
+          : "il seme e' un anello di questa catena curata/personale locale", weight: 76,
         frameAction: "chain", chainId: chain.id, chainIdx: idx,
         bookId: seed.bookId, chapter: seed.chapter, verse: seed.verse
       });
@@ -56943,10 +56981,8 @@ async function bmDiscFrameResults(data, seed) {
     // Geografia vera via Cartine HD: meta importata + scansione del testo
     // originale (mai tokens normalizzati minuscoli, che perdevano i nomi).
     const meta = typeof bpGetMeta === "function" ? await bpGetMeta().catch(() => null) : null;
-    const verseRowGeo = data && data.byKey ? data.byKey.get(bmDiscKey(seed.bookId, seed.chapter, seed.verse)) : null;
-    const verseTextGeo = verseRowGeo ? String(verseRowGeo.text || "") : String(seed.text || "");
-    if (meta && Array.isArray(meta.places) && verseTextGeo && typeof bpScanText === "function") {
-      const scanned = bpScanText(verseTextGeo);
+    if (meta && Array.isArray(meta.places) && frameSeedText && typeof bpScanText === "function") {
+      const scanned = bpScanText(frameSeedText);
       const places = scanned.slice(0, 4).map(hit => {
         const idxs = Array.isArray(hit.idxs) ? hit.idxs : [];
         const names = idxs.map(i => meta.places[i] && (meta.places[i].n || meta.places[i].name)).filter(Boolean);
@@ -56955,7 +56991,9 @@ async function bmDiscFrameResults(data, seed) {
       if (places.length) frame.push({ kind: "frame", key: `frame_place_${seed.key}`,
         title: "Dove? · luoghi nelle Cartine HD",
         text: places.map(x => `${x.surface}${x.names.length ? " → " + x.names.join(", ") : ""}`).join(" · ") + ". Identificazioni dalle Cartine HD importate, nessuna invenzione.",
-        why: "cornice geografica nativa bpGetMeta/bpScanText sul testo bi12 del seme", weight: 70,
+        why: framePericope.length
+          ? "cornice geografica nativa bpGetMeta/bpScanText sul testo bi12 della pericope seme"
+          : "cornice geografica nativa bpGetMeta/bpScanText sul testo bi12 del seme", weight: 70,
         frameAction: "maps", bookId: seed.bookId, chapter: seed.chapter, verse: seed.verse });
     }
   } catch (_e) {}
