@@ -45161,19 +45161,300 @@ function bmContextRefKey(r) {
 function bmContextStudyKey(s) {
   return [s.kind, s.idx ?? "", s.siKind || "", s.bi ?? "", s.ci ?? "", bmAssistantNorm(s.title || "")].join("|");
 }
-function bmContextMergeRefs(base, extra) {
+/* Pertinenza generale del percorso (r185). Principio unico per le tre
+   viste: Chat BM risponde e propone tappe pertinenti, Dialogo confronta,
+   Discernimento approfondisce oltre Chat; scoperte e confronti rientrano
+   nel contesto condiviso e migliorano le altre viste, sempre per scelta
+   dichiarata dell'utente. Nessun caso speciale codificato: contano
+   intenzione della domanda, concetti chiave, testo e co-occorrenza,
+   provenienza e posizione della scheda, citazione in sintesi o nelle
+   opere, diversita' del percorso e ancore verificate nelle fonti locali.
+   I riferimenti incidentali deboli cadono; nulla viene inventato e
+   nessuna ancora arriva dall'online. */
+function bmContextIntent(query, topic) {
+  const q = String(query || ""), t = String(topic || "");
+  const norm = typeof bmAssistantNorm === "function" ? bmAssistantNorm(q + " " + t) : (q + " " + t).toLowerCase();
+  const bookIds = [];
+  if (typeof getBook === "function") {
+    for (let id = 1; id <= 66; id++) {
+      try {
+        const book = getBook(id);
+        const name = book && typeof bmAssistantNorm === "function" ? bmAssistantNorm(book.name) : "";
+        if (name && new RegExp(`(^| )${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}( |$)`).test(norm)) bookIds.push({ id, at: norm.indexOf(name) });
+      } catch (_e) {}
+    }
+    bookIds.sort((a, b) => a.at - b.at);
+  }
+  const bookWords = new Set();
+  bookIds.forEach(({ id }) => { try { bmAssistantNorm(getBook(id).name).split(" ").forEach(w => bookWords.add(w)); } catch (_e) {} });
+  const frame = new Set(["vorrei", "voglio", "capire", "sapere", "conoscere", "spiegami", "spiega", "dimmi", "parlami", "quando", "come", "dove", "perche", "cosa", "percorso", "cammino", "sviluppo", "evoluzione", "storia", "inizia", "iniziare", "comincia", "cominciare", "parlare", "parla", "parlano", "segue", "seguire", "seguito", "attraverso", "profezia", "profezie", "profetico", "profetica", "messianico", "messianica", "messianiche", "tipologia", "significa", "significato", "interpretazione", "spiegazione", "riguardo", "secondo", "bibbia", "scrittura", "scritture", "versetto", "versetti", "passo", "passi", "riferimento", "riferimenti", "tema", "argomento", "domanda", "studio", "studiare", "approfondire", "approfondimento", "confronta", "confronto", "differenza", "differenze"]);
+  const toksOf = str => (typeof bmAssistantTokens === "function" ? bmAssistantTokens(str) : String(str || "").toLowerCase().split(/\s+/)).filter(w => w && !/^\d+$/.test(w) && !bookWords.has(w));
+  let concepts = [...new Set([...toksOf(q), ...toksOf(t)])];
+  const core = concepts.filter(w => !frame.has(w));
+  if (core.length) concepts = core;
+  concepts = concepts.slice(0, 6);
+  const path = /\b(percorso|cammino|sviluppo|evoluzione|da quando|quando (inizia|comincia)|origini|origine|attraverso|fino a|profezi\w*|storia di)\b/.test(norm)
+    || bookIds.length >= 2;
+  return { path, concepts, bookIds: bookIds.map(x => x.id), query: q, topic: t };
+}
+function bmContextStem(word) {
+  try { return typeof bmAssistantStem === "function" ? bmAssistantStem(word) : String(word || ""); } catch (_e) { return String(word || ""); }
+}
+function bmContextConceptScore(text, intent) {
+  const concepts = (intent && intent.concepts) || [];
+  if (!concepts.length || !text) return { score: 0, matched: 0 };
+  const norm = typeof bmAssistantNorm === "function" ? bmAssistantNorm(text) : String(text).toLowerCase();
+  const words = norm.split(/\s+/).filter(Boolean);
+  const stems = words.map(bmContextStem);
+  const positions = concepts.map(c => {
+    const cs = bmContextStem(c), at = [];
+    stems.forEach((st, i) => { if (st === cs || words[i] === c) at.push(i); });
+    return at;
+  });
+  const matchedIdx = positions.map((at, i) => at.length ? i : -1).filter(i => i >= 0);
+  const matched = matchedIdx.length;
+  if (!matched) return { score: 0, matched: 0 };
+  let score = matched === 1 ? 14 : matched === 2 ? 36 : 50;
+  if (positions[0].length) score += 6;
+  if (matched >= 2) {
+    let span = Infinity;
+    for (const a of positions[matchedIdx[0]]) for (const b of positions[matchedIdx[matchedIdx.length - 1]]) span = Math.min(span, Math.abs(b - a));
+    if (span <= 8) score += 10;
+    // Frase dei concetti in sequenza ravvicinata (co-occorrenza vera).
+    let cursor = -1, sequenced = true;
+    for (const i of matchedIdx) {
+      const next = positions[i].find(p => p > cursor && (cursor < 0 || p - cursor <= 4));
+      if (next === undefined) { sequenced = false; break; }
+      cursor = next;
+    }
+    if (sequenced && matchedIdx.length === concepts.length) score += 20;
+  }
+  return { score: Math.min(76, score), matched };
+}
+function bmContextCandidateRef(r, score, provenance, matched = 0, strong = false) {
+  if (!r || !Number(r.bookId) || !Number(r.chapter)) return null;
+  const verse = Number(r.verse || (typeof bmDiscVerseNumbers === "function" ? bmDiscVerseNumbers(r.vSpec)[0] : 0) || 1);
+  return {
+    bookId: Number(r.bookId), chapter: Number(r.chapter), verse,
+    vSpec: r.wholeChapter ? "" : String(r.vSpec ?? verse),
+    wholeChapter: Boolean(r.wholeChapter), endChapter: Number(r.endChapter) || 0,
+    endVerse: Number(r.endVerse) || 0, displayVSpec: String(r.displayVSpec || ""),
+    editionId: String(r.editionId || "gb:bi12"), title: String(r.title || ""),
+    score: Math.round(Number(score) || 0), provenance: String(provenance || ""),
+    matched: Number(matched) || 0, strong: Boolean(strong)
+  };
+}
+function bmContextMergeCandidates(list) {
   const map = new Map();
-  [...(base || []), ...(extra || [])].forEach(r => {
+  (list || []).forEach(r => {
     if (!r || !Number(r.bookId) || !Number(r.chapter)) return;
     const key = bmContextRefKey(r);
     const prev = map.get(key);
+    if (!prev) { map.set(key, { ...r, score: Number(r.score) || 0, provenance: String(r.provenance || "") }); return; }
+    const provenances = new Set([...String(prev.provenance || "").split(" · "), ...String(r.provenance || "").split(" · ")].filter(Boolean));
+    const winner = (Number(r.score) || 0) > (Number(prev.score) || 0) ? r : prev;
+    const loser = winner === r ? prev : r;
     // Stesse coordinate: la bi12 vince su un'edizione extra, mai il contrario.
-    if (!prev || (prev.editionId && prev.editionId !== "gb:bi12" && (!r.editionId || r.editionId === "gb:bi12"))) map.set(key, r);
+    const editionWinner = winner.editionId && winner.editionId !== "gb:bi12" && (!loser.editionId || loser.editionId === "gb:bi12") ? loser : winner;
+    map.set(key, {
+      ...editionWinner,
+      score: Math.max(Number(prev.score) || 0, Number(r.score) || 0) + Math.min(15, Math.max(0, provenances.size - 1) * 5),
+      provenance: [...provenances].join(" · "),
+      matched: Math.max(Number(prev.matched) || 0, Number(r.matched) || 0),
+      strong: Boolean(prev.strong || r.strong)
+    });
   });
-  const sorted = bmContextSortRefs([...map.values()]);
-  // Oltre 12 tappe: prima e ultima restano (il percorso non perde la meta),
-  // il centro troncato è dichiarato in UI.
-  return { refs: sorted.length > 12 ? [...sorted.slice(0, 11), sorted[sorted.length - 1]] : sorted, truncated: Math.max(0, sorted.length - 12) };
+  return [...map.values()];
+}
+function bmContextSelectRefs(candidates, intent, limit = 12) {
+  const merged = bmContextMergeCandidates(candidates);
+  if (!merged.length) return { refs: [], truncated: 0, dropped: 0, candidates: [] };
+  const sorted = [...merged].sort((a, b) => b.score - a.score);
+  const top = sorted[0].score || 0;
+  const threshold = intent && intent.path ? Math.max(48, top * 0.34) : 0;
+  let kept = sorted.filter(r => r.strong || r.score >= threshold
+    || !(r.provenance === "sintesi" && !r.matched && r.score < 34));
+  if (intent && intent.path) kept = sorted.filter(r => r.strong || r.score >= threshold);
+  if (!kept.length) kept = sorted.slice(0, Math.min(3, sorted.length)); // mai vuoto, ma con tappe forti la soglia si rispetta
+  const selected = [], pool = [...kept];
+  const pick = r => { selected.push(r); pool.splice(pool.indexOf(r), 1); };
+  // Estremi dichiarati nella domanda: il percorso non perde partenza/meta
+  // se in quel libro esiste una tappa davvero pertinente.
+  if (intent && intent.path && intent.bookIds && intent.bookIds.length >= 2) {
+    for (const bookId of [intent.bookIds[0], intent.bookIds[intent.bookIds.length - 1]]) {
+      const best = pool.filter(r => r.bookId === bookId).sort((a, b) => b.score - a.score)[0];
+      if (best && (best.strong || best.score >= threshold * 0.8) && selected.length < limit) pick(best);
+    }
+  }
+  while (selected.length < limit && pool.length) {
+    let best = null, bestValue = -Infinity;
+    for (const r of pool) {
+      const sameBook = selected.filter(x => x.bookId === r.bookId).length;
+      const sameChapter = selected.filter(x => x.bookId === r.bookId && x.chapter === r.chapter).length;
+      // Diversita' del percorso: a parita' di pertinenza vincono libri e
+      // capitoli nuovi, senza mai promuovere una tappa debole sopra una forte.
+      const value = r.score - sameBook * 7 - sameChapter * 5;
+      if (value > bestValue) { bestValue = value; best = r; }
+    }
+    pick(best);
+  }
+  return {
+    refs: bmContextSortRefs(selected),
+    truncated: Math.max(0, merged.length - selected.length),
+    dropped: Math.max(0, merged.length - kept.length),
+    candidates: sorted.slice(0, 80)
+  };
+}
+function bmContextCitedCandidates(text, base, intent, provenance, relScale = 0.5) {
+  if (!text || typeof bmDiscCitedRefs !== "function") return [];
+  const out = [];
+  const chunks = String(text).replace(/\b(Gen|Es|Lev|Num|Deut|Gios|Giu|Rut|Sam|Re|Cr|Esd|Ne|Est|Gb|Sal|Prov|Eccl|Cant|Is|Ger|Lam|Ez|Dan|Os|Gioe|Am|Abd|Gion|Mic|Na|Ab|Sof|Ag|Zac|Mal|Mt|Matt|Mc|Lc|Gv|Giov|At|Rom|Cor|Gal|Ef|Fil|Col|Tes|Tim|Tit|Fm|Eb|Gc|Pt|Gd|Riv|Ap)\.\s+(?=\d)/g, "$1.\u0001")
+    .split(/\n|;\s+|\.\s+/).map(x => x.replace(/\u0001/g, " ").trim()).filter(Boolean);
+  const scan = chunks.length > 1 ? chunks : [String(text)];
+  scan.forEach((chunk, i) => {
+    const rel = bmContextConceptScore(chunk, intent);
+    bmDiscCitedRefs(chunk).forEach(r => {
+      const cand = bmContextCandidateRef(r, base + rel.score * relScale + Math.max(0, 6 - i), provenance, rel.matched);
+      if (cand) out.push(cand);
+    });
+  });
+  return out;
+}
+async function bmContextAnchorCandidates(data, intent) {
+  const out = [];
+  if (!data || !data.byKey || !data.byKey.size || !intent.concepts.length) return out;
+  const verify = (r, score, provenance, matched) => {
+    const verse = Number(r.verse || (typeof bmDiscVerseNumbers === "function" ? bmDiscVerseNumbers(r.vSpec)[0] : 0) || 1);
+    const row = data.byKey.get(`${Number(r.bookId)}_${Number(r.chapter)}_${verse}`);
+    if (!row) return; // ancora non verificata nella bi12 locale: mai inventata
+    const rel = bmContextConceptScore(row.text, intent);
+    const cand = bmContextCandidateRef({ ...r, verse, editionId: "gb:bi12", title: row.ref || r.title || "" },
+      score + rel.score * 0.5, provenance, Math.max(matched || 0, rel.matched), rel.matched >= Math.min(2, intent.concepts.length));
+    if (cand) out.push(cand);
+  };
+  // 1. Co-occorrenza dei concetti nel testo bi12 (indice Discernimento).
+  if (data.stemPostings && Array.isArray(data.verses)) {
+    const counts = new Map();
+    intent.concepts.forEach(c => {
+      const posting = data.stemPostings.get(bmContextStem(c));
+      if (posting) for (const ord of posting) counts.set(ord, (counts.get(ord) || 0) + 1);
+    });
+    const need = Math.min(2, intent.concepts.length);
+    const rows = [...counts.entries()].filter(([, n]) => n >= need)
+      .map(([ord, n]) => ({ row: data.verses[ord], n })).filter(x => x.row)
+      .sort((a, b) => b.n - a.n).slice(0, 60);
+    rows.forEach(({ row, n }) => verify(row, 52 + n * 8, "ancora bi12 · concetti nel testo", n));
+    // Ancora originaria: la prima occorrenza pertinente del concetto capo
+    // nella bi12 (ripetuto nel versetto, o con altri concetti, o nel libro
+    // di partenza dichiarato) pesa piu' delle occorrenze incidentali
+    // successive: un percorso comincia dove il tema nasce, non dove capita.
+    const headPosting = data.stemPostings.get(bmContextStem(intent.concepts[0]));
+    if (headPosting && headPosting.length) {
+      const startBook = intent.bookIds && intent.bookIds[0];
+      let origin = null;
+      for (const ord of headPosting) {
+        const row = data.verses[ord];
+        if (!row) continue;
+        const rel = bmContextConceptScore(row.text, intent);
+        const occurrences = (row.tokens || []).filter(w => bmContextStem(w) === bmContextStem(intent.concepts[0])).length;
+        if (occurrences >= 2 || rel.matched >= Math.min(2, intent.concepts.length) || (startBook && row.bookId === startBook)) { origin = { row, rel }; break; }
+        if (!origin) origin = { row, rel };
+        if (ord - headPosting[0] > 4000) break;
+      }
+      if (origin) verify(origin.row, 96, "ancora originaria · prima occorrenza pertinente bi12", Math.max(1, origin.rel.matched));
+    }
+  }
+  // 2. Voci Studio il cui titolo e' il concetto: citazioni nei paragrafi
+  // pertinenti (Perspicacia locale; Tutta la Scrittura entra dal punto 3).
+  const entries = Array.isArray(data.insightEntries) ? data.insightEntries : [];
+  let titleEntries = 0;
+  for (const entry of entries) {
+    if (titleEntries >= 6) break;
+    const titleRel = bmContextConceptScore(entry && entry.title, intent);
+    if (!titleRel.matched) continue;
+    titleEntries++;
+    for (const para of String(entry.body || "").split(/\n\s*\n/)) {
+      const rel = bmContextConceptScore(para, intent);
+      if (!rel.matched && intent.concepts.length > 1) continue;
+      if (typeof bmDiscCitedRefs === "function") bmDiscCitedRefs(para).forEach(r => verify(r, 50 + titleRel.score + rel.score * 0.6, "ancora Studio · voce sul tema", rel.matched));
+    }
+  }
+  // 3. Indice Studio di Discernimento (Perspicacia + Tutta la Scrittura):
+  // versetti citati in paragrafi che parlano dei concetti, con frequenza.
+  if (data.studyBuilt && data.studyByVerse) {
+    const headStem = bmContextStem(intent.concepts[0]);
+    const agg = new Map();
+    let scanned = 0;
+    for (const [key, hits] of data.studyByVerse) {
+      if (++scanned % 6000 === 0 && typeof bmDiscYield === "function") await bmDiscYield();
+      let best = 0, matched = 0, strongHits = 0;
+      for (const hit of hits || []) {
+        const hay = `${hit.title || ""} ${hit.snippet || ""}`;
+        if (headStem && !hay.toLowerCase().includes(headStem.slice(0, Math.max(3, headStem.length - 1)))) continue;
+        const rel = bmContextConceptScore(hay, intent);
+        if (rel.matched >= Math.min(2, intent.concepts.length) || (rel.matched && bmContextConceptScore(hit.title, intent).matched)) {
+          strongHits++; best = Math.max(best, rel.score); matched = Math.max(matched, rel.matched);
+        }
+      }
+      if (strongHits) agg.set(key, { best, matched, strongHits });
+    }
+    [...agg.entries()].sort((a, b) => (b[1].best + b[1].strongHits * 8) - (a[1].best + a[1].strongHits * 8))
+      .slice(0, 60).forEach(([key, v]) => {
+        const [bookId, chapter, verse] = key.split("_").map(Number);
+        verify({ bookId, chapter, verse, vSpec: String(verse) }, 48 + v.best * 0.7 + Math.min(24, (v.strongHits - 1) * 8), "ancora Studio · citato sul tema", v.matched);
+      });
+  }
+  return out;
+}
+function bmContextVerifyCandidates(pool, intent, data) {
+  if (!data || !data.byKey || !data.byKey.size) return pool || [];
+  return (pool || []).map(r => {
+    // Verifica sul testo bi12 reale: una citazione incidentale il cui
+    // versetto non parla dei concetti e senza provenienza forte cade.
+    if (r.editionId && r.editionId !== "gb:bi12") return r;
+    const row = data.byKey.get(`${r.bookId}_${r.chapter}_${r.verse}`);
+    if (!row) return r.strong ? r : { ...r, score: (Number(r.score) || 0) - 20 };
+    const rel = bmContextConceptScore(row.text, intent);
+    if (!rel.matched && !r.strong && !/Studio|Discernimento|Dialogo|richiesto/.test(r.provenance || "")) {
+      return { ...r, score: (Number(r.score) || 0) - 35 };
+    }
+    // Solo concetti secondari/generici nel versetto e citazione di sola
+    // sintesi: il concetto capo non c'e', la tappa e' incidentale.
+    const headStem = intent.concepts && intent.concepts[0] ? bmContextStem(intent.concepts[0]) : "";
+    const headMatched = headStem && (row.tokens || bmAssistantNorm(row.text).split(" ")).some(w => bmContextStem(w) === headStem);
+    if (rel.matched && !headMatched && !r.strong && r.provenance === "sintesi") {
+      return { ...r, score: (Number(r.score) || 0) - 25 };
+    }
+    return { ...r, matched: Math.max(Number(r.matched) || 0, rel.matched) };
+  });
+}
+async function bmContextRecoverAnchors(contextId, intent) {
+  try {
+    if (typeof bmDiscLoadData !== "function") return;
+    const data = await bmDiscLoadData();
+    if (!data || !data.byKey || !data.byKey.size) return; // bi12 assente: dichiarato altrove, nessuna ancora inventata
+    if (!data.studyBuilt && typeof bmDiscBuildStudyIndex === "function") await bmDiscBuildStudyIndex(data).catch(() => {});
+    const anchors = await bmContextAnchorCandidates(data, intent);
+    const c = bmContextCurrent();
+    if (!c || c.id !== contextId) return;
+    if ((c.picks && c.picks.dialogue && c.picks.dialogue.length) || (c.applied && c.applied.dialogue)) return; // indici ①② intoccabili
+    const pool = bmContextVerifyCandidates(c.candidates || c.refs || [], intent, data);
+    const selected = bmContextSelectRefs([...pool, ...anchors], intent);
+    if (!selected.refs.length) return;
+    c.refs = selected.refs;
+    c.refsTruncated = selected.truncated;
+    c.refsDropped = selected.dropped;
+    c.candidates = selected.candidates;
+    bmContextRefreshBanner("dialogue");
+    bmContextRefreshBanner("discernimento");
+    bmRenderChatContextBar();
+  } catch (_e) { /* ancore locali non disponibili: resta il percorso dalle schede */ }
+}
+function bmContextMergeRefs(base, extra) {
+  // Selezione per pertinenza (punteggio), mai troncamento biblico cieco:
+  // le tappe forti restano anche se tarde, le deboli cadono dichiarate.
+  const selected = bmContextSelectRefs([...(base || []), ...(extra || [])], null);
+  return { refs: selected.refs, truncated: selected.truncated, candidates: selected.candidates };
 }
 function bmContextMergeStudy(base, extra) {
   const map = new Map();
@@ -45192,6 +45473,8 @@ function bmContextNew(fields) {
     originView: fields.originView || "chat",
     originLabel: fields.originLabel || "risposta Chat BM",
     refs: mergedRefs.refs, refsTruncated: mergedRefs.truncated + (fields.refsTruncated || 0),
+    refsDropped: fields.refsDropped || 0,
+    candidates: fields.candidates || mergedRefs.candidates || mergedRefs.refs,
     study: mergedStudy.study, studyTruncated: mergedStudy.truncated + (fields.studyTruncated || 0),
     pending: { chat: false, dialogue: false, discernimento: false, ...(fields.pending || {}) },
     applied: { ...(fields.applied || {}) },
@@ -45202,35 +45485,66 @@ function bmContextNew(fields) {
   };
 }
 function bmCaptureAnswerContext(text, sources, options = {}) {
-  const refs = [], study = [];
-  const addRef = r => {
-    if (!r || !Number(r.bookId) || !Number(r.chapter)) return;
-    const verse = Number(r.verse || (typeof bmDiscVerseNumbers === "function" ? bmDiscVerseNumbers(r.vSpec)[0] : 0) || 1);
-    refs.push({ bookId: Number(r.bookId), chapter: Number(r.chapter), verse, vSpec: r.wholeChapter ? "" : String(r.vSpec ?? verse), wholeChapter: Boolean(r.wholeChapter), endChapter: Number(r.endChapter) || 0, endVerse: Number(r.endVerse) || 0, displayVSpec: String(r.displayVSpec || ""), editionId: String(r.editionId || ""), title: String(r.title || "") });
-  };
+  const query = bmAssistantState.lastQuery || "";
+  const topic = bmAssistantState.lastTopic || bmAssistantState.lastStudyQuery || "";
+  const intent = bmContextIntent(query, topic);
+  const candidates = [], study = [];
+  const tierBase = { 6: 95, 5: 85, 4: 72, 3: 58, 2: 44, 1: 34, 0: 28 };
+  let bi12Pos = 0, studyPos = 0;
   (sources || []).forEach(src => {
     if (!src || src.isMissingModule || src.isEmptyModule) return;
     const kind = bmAssistantSourceKindOf(src);
-    if (kind === "bi12") {
-      if (src.bookId) addRef(src);
-      else if (typeof bmDiscCitedRefs === "function") bmDiscCitedRefs(src.title || "").forEach(addRef);
+    const tier = Number(src.nativeTier) || 0;
+    const srcScore = Math.min(18, (Number(src.score) || 0) / 30);
+    if (kind === "bi12" && src.bookId) {
+      const rel = bmContextConceptScore(src.text || "", intent);
+      const labelBonus = /Frase esatta|Passo richiesto/.test(src.label || "") ? 12 : /Citato dalle fonti/.test(src.label || "") ? 6 : /verificat/.test(src.label || "") ? 4 : 0;
+      const cand = bmContextCandidateRef(src,
+        (tierBase[tier] ?? 28) + Math.max(0, 16 - bi12Pos * 3) + srcScore + rel.score + labelBonus,
+        tier >= 6 ? "passo richiesto" : "scheda bi12", rel.matched, tier >= 6);
+      if (cand) candidates.push(cand);
+      bi12Pos++;
+    } else if (kind === "prophecy" && src.bookId) {
+      const rel = bmContextConceptScore(`${src.title || ""} ${src.text || ""}`, intent);
+      const cand = bmContextCandidateRef(src, 62 + tier * 6 + srcScore + rel.score, "Profezie Messianiche", rel.matched);
+      if (cand) candidates.push(cand);
+      candidates.push(...bmContextCitedCandidates(src.text || "", 40, intent, "Profezie Messianiche · adempimento"));
     } else if ((kind === "insight" || kind === "si") && src.text) {
       study.push({ kind, idx: Number.isInteger(src.idx) ? src.idx : null, siKind: src.siKind || "", bi: Number.isInteger(src.bi) ? src.bi : null, ci: Number.isInteger(src.ci) ? src.ci : null, title: String(src.title || src.label || ""), text: String(src.text || "") });
+      // Citazioni dentro l'estratto Studio: valgono per il contesto della
+      // frase che le cita e per la pertinenza della voce, non in blocco.
+      const titleRel = bmContextConceptScore(src.title || "", intent);
+      candidates.push(...bmContextCitedCandidates(src.text, 26 + tier * 4 + titleRel.score + Math.max(0, 8 - studyPos * 2), intent, kind === "si" ? "Tutta la Scrittura · citato" : "Perspicacia · citato"));
+      studyPos++;
+    } else if (["hermeneutic", "chiasm", "study_doc"].includes(kind) && src.text) {
+      candidates.push(...bmContextCitedCandidates(`${src.title || ""} ${src.text}`, 38 + tier * 4 + srcScore, intent, "catalogo locale · citato"));
     }
   });
   // Sintesi: riferimenti solo se ci sono schede locali (niente semi da
-  // aiuto/esempi) e mai da testo online non verificato.
-  if ((sources || []).length && options.originKind !== "online" && typeof bmDiscCitedRefs === "function") bmDiscCitedRefs(text || "").forEach(addRef);
-  if (!refs.length && !study.length && !(sources || []).length) { bmAssistantState.lastAnswerContext = null; bmRenderChatContextBar(); return; }
+  // aiuto/esempi) e mai da testo online non verificato. La citazione vale
+  // quanto la riga che la contiene: incidentale senza concetti = debole.
+  if ((sources || []).length && options.originKind !== "online") {
+    candidates.push(...bmContextCitedCandidates(text || "", 38, intent, "sintesi", 0.35));
+  }
+  if (!candidates.length && !study.length && !(sources || []).length) { bmAssistantState.lastAnswerContext = null; bmRenderChatContextBar(); return; }
+  const selected = bmContextSelectRefs(candidates, intent);
   // r183: in Chat nessuna barra percorso dopo la risposta (come r179):
   // il contesto si offre solo nei tab Dialogo/Discernimento, dichiarato.
   bmAssistantState.lastAnswerContext = bmContextNew({
-    query: bmAssistantState.lastQuery, topic: bmAssistantState.lastTopic,
+    query, topic,
     theme: bmAssistantState.lastTopic || bmAssistantState.lastStudyQuery || "",
-    originView: "chat", originLabel: "risposta Chat BM", refs, study,
+    originView: "chat", originLabel: "risposta Chat BM", refs: selected.refs,
+    refsTruncated: 0, refsDropped: selected.dropped, candidates: selected.candidates, study,
     pending: { dialogue: true, discernimento: true }, applied: {}
   });
+  bmAssistantState.lastAnswerContext.refsTruncated = selected.truncated;
   bmRenderChatContextBar();
+  // Domanda di percorso/profezia: ancore verificate nelle fonti locali
+  // (indice Discernimento), in locale e senza online, a migliorare le
+  // tappe offerte nei tab. La risposta Chat non cambia di una virgola.
+  if (intent.path && (sources || []).length) {
+    bmContextRecoverAnchors(bmAssistantState.lastAnswerContext.id, intent);
+  }
 }
 function bmContextCurrent() {
   const c = bmAssistantState.lastAnswerContext;
@@ -45478,45 +45792,81 @@ function bmContextFromDiscernimento() {
   const s = bmDiscState(), seed = s.seed;
   if (!seed) return null;
   const prev = bmContextCurrent();
-  const refs = [], study = [];
-  let theme = "";
-  if (seed.type === "verse") refs.push({ bookId: seed.bookId, chapter: seed.chapter, verse: seed.verse, vSpec: String(seed.verse), wholeChapter: false, endChapter: 0, editionId: "gb:bi12", title: seed.ref || "" });
-  else if (seed.type === "insight" && seed.kind === "insight") study.push({ kind: "insight", idx: seed.idx, siKind: "", bi: null, ci: null, title: `Perspicacia — «${seed.title}»`, text: seed.text || "" });
+  const theme = seed.type === "verse" ? "" : String(seed.query || seed.title || seed.text || "").trim();
+  const intent = bmContextIntent(prev ? prev.query : "", (prev && prev.topic) || theme);
+  // Arricchimento reciproco dichiarato (r185): le scoperte di
+  // Discernimento (diretti, espressione, Studio, espansione profonda)
+  // rientrano nel contesto e migliorano Chat e Dialogo, sommate al
+  // percorso precedente e riselezionate per pertinenza. Solo bi12 e
+  // voci Studio locali: gli ampliamenti extra restano separati.
+  const candidates = [...((prev && (prev.candidates || prev.refs)) || [])];
+  const study = [];
+  if (seed.type === "verse") {
+    const cand = bmContextCandidateRef({ bookId: seed.bookId, chapter: seed.chapter, verse: seed.verse, vSpec: String(seed.verse), editionId: "gb:bi12", title: seed.ref || "" }, 125, "seme Discernimento", 0, true);
+    if (cand) candidates.push(cand);
+  } else if (seed.type === "insight" && seed.kind === "insight") study.push({ kind: "insight", idx: seed.idx, siKind: "", bi: null, ci: null, title: `Perspicacia — «${seed.title}»`, text: seed.text || "" });
   else if (seed.type === "insight" && seed.kind === "si") study.push({ kind: "si", idx: null, siKind: seed.siKind, bi: seed.bi, ci: seed.ci, title: `Tutta la Scrittura — «${seed.title}»`, text: seed.text || "" });
-  else theme = String(seed.query || seed.title || seed.text || "").trim();
-  const mergedRefs = bmContextMergeRefs(prev ? prev.refs : [], refs);
-  const mergedStudy = bmContextMergeStudy(prev ? prev.study : [], study);
+  const groups = [["direct", 8, 30], ["studio", 8, 22], ["expression", 6, 18], ["deep", 10, 26]];
+  const results = s.results || {};
+  for (const [group, quota, bonus] of groups) {
+    [...(results[group] || [])].sort((a, b) => (b.weight || 0) - (a.weight || 0)).slice(0, quota).forEach(card => {
+      if (!card) return;
+      if (card.kind === "bi12" && card.bookId) {
+        const rel = bmContextConceptScore(`${card.text || ""} ${card.why || ""}`, intent);
+        const cand = bmContextCandidateRef(card, 44 + bonus + (Number(card.weight) || 0) * 0.55 + rel.score, `Discernimento · ${group === "deep" ? "espansione profonda" : group}`, rel.matched);
+        if (cand) candidates.push(cand);
+      } else if (card.kind === "insight" || card.kind === "si") {
+        study.push({ kind: card.kind, idx: Number.isInteger(card.idx) ? card.idx : null, siKind: card.siKind || "", bi: Number.isInteger(card.bi) ? card.bi : null, ci: Number.isInteger(card.ci) ? card.ci : null, title: String(card.title || ""), text: String(card.text || "") });
+      }
+    });
+  }
+  const verified = bmContextVerifyCandidates(candidates, intent, typeof bmDiscData !== "undefined" ? bmDiscData : null);
+  const selected = bmContextSelectRefs(verified, intent);
+  const mergedStudy = bmContextMergeStudy(study, prev ? prev.study : []);
   const c = bmContextNew({
     query: prev ? prev.query : "", topic: prev ? prev.topic : "",
     theme: theme || (prev ? prev.theme : "") || (seed.type === "verse" ? seed.ref : seed.title) || "",
-    originView: "discernimento", originLabel: "Discernimento",
-    refs: mergedRefs.refs, refsTruncated: mergedRefs.truncated + (prev ? prev.refsTruncated || 0 : 0),
-    study: mergedStudy.study, studyTruncated: mergedStudy.truncated + (prev ? prev.studyTruncated || 0 : 0),
+    originView: "discernimento", originLabel: "Discernimento · scoperte approfondite",
+    refs: selected.refs, refsTruncated: 0, refsDropped: selected.dropped, candidates: selected.candidates,
+    study: mergedStudy.study, studyTruncated: mergedStudy.truncated,
     pending: { chat: true, dialogue: true }, applied: { discernimento: true }
   });
+  c.refsTruncated = selected.truncated;
   bmAssistantState.lastAnswerContext = c;
   return c;
 }
 function bmContextFromDialogue() {
   const d = bmDialogueState();
   const prev = bmContextCurrent();
-  const refs = [], study = [];
+  const intent = bmContextIntent(prev ? prev.query : "", prev ? prev.topic : "");
+  // Arricchimento reciproco dichiarato (r185): i testi confrontati e le
+  // citazioni che contengono (e la sintesi del confronto) rientrano nel
+  // contesto e migliorano Chat e Discernimento, sommati al percorso
+  // precedente e riselezionati per pertinenza.
+  const candidates = [...((prev && (prev.candidates || prev.refs)) || [])];
+  const study = [];
   d.sides.forEach(side => {
     if (!side) return;
-    if (side.kind === "bi12" && side.bookId) refs.push({ bookId: side.bookId, chapter: side.chapter, verse: side.verse || bmDiscVerseNumbers(side.vSpec)[0] || 1, vSpec: side.wholeChapter ? "" : String(side.vSpec ?? side.verse ?? 1), wholeChapter: Boolean(side.wholeChapter), endChapter: Number(side.endChapter) || 0, editionId: side.editionId || "gb:bi12", title: side.title || "" });
-    else if (side.kind === "insight") study.push({ kind: "insight", idx: Number.isInteger(side.idx) ? side.idx : null, siKind: "", bi: null, ci: null, title: side.title || "", text: side.text || "" });
+    if (side.kind === "bi12" && side.bookId) {
+      const cand = bmContextCandidateRef({ bookId: side.bookId, chapter: side.chapter, verse: side.verse || bmDiscVerseNumbers(side.vSpec)[0] || 1, vSpec: side.wholeChapter ? "" : String(side.vSpec ?? side.verse ?? 1), wholeChapter: Boolean(side.wholeChapter), endChapter: Number(side.endChapter) || 0, editionId: side.editionId || "gb:bi12", title: side.title || "" }, 125, "testo in Dialogo", 0, true);
+      if (cand) candidates.push(cand);
+    } else if (side.kind === "insight") study.push({ kind: "insight", idx: Number.isInteger(side.idx) ? side.idx : null, siKind: "", bi: null, ci: null, title: side.title || "", text: side.text || "" });
     else if (side.kind === "si") study.push({ kind: "si", idx: null, siKind: side.siKind || "b", bi: Number.isInteger(side.bi) ? side.bi : null, ci: Number.isInteger(side.ci) ? side.ci : null, title: side.title || "", text: side.text || "" });
+    if (side.text) candidates.push(...bmContextCitedCandidates(side.text, 44, intent, "Dialogo · citato nei testi confrontati"));
   });
-  if (!refs.length && !study.length) return null;
-  const mergedRefs = bmContextMergeRefs(prev ? prev.refs : [], refs);
-  const mergedStudy = bmContextMergeStudy(prev ? prev.study : [], study);
+  if (d.synthesis) candidates.push(...bmContextCitedCandidates(d.synthesis, 40, intent, "Dialogo · sintesi del confronto"));
+  if (!candidates.length && !study.length) return null;
+  const verified = bmContextVerifyCandidates(candidates, intent, typeof bmDiscData !== "undefined" ? bmDiscData : null);
+  const selected = bmContextSelectRefs(verified, intent);
+  const mergedStudy = bmContextMergeStudy(study, prev ? prev.study : []);
   const c = bmContextNew({
     query: prev ? prev.query : "", topic: prev ? prev.topic : "", theme: prev ? prev.theme : "",
-    originView: "dialogue", originLabel: "Dialogo 🪞",
-    refs: mergedRefs.refs, refsTruncated: mergedRefs.truncated + (prev ? prev.refsTruncated || 0 : 0),
-    study: mergedStudy.study, studyTruncated: mergedStudy.truncated + (prev ? prev.studyTruncated || 0 : 0),
+    originView: "dialogue", originLabel: "Dialogo 🪞 · confronto",
+    refs: selected.refs, refsTruncated: 0, refsDropped: selected.dropped, candidates: selected.candidates,
+    study: mergedStudy.study, studyTruncated: mergedStudy.truncated,
     pending: { chat: true, discernimento: true }, applied: { dialogue: true }
   });
+  c.refsTruncated = selected.truncated;
   bmAssistantState.lastAnswerContext = c;
   return c;
 }
@@ -50237,7 +50587,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     bi12Pick.forEach(r => {
       seenVerseRefs.add(r.ref);
       sources.push({
-        kind: "bi12", editionId: r.editionId, bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec, nativeTier: r.nativeTier || (r.nativeHit || 0) * 2,
+        kind: "bi12", editionId: r.editionId, bookId: r.bookId, chapter: r.chapter, verse: r.verse, vSpec: r.vSpec, nativeTier: r.nativeTier || (r.nativeHit || 0) * 2, score: r.score || 0,
         label: `${r.bi12BridgeHit ? "Lessico bi12" : r.nativeHit === 2 ? "Frase esatta" : r.tightWindow ? "Espressione ravvicinata" : "Citazione"} · ${r.editionLabel || "TNM 1987 (bi12) locale"}`,
         title: r.ref, text: r.text,
         actions: [bmAssistantActionButton("Apri", "open_ref", r), bmAssistantActionButton("Leggi", "read_ref", r)]
@@ -50278,7 +50628,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += insightRelevant.suppressed + ((insight && insight.diag && insight.diag.suppressed) || 0);
   if (insight && insight.available && insightRelevant.kept.length) {
     insightRelevant.kept.filter(r => !seenInsIdx.has(r.idx)).slice(0, wantsSi && !wantsInsight ? 3 : 6).forEach(r => sources.push({
-      kind: "insight", idx: r.idx, nativeTier: r.nativeTier || 0, label: "Estratto · Perspicacia locale", title: r.title, text: r.text,
+      kind: "insight", idx: r.idx, nativeTier: r.nativeTier || 0, score: r.score || 0, label: "Estratto · Perspicacia locale", title: r.title, text: r.text,
       actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })]
     }));
   } else if (insight && !insight.available && !refInsightArr.length) missing.push("Perspicacia");
@@ -50289,7 +50639,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += siRelevant.suppressed + ((si && si.diag && si.diag.suppressed) || 0);
   if (si && si.available && siRelevant.kept.length) {
     siRelevant.kept.slice(0, wantsInsight && !wantsSi ? 3 : 5).forEach(r => sources.push({
-      kind: "si", siKind: r.kind, bi: r.bi, ci: r.ci, nativeTier: r.nativeTier || 0, label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
+      kind: "si", siKind: r.kind, bi: r.bi, ci: r.ci, nativeTier: r.nativeTier || 0, score: r.score || 0, label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
       actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", r.kind === "b" ? "open_si" : "open_si_reader", r)]
     }));
   } else if (si && !si.available) missing.push("Tutta la Scrittura");
@@ -50321,16 +50671,16 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     const pillarOk = title => intent === "prophecy_typology" || !!ref || pillarTokens.length >= 2 || pillarTokens.some(t => bmAssistantNorm(title).includes(bmAssistantStem(t)));
     const prophHits = bmRetrieveMessianicProphecies(thematicQuery, ref, { explicitTopic: intent === "prophecy_typology" }).filter(x => pillarOk(x.title));
     prophHits.forEach(p => sources.push({
-      kind: "prophecy", idx: p.idx, nativeTier: p.nativeTier || 2, label: "Profezia Messianica · Catalogo locale", title: p.title, text: p.text,
+      kind: "prophecy", idx: p.idx, nativeTier: p.nativeTier || 2, score: p.score || 0, label: "Profezia Messianica · Catalogo locale", title: p.title, text: p.text,
       actions: [bmAssistantActionButton("Apri passo", "open_ref", p), bmAssistantActionButton("Catalogo Profezie", "open_messianic_catalog", {})]
     }));
     const hc = bmRetrieveHermeneuticsAndChiasms(thematicQuery, ref, { explicitTopic: intent === "prophecy_typology" });
     hc.hermeneutics.filter(x => pillarOk(x.title)).forEach(h => sources.push({
-      kind: "hermeneutic", id: h.id, nativeTier: h.nativeTier || 2, label: "Chiave Ermeneutica · Tipologia locale", title: h.title, text: h.text,
+      kind: "hermeneutic", id: h.id, nativeTier: h.nativeTier || 2, score: h.score || 0, label: "Chiave Ermeneutica · Tipologia locale", title: h.title, text: h.text,
       actions: [bmAssistantActionButton("Apri Ermeneutica", "open_hermeneutic", { id: h.id })]
     }));
     hc.chiasms.filter(x => pillarOk(x.title)).forEach(c => sources.push({
-      kind: "chiasm", id: c.id, nativeTier: c.nativeTier || 2, label: "Chiasmo Biblico · Struttura locale", title: c.title, text: c.text,
+      kind: "chiasm", id: c.id, nativeTier: c.nativeTier || 2, score: c.score || 0, label: "Chiasmo Biblico · Struttura locale", title: c.title, text: c.text,
       actions: [bmAssistantActionButton("Apri Chiasmo", "open_chiasm", { id: c.id })]
     }));
   }
