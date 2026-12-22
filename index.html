@@ -45309,7 +45309,7 @@ function bmContextPhaseLabel(bookId) {
   return "";
 }
 function bmContextSelectRefs(candidates, intent, limit = 12) {
-  const merged = bmContextMergeCandidates(candidates);
+  let merged = bmContextMergeContiguous(bmContextMergeCandidates(candidates)); if(intent&&intent.bookBounds&&intent.path) merged=merged.map(r=>({...r,score:r.score-((r.bookId<intent.bookBounds[0]||r.bookId>intent.bookBounds[1])?18:0)}));
   if (!merged.length) return { refs: [], truncated: 0, dropped: 0, candidates: [] };
   const sorted = [...merged].sort((a, b) => b.score - a.score);
   const top = sorted[0].score || 0;
@@ -45331,7 +45331,7 @@ function bmContextSelectRefs(candidates, intent, limit = 12) {
   // Accorpamento prima del taglio finale (r187): si seleziona un pool
   // limit+4, i contigui si fondono e gli slot liberati vanno ad altri
   // libri; il taglio a limit avviene dopo la fusione, mai prima.
-  const poolLimit = limit + 4;
+  const poolLimit = limit; // contigui gia accorpati prima del taglio r189
   while (selected.length < poolLimit && pool.length) {
     let best = null, bestValue = -Infinity;
     for (const r of pool) {
@@ -45339,7 +45339,9 @@ function bmContextSelectRefs(candidates, intent, limit = 12) {
       const sameChapter = selected.filter(x => x.bookId === r.bookId && x.chapter === r.chapter).length;
       // Diversita' del percorso: a parita' di pertinenza vincono libri e
       // capitoli nuovi, senza mai promuovere una tappa debole sopra una forte.
-      const value = r.score - sameBook * 7 - sameChapter * 5 - (sameChapter >= 1 ? 22 : 0) - (sameBook >= 2 ? 16 : 0); // MMR morbida r188: tetto preferenziale 1/capitolo, 2/libro
+      const altBest = pool.filter(x=>x.bookId!==r.bookId).reduce((m,x)=>Math.max(m,x.score),0);
+      const mmrBlock = ((sameChapter>=1)||(sameBook>=2)) && altBest >= r.score*0.65;
+      const value = r.score - sameBook * 7 - sameChapter * 5 - (mmrBlock ? 60 : 0); // MMR r189 soglia 65%
       if (value > bestValue) { bestValue = value; best = r; }
     }
     pick(best);
@@ -45433,6 +45435,8 @@ async function bmContextAnchorCandidates(data, intent) {
           if (m && Number(m[1]) > row.bookId) laterIncoming++;
           if (laterIncoming >= 2) return true;
         }
+        try{ const graph=typeof bmKnowledgeGraph==="function"?bmKnowledgeGraph(data):null; if(graph&&graph.centrality(key)>=4) return true; }catch(_e){}
+        try{ for(const e of (data.insightEntries||[]).slice(0,4800)){ if(!bmContextConceptScore(e.title,intent).matched) continue; const paras=String(e.body||"").split(/\n\s*\n/).filter(x=>!bmAssistantIsNonDiscursive(x)).slice(0,3); if(paras.some(x=>bmDiscCitedRefs(x).some(r=>r.bookId===row.bookId&&r.chapter===row.chapter&&bmDiscVerseNumbers(r.vSpec).includes(row.verse)))) return true; } }catch(_e){}
         if (data.studyBuilt && data.studyByVerse) {
           const units = new Set();
           for (const hit of data.studyByVerse.get(key) || []) {
@@ -45450,7 +45454,8 @@ async function bmContextAnchorCandidates(data, intent) {
         if (!row) continue;
         const rel = bmContextConceptScore(row.text, intent);
         const occurrences = (row.tokens || []).filter(w => bmContextStem(w) === bmContextStem(intent.concepts[0])).length;
-        const strongPertinent = occurrences >= 2 || rel.matched >= needMatched;
+        const digits=(row.text.match(/\d/g)||[]).length; const inventory = digits>=8 || (row.text.match(/,/g)||[]).length>=6;
+        const strongPertinent = !inventory && (occurrences >= 2 || rel.matched >= needMatched);
         const pertinent = strongPertinent || (startBook && row.bookId === startBook);
         if (!pertinent) continue;
         if (!fallback && strongPertinent) fallback = { row, rel };
@@ -45481,7 +45486,7 @@ async function bmContextAnchorCandidates(data, intent) {
   if (data.studyBuilt && data.studyByVerse) {
     const headStem = bmContextStem(intent.concepts[0]);
     const agg = new Map();
-    const yieldGate = bmYieldGate(9);
+    const yieldGate = bmYieldGate(8);
     for (const [key, hits] of data.studyByVerse) {
       if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
       let best = 0, matched = 0, strongHits = 0;
@@ -45814,6 +45819,7 @@ function bmContextChoiceHtml(view) {
     ? `<div class="bm-disc-actions bm-context-actions">
          ${c.refs.length >= 2 ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-ends" data-context-view="dialogue" data-context-id="${c.id}">Origine ↔ Compimento (primo ↔ ultimo)</button>` : ""}
          ${c.refs.length && c.study.length ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-study" data-context-view="dialogue" data-context-id="${c.id}">Passo + voce Studio</button>` : ""}
+         ${(()=>{try{const d=bmStudySession().divergences;return d&&d.length?`<button type="button" class="bm-assistant-action" data-context-choice="preset-divergence" data-context-view="dialogue" data-context-id="${c.id}">Ancora locale ↔ Passo online</button>`:"";}catch(_e){return "";}})()}
          <button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}" ${(c.picks.dialogue || []).length ? "" : "disabled"}>Metti in Dialogo${(c.picks.dialogue || []).length ? ` (${c.picks.dialogue.length}/2)` : ""}</button>
        </div>` : "";
   const open = Boolean(c.expanded && c.expanded[view]);
@@ -46029,6 +46035,7 @@ function bmContextChatDraft(c) {
   else parts.push(`Contesto da ${c.originLabel}`);
   if (c.refs.length) parts.push(`Percorso: ${c.refs.map(r => bmContextRefLabel(r)).join(" → ")}`);
   if (c.study.length) parts.push(`Voci: ${c.study.map(bmContextStudyLabel).join("; ")}`);
+  try{ const sess=bmStudySession(); if(sess.discoveries&&sess.discoveries.length) parts.push(`Integra queste ${sess.discoveries.length} nuove scoperte di Discernimento (convergenti prima): ${sess.discoveries.slice(0,6).map(d=>d.title+(d.vie>1?` (${d.vie} vie)`:"")).join("; ")}`); if(sess.terms&&sess.terms.length) parts.push(`Termini/radici: ${sess.terms.slice(0,6).join(", ")}`); if(sess.divergences&&sess.divergences.length) parts.push(`Divergenza dichiarata: ${sess.divergences[sess.divergences.length-1].text||""}`); }catch(_e){}
   return parts.join(". ") + ". Domanda: ";
 }
 async function bmApplyContextChoice(view, choice, contextId, pick = "") {
@@ -46088,6 +46095,7 @@ async function bmApplyContextChoice(view, choice, contextId, pick = "") {
     await bmContextApplyDialogue(c);
     return;
   }
+  if (choice === "preset-divergence") { try{ const dv=bmStudySession().divergences.slice(-1)[0]; if(dv&&dv.local&&dv.online){ await openBmDialogue({top:{kind:"bi12",...dv.local,text:""},bottom:{kind:"bi12",...dv.online,text:""},preserve:true,keepContextBar:true}); bmDialogueState().notice="Divergenza dichiarata: sopra ancora locale, sotto passo online, scelti da te."; renderBmDialogue(); } }catch(_e){} return; }
   if (choice === "preset-study") {
     c.picks.dialogue = ["r0", "s0"];
     await bmContextApplyDialogue(c);
@@ -48809,19 +48817,26 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
    ne' schede Discernimento. Pattern posizionali e rimandi di pagina
    cadono solo se privi di riferimenti scritturali: una frase discorsiva
    che cita un passo non viene mai scartata per una parola posizionale. */
-const BM_NONDISCURSIVE_MARKER_RE = /\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|foto|figura)\s*\]|\b(?:didascalia|foto|crediti|fonte immagine|immagine di copertina)\s*:|\bcortesia di\b/i;
-const BM_NONDISCURSIVE_HINT_RE = /\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|foto|figura)\s*\]|\b(?:didascalia|foto|crediti)\s*:|\bcortesia di\b|\bpagina\s+\d+\b|\bpp?\.\s*\d+\b|\b(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|ricostruzione|raffigurazione)\b/i;
+const BM_NONDISCURSIVE_MARKER_RE = /\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]|\b(?:didascalia|foto|crediti|fonte immagine|immagine di copertina)\s*:|\bcortesia di\b/i;
+const BM_NONDISCURSIVE_HINT_RE = /\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]|\b(?:didascalia|foto|crediti)\s*:|\bcortesia di\b|\bpagina\s+\d+\b|\bpp?\.\s*\d+\b|\b(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|nell'angolo|ricostruzione|raffigurazione|vedi anche)\b/i;
 function bmAssistantHasScriptureRef(text) {
   return /\b\d{1,3}:\d{1,3}\b/.test(String(text || ""));
 }
 function bmAssistantIsNonDiscursive(text) {
   const t = String(text || "").replace(/\s+/g, " ").trim();
   if (!t) return true;
+  const refs=(t.match(/\b\d{1,3}:\d{1,3}\b/g)||[]).length;
+  const predicate=/\b(?:e|era|sono|fu|significa|indica|mostra|dice|parla|rappresenta|corrisponde|promette|annuncia|descrive|spiega|insegna|rivela|comanda|benedice|giura|siede|regna)\b/i.test(bmAssistantNorm(t));
+  // Guardia anti-falso-positivo r189: riferimento + predicato esplicativo
+  // resta discorsivo anche con marker/posizione ("a destra di Dio" Sal 110:1).
+  if (refs && predicate && !/^\s*(?:didascalia|foto|crediti)\s*:/i.test(t)) return false;
   if (BM_NONDISCURSIVE_MARKER_RE.test(t)) return true;
-  if (bmAssistantHasScriptureRef(t)) return false;
+  if (/^vedi anche\b/i.test(t)) return true;
+  if (refs>=5 && t.length<260 && !predicate) return true;
+  if (bmAssistantHasScriptureRef(t) && predicate) return false;
   if (/^(?:pagina|pag\.?|pp?\.)\s*\d+(?:\s*[-–]\s*\d+)?[.\s]*$/i.test(t)) return true;
   if (/\b(?:pagina|pag\.)\s*\d+\b/i.test(t) && t.length < 220) return true;
-  if (/^(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|in alto|in basso|ricostruzione|raffigurazione)\b/i.test(t)) return true;
+  if (/^(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|in alto|in basso|nell'angolo|ricostruzione|raffigurazione)\b/i.test(t)) return true;
   if (/\b(?:in primo piano|sullo sfondo)\b/i.test(t) && /\b(?:a destra|a sinistra|al centro|ricostruzione|raffigurazione)\b/i.test(t)) return true;
   return false;
 }
@@ -48833,7 +48848,7 @@ function bmAssistantDiscursiveText(text) {
     const sentences = bmAssistantSentenceParts(para.replace(/\s+/g, " "));
     const good = sentences.filter(sent => !bmAssistantIsNonDiscursive(sent))
       .map(sent => sent
-        .replace(/\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|foto|figura)\s*\]/gi, " ")
+        .replace(/\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]/gi, " ")
         .replace(/\b(?:pagina|pag\.)\s*\d+(?:\s*[-–]\s*\d+)?\b/gi, " ")
         .replace(/\s+/g, " ").trim())
       .filter(Boolean);
@@ -48841,7 +48856,7 @@ function bmAssistantDiscursiveText(text) {
   }
   return kept.join("\n\n");
 }
-function bmYieldGate(budgetMs = 9) {
+function bmYieldGate(budgetMs = 8) {
   // Yield a tempo reale (r187): il contatore fisso cedeva troppo presto
   // su telefoni veloci e troppo tardi su quelli lenti. L'orologio si
   // interroga ogni 64 giri; chi chiama mantiene token e guardie proprie.
@@ -48890,8 +48905,7 @@ function bmStudySessionSyncFromContext(ctx, extra = {}) {
   const session = bmStudySession();
   const versionKey = bmKnowledgeVersionKey();
   if (session.versionKey && versionKey && session.versionKey !== versionKey) {
-    session.originAnchor = null; session.refs = []; session.study = [];
-    session.discoveries = []; session.divergences = [];
+    Object.assign(session,{query:"",topic:"",theme:"",intent:null,originAnchor:null,refs:[],study:[],terms:[],discoveries:[],divergences:[],excludedSummary:"",pending:{},applied:{},dismissed:{},picks:{}});
   }
   session.versionKey = versionKey;
   if (ctx) {
@@ -48940,8 +48954,11 @@ function bmAnalyzeQuery(query, ref = null) {
   else if (ref && ref.bookId) primary = "verse_exegesis";
   else if (/\b(dov e scritto|dove sta scritto|frase|ricordo che dice)\b/.test(norm)) primary = "memory_phrase";
   else if (norm) primary = "doctrinal_thematic";
-  const branchSplit = raw.split(/\s+(?:vs|contro|e|o|ma)\s+|[,;]/i)
-    .map(x => bmAssistantTokens(x).filter(t => !BM_ASSISTANT_META_TOKENS.has(t)))
+  const branchRaw = facets.hasNegation
+    ? raw.replace(/.*?(?:non|anziche|invece di)\s+/i,"").split(/\s+ma\s+/i)
+    : raw.split(/\s+(?:vs|contro)\s+|\s*,\s*(?=[A-ZÀ-Þ])|\s+e\s+(?=(?:fra|tra)\b)|\bfra\s+|\btra\s+/i);
+  const branchSplit = branchRaw.flatMap(x=>String(x).split(/\s*,\s*|\s+e\s+/i))
+    .map(x => bmAssistantTokens(x).filter(t => !BM_ASSISTANT_META_TOKENS.has(t) && !["differenza","differenze","confronta","confronto","cristiani","usano","perche"].includes(t)))
     .filter(x => x.length);
   const branches = (facets.wantsComparison || facets.hasNegation) && branchSplit.length > 1
     ? branchSplit.slice(0, 4) : [];
@@ -48951,7 +48968,7 @@ function bmAnalyzeQuery(query, ref = null) {
     concepts: Array.isArray(ctxIntent.concepts) ? ctxIntent.concepts.slice(0, 6) : [],
     branches,
     bookBounds: bookIds.length >= 2 ? [Math.min(bookIds[0], bookIds[bookIds.length - 1]), Math.max(bookIds[0], bookIds[bookIds.length - 1])] : [1, 66],
-    explicitRefs: ref && ref.bookId ? [ref] : [],
+    explicitRefs: (() => { const found=[]; try { if (typeof bmDiscCitedRefs==="function") bmDiscCitedRefs(raw).forEach(r=>{ if(r&&r.bookId) found.push(r); }); } catch(_e){} if(ref&&ref.bookId&&!found.some(r=>r.bookId===ref.bookId&&r.chapter===ref.chapter)) found.unshift(ref); return found.slice(0,12); })(),
     explicitEdition: explicitEdition && explicitEdition.mode && explicitEdition.mode !== "none"
       ? explicitEdition : { mode: "bi12_isolated", editionId: "gb:bi12" },
     path: facets.wantsOrigin || facets.wantsProgression,
@@ -48998,6 +49015,40 @@ function bmDeterministicOriginDivergence(onlineText, localAnchor, wantsOrigin) {
     text: `Origine diversa: fonti locali da ${localTitle} · approfondimento online da ${onlineRef.title}.`
   };
 }
+function bmKnowledgeGraph(data) {
+  // Facciata grafo tipizzato r189 sopra indici esistenti: nodi/archi
+  // on-demand, gradi precalcolati una volta per versionKey, zero rebuild.
+  if (!data) return null;
+  if (data.knowledgeGraph && data.knowledgeGraph.versionKey === data.versionKey) return data.knowledgeGraph;
+  const degrees = new Map();
+  const bump=(key,srcBook,curated)=>{ let d=degrees.get(key); if(!d) degrees.set(key,d={inDegree:0,forwardInDegree:0,curatedInDegree:0}); d.inDegree++; const kb=Number(String(key).split("_")[0]); if(srcBook>kb)d.forwardInDegree++; if(curated)d.curatedInDegree++; };
+  for (const [key,hits] of (data.incoming||new Map())) for (const h of hits||[]) bump(key,Number(String(h.anchor||"").split("_")[0])||0,["studio","base"].includes(h.source));
+  if (data.studyByVerse) for (const [key,hits] of data.studyByVerse) for (const h of hits||[]) bump(key,0,true);
+  const typeOf=src=>({studio:"marginal_in",ext:"xref_in",base:"chain_link"}[src]||"encyclopedia_cite");
+  const graph={versionKey:data.versionKey,degrees,
+    node(key){ const row=data.byKey&&data.byKey.get(key); const d=degrees.get(key)||{inDegree:0,forwardInDegree:0,curatedInDegree:0}; return row?{...row,...d,strongCodes:[]}:null; },
+    edgesIn(key){ return ((data.incoming&&data.incoming.get(key))||[]).map(h=>({from:h.anchor,to:key,type:typeOf(h.source),weight:h.source==="ext"?0.6:1,source:h.source,detail:""})); },
+    edgesOut(key){ const out=[]; const maps=[[data.xrefsStudio,"marginal_out"],[data.xrefsExt,"xref_out"],[(typeof BM_BASE_CROSS_REFS!=="undefined"?BM_BASE_CROSS_REFS:null),"chain_link"]];
+      for(const [map,type] of maps){ const refs=map&&map[key]; if(Array.isArray(refs)) refs.forEach(to=>out.push({from:key,to,type,weight:type==="xref_out"?0.6:1,source:type,detail:""})); }
+      try{ (typeof CORE_MESSIANIC_PROPHECIES!=="undefined"?CORE_MESSIANIC_PROPHECIES:[]).forEach(pr=>{ const txt=JSON.stringify(pr); if(txt.includes(key)) out.push({from:key,to:"prophecy",type:"prophecy_link",weight:1.2,source:"Profezie Messianiche",detail:pr.desc||""}); }); }catch(_e){}
+      return out; },
+    centrality(key){ const d=degrees.get(key)||{inDegree:0,forwardInDegree:0,curatedInDegree:0}; return d.forwardInDegree*2+d.curatedInDegree+Math.log1p(d.inDegree); }};
+  data.knowledgeGraph=graph; return graph;
+}
+function bmResolveFollowUp(query) {
+  const norm=bmAssistantNorm(query); const s=bmStudySession();
+  if(!s||(!s.query&&!s.refs.length&&!s.study.length)) return query;
+  const topic=s.topic||s.theme||s.query||"";
+  const ord={primo:0,prima:0,secondo:1,seconda:1,terzo:2,terza:2,ultimo:(s.refs.length-1),ultima:(s.refs.length-1)};
+  const m=norm.match(/\b(primo|prima|secondo|seconda|terzo|terza|ultimo|ultima)\b/);
+  if(/approfondisci|spiega meglio|dimmi di piu/.test(norm)&&m&&s.refs[ord[m[1]]]) { const r=s.refs[ord[m[1]]]; return `Approfondisci ${r.title||""} nel tema ${topic}: testo bi12, Perspicacia e Tutta la Scrittura`; }
+  if(/parole piu semplici|piu semplice|semplifica/.test(norm)) return `Spiega in parole semplici, solo dalle fonti locali: ${topic}`;
+  if(/radice ebraica|radice greca|cosa dice la radice|in ebraico|in greco/.test(norm)) return `${query} sul tema ${topic} ${(s.terms||[]).join(" ")}`;
+  if(/^e nei vangeli|^e nel nuovo testamento|^e in rivelazione/.test(norm)) return `${topic} ${query}`;
+  if(/confrontalo con perspicacia|confronta con perspicacia/.test(norm)) return `Perspicacia su ${topic}`;
+  if(/^(e |e poi |invece )/.test(norm)&&norm.split(" ").length<=8) return `${topic} ${query}`;
+  return query;
+}
 function bmNativeEngineSources(query, analysis, ref) {
   // Motori sincroni residenti: morfologia, genealogia, metrologia, catene.
   // Ogni scheda dichiara provenienza locale e porta un'azione nativa.
@@ -49014,6 +49065,7 @@ function bmNativeEngineSources(query, analysis, ref) {
       ["Aramaico", typeof BM_ARAMAIC_MORPH_RAW !== "undefined" ? BM_ARAMAIC_MORPH_RAW : []]
     ];
     const morphHits = [];
+    try{ if(typeof getExternalMorphCorpus==="function") getExternalMorphCorpus(); if(typeof getMorphStrongIndex==="function") getMorphStrongIndex(); if(typeof resolveGreekInflectedMorph==="function"&&tokens.length) resolveGreekInflectedMorph(tokens[0]); }catch(_e){}
     for (const [lang, rows] of morphSets) {
       for (const r of rows || []) {
         if (!Array.isArray(r)) continue;
@@ -49092,11 +49144,13 @@ function bmNativeEngineSources(query, analysis, ref) {
     }
   } catch (_e) {}
   try {
+    try{ if(ref&&ref.bookId&&typeof findGenealogyContextForChapter==="function"){ const gc=findGenealogyContextForChapter(ref.bookId,ref.chapter); if(gc) out.push({kind:"genealogy",nativeTier:3,label:"Genealogia del capitolo · motore nativo",title:"Contesto genealogico del capitolo",text:bmAssistantPlain(JSON.stringify(gc),520),score:290,matchedTokens:tokens,actions:[bmAssistantActionButton("Apri Genealogia","open_genealogy",{tab:"kings"})]}); } }catch(_e){}
+    try{ if(ref&&typeof getBiblicalUnitsMatcher==="function"&&typeof bmAssistantCurrentRefText==="function"){ const txt=bmAssistantCurrentRefText(ref); const mm=getBiblicalUnitsMatcher(); if(txt&&mm&&mm.rgx&&mm.rgx.test(txt)) out.push({kind:"metrology",nativeTier:3,label:"Metrologia nel versetto · motore nativo",title:"Unità bibliche nel passo",text:"Il passo contiene unità bibliche riconosciute dal matcher nativo: apri il convertitore per equivalenze metriche.",score:285,matchedTokens:tokens,actions:[bmAssistantActionButton("Apri Convertitore","open_unit",{unitId:"",qty:1})]}); } }catch(_e){}
     const chains = typeof getAllThematicChains === "function" ? getAllThematicChains() : [];
     chains.forEach(chain => {
       const titleNorm = bmAssistantNorm(chain.title || "");
       const descNorm = bmAssistantNorm(chain.desc || "");
-      const hit = tokens.length >= 1 && tokens.every(t => titleNorm.includes(t) || descNorm.includes(t));
+      const hit = tokens.length >= 1 && tokens.filter(t => titleNorm.includes(t) || descNorm.includes(t)).length >= Math.min(2,tokens.length);
       const refHit = ref && ref.bookId && (chain.links || []).some(l => {
         const p = typeof parseRefStringToTarget === "function" ? parseRefStringToTarget(l.ref, false, "it") : null;
         return p && Number(p.bookId) === Number(ref.bookId) && Number(p.chapter) === Number(ref.chapter);
@@ -49140,9 +49194,8 @@ async function bmRetrieveDailySources(query, analysis, token) {
         score: 180 + matched.length * 30, matchedTokens: matched,
         actions: [bmAssistantActionButton("Apri quel giorno", "open_daily", { offset: typeof computeDailyOffsetForMonthDay === "function" ? computeDailyOffsetForMonthDay(mm, dd) : 0 })]
       });
-      if (hits.length >= 2) break;
     }
-    return hits;
+    return hits.sort((a,b)=>b.score-a.score).slice(0,2);
   } catch (_e) { return []; }
 }
 function bmPersonalBacklinkSources(ref) {
@@ -49207,7 +49260,8 @@ function bmDiscWhyBridgeCards(data, seed, target, groups) {
       .forEach(c => { if (c && c.key && !mine.has(c.key)) mine.set(c.key, c); });
     const theirs = [
       ...bmDiscDirectResults(data, targetSeed),
-      ...bmDiscStudyResults(data, targetSeed)
+      ...bmDiscStudyResults(data, targetSeed),
+      ...bmDiscExpressionResults(data, targetSeed)
     ];
     const bridges = [];
     const seen = new Set();
@@ -49270,12 +49324,19 @@ function bmAssistantStudyChannels(cacheObj, rawText, tokens, phraseNorm, dfStats
   // paragrafi pertinenti alla domanda, divise per log1p(citazioni totali
   // della voce): una voce-contenitore gigante non vince piu' per la sola
   // lunghezza, una voce dedicata con tappe pertinenti resta premiata.
-  const citationBoost = relevantCitations > 0
-    ? Math.min(42, 30 * (Math.log1p(relevantCitations) / Math.log1p(Math.max(1, cache.citationCount || 0))) * Math.min(1, Math.log1p(relevantCitations) / 2))
-    : 0;
-  return { discText: cache.discText, discNorm: cache.discNorm, paraScore, citationBoost, citationCount: cache.citationCount || 0, relevantCitations };
+  const pathRefs = (typeof bmStudySession === "function" ? (bmStudySession().refs || []) : []);
+  const pathHits = pathRefs.filter(r => r && r.chapter && cache.discText.includes(`${r.chapter}:${r.verse || parseInt(r.vSpec,10) || ""}`)).length;
+  const cocit = pathHits ? (pathHits / Math.log1p(Math.max(1, cache.citationCount || 0))) : 0;
+  const citationBoost = Math.min(42, (relevantCitations > 0
+    ? 30 * (Math.log1p(relevantCitations) / Math.log1p(Math.max(1, cache.citationCount || 0))) * Math.min(1, Math.log1p(relevantCitations) / 2)
+    : 0) + cocit * 18);
+  return { discText: cache.discText, discNorm: cache.discNorm, paraScore, citationBoost, citationCount: cache.citationCount || 0, relevantCitations, pathHits };
 }
 function bmAssistantIntentWeights(intent) {
+  // Profili specifica r189: tema/percorso ~70/30, versetto puntuale ~65/35
+  // (titolo+paragrafo vs co-citazione normalizzata, vedi StudyChannels).
+  if (intent === "path_origin" || intent === "doctrinal_thematic") return { title: 2.8, para: 1.0, cocit: 0.30 };
+  if (intent === "verse_exegesis") return { title: 2.4, para: 1.0, cocit: 0.35 };
   // Pesi per intento (r186): titolo/esponente pesa di piu' per nomi,
   // luoghi e lessico; il paragrafo denso per temi e profezia.
   if (intent === "lexical_strong") return { title: 3.0, para: 0.75 };
@@ -49290,7 +49351,7 @@ function bmAssistantRankWhy(parts) {
     ["titolo della voce", parts.titleContrib || 0],
     ["paragrafo piu' pertinente della voce", parts.paraContrib || 0],
     ["menzione nativa dell'espressione", (parts.nativeTier || 0) * 220],
-    ["co-citazioni pertinenti nella voce, normalizzate sulla lunghezza", parts.citationBoost || 0],
+    [parts.pathHits ? `co-citazione normalizzata su ${parts.pathHits} tappe del percorso` : "co-citazioni pertinenti nella voce, normalizzate sulla lunghezza", parts.citationBoost || 0],
     ["libro di contesto dichiarato", parts.bookBoost || 0]
   ].sort((a, b) => b[1] - a[1]);
   return channels[0][1] > 0 ? channels[0][0] : "pertinenza testuale locale";
@@ -49345,7 +49406,7 @@ async function bmRetrieveInsight(query, token, limit = 5, bookBoostId = 0, inten
     .map(p => new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:[ivx]+|\\d+))?$`, "i"));
   const activeBookNorm = bookBoostId ? bmAssistantNorm(getBook(Number(bookBoostId)).name) : "";
   const activeBookAbbr = bookBoostId ? bmAssistantNorm(getBook(Number(bookBoostId)).abbr || "") : "";
-  const yieldGate = bmYieldGate(9);
+  const yieldGate = bmYieldGate(8);
   for (let i = 0; i < data.entries.length; i++) {
     if (yieldGate.due()) {
       await new Promise(r => setTimeout(r, 0)); yieldGate.reset();
@@ -49398,7 +49459,7 @@ async function bmRetrieveInsight(query, token, limit = 5, bookBoostId = 0, inten
     if (score <= 26 && !nativeTier && !fullCoverage) continue;
     const entry = data.entries[i];
     const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(titleNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(discNorm, tokens, 14).tier > 0));
-    const candidate = { idx: i, title: entry.title || "Voce Perspicacia", body: channels.discText, titleNorm, bodyNorm: discNorm, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched, why: bmAssistantRankWhy({ exponentExact: exponentExact || bridgeTitleExact, titleContrib, paraContrib, nativeTier, citationBoost: channels.citationBoost, bookBoost: bookMentionBoost }) };
+    const candidate = { idx: i, title: entry.title || "Voce Perspicacia", body: channels.discText, titleNorm, bodyNorm: discNorm, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched, why: bmAssistantRankWhy({ exponentExact: exponentExact || bridgeTitleExact, titleContrib, paraContrib, nativeTier, citationBoost: channels.citationBoost, pathHits: channels.pathHits, bookBoost: bookMentionBoost }) };
     if (!bmAssistantResultRelevant(candidate, query, dfStats)) { suppressed++; continue; }
     if (nativeTier) {
       nativeResults.push(candidate);
@@ -49443,7 +49504,7 @@ async function bmRetrieveSi(query, token, limit = 5, bookBoostId = 0, intent = "
   const nativeResults = [];
   let suppressed = 0;
   const contentPhrase = tokens.join(" ");
-  const yieldGate = bmYieldGate(9);
+  const yieldGate = bmYieldGate(8);
   for (let i = 0; i < rows.length; i++) {
     if (yieldGate.due()) {
       await new Promise(r => setTimeout(r, 0)); yieldGate.reset();
@@ -49470,7 +49531,7 @@ async function bmRetrieveSi(query, token, limit = 5, bookBoostId = 0, intent = "
     }
     // Libro di contesto dichiarato: segnale reale ma non schiacciante
     // (r186, da 260 a 60); titolo e paragrafo denso restano decisivi.
-    const bookBoost = (bookBoostId && row.kind === "b" && Number(row.bookNumber) === Number(bookBoostId)) ? 60 : 0;
+    const bookBoost = (bookBoostId && row.kind === "b" && Number(row.bookNumber) === Number(bookBoostId)) ? 40 : 0; // tetto specifica r189
     const weights = bmAssistantIntentWeights(intent);
     const titleContrib = bmAssistantScoreNorm(row.headNorm, tokens, corePhrase, dfStats) * (weights.title - 0.4);
     const paraContrib = channels.paraScore * weights.para;
@@ -49479,7 +49540,7 @@ async function bmRetrieveSi(query, token, limit = 5, bookBoostId = 0, intent = "
     if (row.labelNorm && (row.labelNorm === phraseNorm || row.labelNorm === corePhrase)) score += 180;
     if (score <= 26 && !nativeTier && !fullCoverage) continue;
     const tightWindow = nativeTier > 0 || (tokens.length >= 2 && fullCoverage && (bmAssistantMatchWindow(row.headNorm, tokens, 6).tier > 0 || bmAssistantMatchWindow(discNorm, tokens, 14).tier > 0));
-    const cand = { row, discText: channels.discText, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched, why: bmAssistantRankWhy({ titleContrib, paraContrib, nativeTier, citationBoost: channels.citationBoost, bookBoost }) };
+    const cand = { row, discText: channels.discText, score, nativeTier, tightWindow, bi12BridgeHit: Boolean(bridgeHit), matchedTokens: matchedInfo.matched, why: bmAssistantRankWhy({ titleContrib, paraContrib, nativeTier, citationBoost: channels.citationBoost, pathHits: channels.pathHits, bookBoost }) };
     if (!bmAssistantResultRelevant(cand, query, dfStats)) { suppressed++; continue; }
     if (nativeTier) {
       nativeResults.push(cand);
@@ -49568,7 +49629,7 @@ async function bmRetrieveStudyDocs(query, token, limit = 3, intent = "") {
   const bridgeTokens = bi12Bridges.flatMap(b => b.bi12Phrases.flatMap(p => bmAssistantTokens(p)));
   const expandedTokens = [...new Set([...tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]), ...bridgeTokens])];
   const scored = [];
-  const yieldGate = bmYieldGate(9);
+  const yieldGate = bmYieldGate(8);
   for (let i = 0; i < cached.rows.length; i++) {
     if (yieldGate.due()) {
       await new Promise(r => setTimeout(r, 0)); yieldGate.reset();
@@ -50596,7 +50657,8 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
         tags: ["bm"]
       };
       closeForNative();
-      if (typeof openPodiumModalWithNotes === "function") openPodiumModalWithNotes([note], "BM · Podio / Fascicolo");
+      if (typeof openEditorialDossierModal === "function") { try{ openEditorialDossierModal(); return {message:"Fascicolo A4 aperto dal motore nativo; la sessione BM resta negli Appunti #bm se la salvi."}; }catch(_e){} }
+      if (typeof openPodiumModalWithNotes === "function") openPodiumModalWithNotes([note], "BM · Podio / Fascicolo A4");
       return null;
     }
     case "open_plan": closeForNative(); openReadingPlanModal(); return null;
@@ -50817,6 +50879,7 @@ function bmAssistantExtractiveSynthesis(query, sources, options = {}) {
     doctrinal_thematic:  { bi12: 0, insight: 1, si: 2, maps: 3, study_note: 4, study_doc: 5, strong: 6, prophecy: 7, hermeneutic: 8, chiasm: 9, chrono: 10, personal: 11 }
   };
   const rankMap = intentRankMap[intent] || intentRankMap.doctrinal_thematic;
+  Object.assign(rankMap,{morphology:2,genealogy:3,metrology:3,chain:4,daily:8});
   const isExactBi12 = x => bmAssistantSourceKindOf(x) === "bi12" && ((x.nativeTier || 0) >= 4 || /Frase esatta|Passo richiesto/i.test(String(x.label || "")));
   const orderedSources = [...(sources || []).filter(x => x && !x.isMissingModule && !x.isEmptyModule && x.kind !== "online")].sort((a, b) => {
     const ea = isExactBi12(a) ? 0 : 1, eb = isExactBi12(b) ? 0 : 1;
@@ -51302,6 +51365,7 @@ async function bmOnlineOrient(query, localSources, opts = {}) {
   return { ...res, orientation: parsed, text: withTruncationNote(sections.join("\n\n")) };
 }
 async function bmAssistantStudyAnswer(query, token, options = {}) {
+  query = bmResolveFollowUp(query);
   bmAssistantSetMode("thinking", "BM cerca nelle tue fonti locali…");
   const ref = options.ref || bmAssistantExtractReference(query);
   if (ref && ref.invalid) return bmAssistantSay(ref.message, [], { system: true });
@@ -51846,8 +51910,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     }
   }
   const modelDivergenceText = (orientation && orientation.divergenza) ? String(orientation.divergenza).trim() : "";
-  const localAnchorForDivergence = uniqueSources.find(x => x.kind === "bi12" && x.bookId && /origine|ancora/i.test(x.label || ""))
-    || uniqueSources.find(x => x.kind === "bi12" && x.bookId) || null;
+  const localAnchorForDivergence = uniqueSources.find(x => x.kind === "bi12" && x.bookId && /ancora originaria/i.test(x.label || "")) || null;
   const deterministicDivergence = (online && online.text)
     ? bmDeterministicOriginDivergence(bmAssistantOnlineGeneralSection(online.text) || online.text, localAnchorForDivergence, bmAnalysis.facets.wantsOrigin)
     : null;
@@ -51879,6 +51942,8 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     actions: [
       ...divergenceActions,
       bmAssistantActionButton("Leggi tutto", "speak_last", { text: bubbleFullAnswer }),
+      ...(extractive ? [bmAssistantActionButton("Leggi solo sintesi", "speak_last", { text: extractive })] : []),
+      ...(online && online.text ? [bmAssistantActionButton("Leggi solo approfondimento", "speak_last", { text: online.text })] : []),
       bmAssistantActionButton("Confronta Perspicacia", "study_source", { source:"insight", query: cleanQuery }),
       bmAssistantActionButton("Confronta Tutta la Scrittura", "study_source", { source:"si", query: cleanQuery }),
       bmAssistantActionButton("Salva negli Appunti #bm", "save_answer_note", { query: cleanQuery }),
@@ -51886,7 +51951,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
       bmAssistantActionButton("Aggiungi a Palestra SM-2", "add_path_memory", { query: cleanQuery }),
       bmAssistantActionButton("Sinossi 3 Testimoni", "open_synopsis_path", { query: cleanQuery }),
       bmAssistantActionButton("Costellazione Viva", "open_constellation_path", { query: cleanQuery }),
-      bmAssistantActionButton("Podio / Fascicolo", "open_podium_answer", { query: cleanQuery })
+      bmAssistantActionButton("Podio / Fascicolo A4", "open_podium_answer", { query: cleanQuery })
     ]
   });
 }
@@ -52279,7 +52344,7 @@ async function submitBmAssistantText(rawText, source = "text") {
 const BM_DIALOGUE_GENERIC = new Set(["uomo","uomini","giorno","giorni","parola","parole","terra","dio","signore","cosa","cose","tempo","volta","volte","modo","parte","nome","popolo","casa","anno","anni","vita","morte","mano","mani","occhio","occhi","cuore","spirito","anche","molto","cosi","sempre","ancora","gia","piu","meno","infatti","dunque","quindi","pero","tuttavia"]);
 const bmDialogueInsightNormCache = { entries: null, norms: [] };
 const bmDialogueSiCatalogCache = { data: null, catalog: [] };
-function bmDialogueKindLabel(kind) {
+function bmDialogueKindLabel(kind) { if(kind==="study_doc")return "Documento Studio"; if(kind==="daily")return "Scrittura del Giorno";
   return kind === "bi12" ? "Bibbia bi12" : kind === "insight" ? "Perspicacia"
     : kind === "personal" ? "Tuo appunto · solo locale" : "Tutta la Scrittura";
 }
@@ -52344,7 +52409,7 @@ function bmDialogueSiCatalog(data) {
   return out;
 }
 async function bmDialogueResolveSide(side) {
-  if (!side || !["bi12", "insight", "si", "personal"].includes(side.kind)) return null;
+  if (!side || !["bi12", "insight", "si", "personal", "study_doc", "daily"].includes(side.kind)) return null;
   const out = { ...side };
   if (out.kind === "personal") {
     const notes = Array.isArray(state.notes) ? state.notes : [];
@@ -52362,6 +52427,22 @@ async function bmDialogueResolveSide(side) {
     return out;
   }
   try {
+    if (out.kind === "study_doc") {
+      const data = typeof getStudyBibleDocsData==="function" ? await getStudyBibleDocsData("gb:nwtsty",false).catch(()=>null) : null;
+      const docs=data&&Array.isArray(data.documents)?data.documents:[];
+      const wanted=bmAssistantNorm(out.title||"");
+      const doc=docs.find(d=>Number(d.id)===Number(out.docId))||docs.find(d=>bmAssistantNorm(d.title||"").includes(wanted)||wanted.includes(bmAssistantNorm(d.title||"")));
+      if(!doc){out.text="";out.missing="Documento Studio non trovato localmente.";return out;}
+      out.docId=doc.id; out.title=doc.title; out.label="Documento Studio italiano"; out.text=(doc.paragraphs||[]).map(x=>x.t||"").filter(Boolean).join("\n\n"); delete out.missing; return out;
+    }
+    if (out.kind === "daily") {
+      const saved=await getOfflineBible("bm:daily_text").catch(()=>null);
+      const days=saved&&saved.days?Object.entries(saved.days):[];
+      const wanted=bmAssistantNorm(out.title||"");
+      const hit=days.find(([k,e])=>k===out.dayKey||bmAssistantNorm(`${e.theme||""} ${e.dateTitle||""}`).includes(wanted));
+      if(!hit){out.text="";out.missing="Commento Scrittura del Giorno non trovato localmente.";return out;}
+      out.dayKey=hit[0]; out.title=hit[1].theme||hit[1].dateTitle||"Scrittura del Giorno"; out.label=`Scrittura del Giorno · ${hit[1].dateTitle||hit[0]}`; out.text=String(hit[1].comment||""); delete out.missing; return out;
+    }
     if (out.kind === "insight") {
       const data = await getInsightData().catch(() => null);
       const entries = data && Array.isArray(data.entries) ? data.entries : [];
@@ -52815,7 +52896,7 @@ function bmDialogueTextHtml(side, other, analysis, idx) {
 }
 function bmDialoguePickerHtml(idx) {
   const d = bmDialogueState();
-  const kinds = [["bi12", "Bibbia bi12"], ["insight", "Perspicacia"], ["si", "Tutta la Scrittura"], ["personal", "Tuo appunto"]];
+  const kinds = [["bi12", "Bibbia bi12"], ["insight", "Perspicacia"], ["si", "Tutta la Scrittura"], ["study_doc", "Documento Studio"], ["daily", "Scrittura del Giorno"], ["personal", "Tuo appunto"]];
   const placeholder = d.changeKind === "bi12" ? "Es. Rivelazione 11:3" : d.changeKind === "insight" ? "Es. TESTIMONE" : d.changeKind === "personal" ? "Titolo o parola del tuo appunto (solo locale)" : "Es. Testimone";
   return `<div class="bm-dialogue-picker" aria-label="Scegli fonte e testo">
     <div class="bm-dialogue-source-pills" role="group" aria-label="Fonte">${kinds.map(([k, label]) =>
@@ -52855,7 +52936,7 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
     <div class="bm-dialogue-side-head">
       <div class="bm-dialogue-side-heading">
         <span class="bm-dialogue-side-title">${escapeHtml(side.title)}</span>
-        <span class="bm-dialogue-side-label">${escapeHtml(side.label || bmDialogueKindLabel(side.kind))}</span>
+        <span class="bm-dialogue-side-label">${escapeHtml(side.label || bmDialogueKindLabel(side.kind))}${side.bookId&&typeof findChiasmsForChapter==="function"&&findChiasmsForChapter(side.bookId,side.chapter).length?" · Chiasmo":""}${side.bookId&&typeof BM_BIBLICAL_UNITS!=="undefined"&&BM_BIBLICAL_UNITS.some(u=>(u.forms||[]).some(f=>bmAssistantNorm(side.text||"").includes(bmAssistantNorm(f))))?" · Metrologia":""}</span>
       </div>
       <div class="bm-dialogue-actions">
         ${canBack ? `<button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="history-back" data-side="${idx}" aria-label="Torna al testo precedente" title="Testo precedente">↩</button>` : ""}
@@ -53422,7 +53503,7 @@ function bmDialogueLocalSynthesis() {
     return cut.slice(0, Math.max(80, cut.lastIndexOf(" "))) + "…";
   };
   const bestSentences = side => {
-    const parts = String(side.text || "").split(/\n+/).flatMap(chunk => bmAssistantSentenceParts(chunk)).filter(x => x.length >= 35);
+    const parts = bmAssistantDiscursiveText(String(side.text || "")).split(/\n+/).flatMap(chunk => bmAssistantSentenceParts(chunk)).filter(x => x.length >= 35 && !bmAssistantIsNonDiscursive(x));
     const scored = parts.map((part, i) => {
       const terms = bmDialogueTermMap(part);
       let score = 0;
@@ -53450,11 +53531,12 @@ function bmDialogueLocalSynthesis() {
     "Sintesi locale — solo dai due testi",
     `[A] ${a.title} · ${a.label || bmDialogueKindLabel(a.kind)}`,
     `[B] ${b.title} · ${b.label || bmDialogueKindLabel(b.kind)}`,
-    "Parole e temi in comune: " + (an.common.slice(0, 12).map(x => x.word).join(", ") || "nessuno rilevato")
+    "Parole e temi in comune (IDF bi12): " + (bmDialogueCommonTerms(a,b,an).concat(an.common.slice(0,8).map(x=>x.word)).filter((v,i,arr)=>arr.indexOf(v)===i).slice(0,12).join(", ") || "nessuno rilevato")
       + (an.bridges.length ? `\nPonti bi12 (sopra ${a.label || "bi12"} · sotto ${b.label || "bi12"}):\n• ` + an.bridges.join("\n• ") : ""),
     "Citazioni incrociate dirette: " + (an.crossRefs.join(", ") || "nessuna rilevata"),
     "Frasi più pertinenti:\n" + bestSentences(a).map(x => "• [A] " + x).join("\n") + "\n" + bestSentences(b).map(x => "• [B] " + x).join("\n")
   ];
+  try{ if(typeof computeLcsDiffFlags==="function" && a.kind==="bi12" && b.kind==="bi12"){ const flags=computeLcsDiffFlags(a.text,b.text); const n=Array.isArray(flags)?flags.filter(Boolean).length:0; lines.push(`Allineamento LCS locale (stesso passo/paralleli): ${n} elementi differenziali rilevati fra [A] e [B].`); } }catch(_e){}
   const roots = bmDialogueSharedRoots(a, b);
   if (roots.length) lines.push("Radici originali condivise (Strong locale):\n" + roots.map(r => `• ${r.code} ${r.orig} — sopra «${r.word}», sotto «${r.wordB}»${r.def ? ": " + r.def : ""}`).join("\n"));
   try {
@@ -53463,6 +53545,7 @@ function bmDialogueLocalSynthesis() {
       if (sa.totalWords && sb.totalWords) lines.push(`Stilometria locale: [A] ${sa.totalWords} parole, ricchezza ${sa.richnessPct}%, hapax ${sa.hapaxCount} · [B] ${sb.totalWords} parole, ricchezza ${sb.richnessPct}%, hapax ${sb.hapaxCount}.`);
     }
   } catch (_e) {}
+  if(a.bookId&&b.bookId) lines.push(`Ponti: capitoli affini e passi paralleli disponibili da Discernimento/Cornice sul seme ${a.title}; Sinossi 3 Testimoni dal pulsante sopra.`);
   const onlyA = distinctive(a, b), onlyB = distinctive(b, a);
   if (onlyA.length || onlyB.length) lines.push("Termini caratteristici:\n• [A] " + (onlyA.join(", ") || "—") + "\n• [B] " + (onlyB.join(", ") || "—"));
   return lines.join("\n\n");
@@ -53613,6 +53696,7 @@ function bmDialogueBindDivider() {
   };
   divider.addEventListener("pointerup", end);
   divider.addEventListener("pointercancel", end);
+  divider.addEventListener("dblclick", ev => { ev.preventDefault(); const d=bmDialogueState(); d.split = d.split<42?50:d.split<58?65:35; renderBmDialogue(); });
   divider.addEventListener("keydown", ev => {
     if (ev.target !== divider) return;
     if (ev.key !== "ArrowUp" && ev.key !== "ArrowDown") return;
@@ -54002,7 +54086,7 @@ let bmDiscDataGen = 0;
 const bmDiscExtraNoMarginals = new Set(); // edizioni verificate senza marginali: niente ri-scansione a ogni seme
 function bmDiscClearExtraCaches() { bmDiscExtraCacheGen++; bmDiscExtraIndexCache.clear(); bmDiscExtraIncomingCache.clear(); bmDiscExtraNoMarginals.clear(); }
 function bmDiscInvalidate() { bmDiscDataGen++; bmDiscData = null; bmDiscDataPromise = null; bmDiscStudyPromise = null; bmDiscClearExtraCaches(); if (typeof bmDiscResultsLru !== "undefined") bmDiscResultsLru.clear(); if (bmAssistantState.discernimento) bmAssistantState.discernimento.installedEditions = null; try { if (typeof bmContextClear === "function") bmContextClear(); } catch (_e) {} }
-function bmDiscVersionKey() { return [[...bmBibleDataVersion.entries()].sort().map(([id, v]) => `${id}:${v}`).join(","), safeGetStorage("bm_insight_ts") || "", safeGetStorage("bm_si_ts") || "", safeGetStorage("bm_xrefs_ext_ts") || "", safeGetStorage("bm_nwtsty_xrefs_ts") || ""].join("|"); }
+function bmDiscVersionKey() { return [[...bmBibleDataVersion.entries()].sort().map(([id, v]) => `${id}:${v}`).join(","), safeGetStorage("bm_insight_ts") || "", safeGetStorage("bm_si_ts") || "", safeGetStorage("bm_xrefs_ext_ts") || "", safeGetStorage("bm_nwtsty_xrefs_ts") || "", safeGetStorage("bm_daily_ts") || "", safeGetStorage("bm_morph_ts") || "", safeGetStorage("bm_strong_ts") || "", safeGetStorage("bm_docs_ts") || "", safeGetStorage("bm_chains_ts") || "", String((typeof state!=="undefined"&&state.notes&&state.notes.length)||0)].join("|"); }
 const bmDiscYield = () => new Promise(r => setTimeout(r, 0));
 function bmDiscKey(bookId, chapter, verse) { return `${Number(bookId)}_${Number(chapter)}_${Number(verse)}`; }
 function bmDiscRefLabel(bookId, chapter, vSpec) {
@@ -54161,7 +54245,7 @@ async function bmDiscBuildIncomingIndex(xrefsStudio, xrefsExt, studio, byKey = n
   };
   const addMap = async (map, source) => {
     if (!map || typeof map !== "object") return;
-    const yieldGate = bmYieldGate(9);
+    const yieldGate = bmYieldGate(8);
     for (const [anchor, refs] of Object.entries(map)) {
       if (!/^\d+_\d+_\d+$/.test(anchor) || !Array.isArray(refs)) continue;
       for (const raw of refs) {
@@ -54175,7 +54259,7 @@ async function bmDiscBuildIncomingIndex(xrefsStudio, xrefsExt, studio, byKey = n
   await addMap(BM_BASE_CROSS_REFS, "base");
   // Marginali di capitolo Studio (c.marginal): stessa provenienza Studio.
   if (studio) {
-    const yieldGate = bmYieldGate(9);
+    const yieldGate = bmYieldGate(8);
     for (const b of bibleCollection(studio.books)) {
       const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
       if (!bookId) continue;
@@ -54216,7 +54300,7 @@ async function bmDiscLoadData() {
     const byKey = new Map();
     const stemPostings = new Map();
     if (bible) {
-      const yieldGate = bmYieldGate(9);
+      const yieldGate = bmYieldGate(8);
       for (const b of bibleCollection(bible.books)) {
         const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
         if (!bookId) continue;
@@ -54332,7 +54416,7 @@ async function bmDiscBuildStudyIndexNow(data) {
     const hit = { ...unit, refs, refCount: new Set(refs.map(r => r.label)).size, snippet: bmAssistantDiscursiveText(String(text || "")).replace(/\s+/g, " ").trim().slice(0, 360) };
     for (const r of refs) bmDiscAddStudyHit(data, r.key, hit);
   };
-  const yieldGate = bmYieldGate(9);
+  const yieldGate = bmYieldGate(8);
   for (let i = 0; i < data.insightEntries.length; i++) {
     const e = data.insightEntries[i];
     for (const p of String(e.body || "").split(/\n\s*\n/)) {
@@ -54502,6 +54586,8 @@ function bmDiscDirectResults(data, seed) {
       if (!map.has(key)) map.set(key, { kind: "doc", docId: Number(doc.id), title: doc.title || "Documento Studio", text, why, weight: 84, source: "Documenti Studio", key });
     }
   }
+  try{ for(const ch of (typeof BM_BIBLICAL_CHIASMS!=="undefined"?BM_BIBLICAL_CHIASMS:[])){ if(ch.bookId!==seed.bookId||seed.chapter<ch.chStart||seed.chapter>ch.chEnd) continue; const steps=ch.steps||[]; const mine=steps.filter(st=>bmDiscRefSegments(st.ref).some(seg=>bmDiscRefContains(seg,seed))); const pivot=steps.find(st=>st.pivot); const targets=[...mine.map(st=>st.mirrorRef||st.pairRef).filter(Boolean),pivot&&pivot.ref].filter(Boolean); targets.forEach(ref=>{ for(const seg of bmDiscRefSegments(ref)) bmDiscMergeCard(map,bmDiscCardFromRef(data,seg,`chiasmo «${ch.title}»: simmetrico/fulcro del seme`,93,"Chiasmi")); }); } }catch(_e){}
+  try{ for(const chain of (typeof getAllThematicChains==="function"?getAllThematicChains():[])){ const idx=(chain.links||[]).findIndex(l=>{const pp=parseRefStringToTarget(l.ref,false,"it"); return pp&&pp.bookId===seed.bookId&&pp.chapter===seed.chapter&&bmDiscVerseNumbers(pp.vSpec).includes(seed.verse);}); if(idx<0)continue; [chain.links[idx-1],chain.links[idx+1]].filter(Boolean).forEach(l=>{ for(const seg of bmDiscRefSegments(l.ref)) bmDiscMergeCard(map,bmDiscCardFromRef(data,seg,`anello adiacente nella Catena «${chain.title}»`,91,"Catene Tematiche")); }); } }catch(_e){}
   return [...map.values()].filter(c => !(c.kind === "bi12" && c.bookId === seed.bookId && c.chapter === seed.chapter && c.verse === seed.verse && c.vSpec === String(seed.verse)))
     .sort((a, b) => b.weight - a.weight || String(a.title).localeCompare(String(b.title), "it"));
 }
@@ -54521,7 +54607,9 @@ function bmDiscLongestPhrase(aTokens, bTokens) {
 function bmDiscExpressionResults(data, seed) {
   if (!data.verses.length) return [];
   let seedRow = seed && seed.type === "verse" ? data.byKey.get(seed.key) : null;
-  const query = seed && seed.type !== "verse" ? String(seed.query || seed.title || seed.text || "") : "";
+  const rawQuery = seed && seed.type !== "verse" ? String(seed.query || seed.title || seed.text || "") : "";
+  const excludedTokens = [...rawQuery.matchAll(/(?:^|\s)-([\p{L}]{3,})/gu)].map(m=>bmAssistantStem(bmAssistantNorm(m[1])));
+  const query = rawQuery.replace(/\b(?:AND|OR)\b/gi," ").replace(/(?:^|\s)-[\p{L}]{3,}/gu," ").trim();
   const queryTokens = bmAssistantNorm(query).split(" ").filter(Boolean);
   const seedTokens = seedRow ? seedRow.tokens : queryTokens;
   const seedStems = seedRow ? [...seedRow.stems] : [...new Set(queryTokens.filter(t => t.length >= 3 && !BM_ASSISTANT_STOPWORDS.has(t)).map(t => bmAssistantStem(t)).filter(s => s.length >= 3))];
@@ -54571,6 +54659,7 @@ function bmDiscExpressionResults(data, seed) {
   const exactNorm = query ? bmAssistantNorm(query) : "";
   const candidates = [...scores.values()]
     .map(c => ({ ...c, exact: Boolean(exactNorm && ` ${data.verses[c.ord].norm} `.includes(` ${exactNorm} `)) }))
+    .filter(c => !excludedTokens.some(st=>data.verses[c.ord].stems.has(st)))
     .filter(c => c.shared.length >= 2 || data.stemPostings.get(c.shared[0]).length <= 300 || c.exact)
     .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || a.ord - b.ord).slice(0, 150);
   const out = [];
@@ -54583,6 +54672,7 @@ function bmDiscExpressionResults(data, seed) {
     let why = "", weight = 0;
     const phraseValid = content.length >= 2;
     if (exactQuery) { why = `stessa espressione bi12 «${query}»`; weight = 97; }
+    else if (seedRow && typeof bmDialogueSharedRoots==="function" && bmDialogueSharedRoots({text:seedRow.text},{text:row.text}).length) { const rr=bmDialogueSharedRoots({text:seedRow.text},{text:row.text})[0]; why=`stessa radice originale ${rr.code} (${rr.orig||rr.word}) resa diversamente nella bi12`; weight=88; }
     else if (phraseValid) {
       why = `stessa espressione bi12 «${phrase.join(" ")}»`; weight = 72 + phrase.length * 4 + Math.min(12, c.score);
     } else if (bridgeHit) {
@@ -54623,10 +54713,11 @@ function bmDiscStudyResults(data, seed) {
         for (const r of hit.refs) {
           if (bmDiscRefContains(r, seed) || seenLabels.has(r.label)) continue;
           seenLabels.add(r.label);
-          bmDiscMergeCard(map, bmDiscCardFromRef(data, r, `co-citato con ${seed.ref} in ${hit.source}, «${hit.title}», stesso paragrafo (${hit.refCount} citazioni)`, 64, hit.source));
+          bmDiscMergeCard(map, bmDiscCardFromRef(data, r, `co-citato con ${seed.ref} in ${hit.source}, «${hit.title}», stesso paragrafo (${hit.refCount} citazioni, peso per specificita)`, Math.round(64/Math.log1p(Math.max(2,hit.refCount))+28), hit.source));
         }
       }
     }
+    try{ if(data.docsData&&typeof findBookStudyDocs==="function"){ const f=findBookStudyDocs(data.docsData,seed.bookId,seed.chapter); [f.chapDeep,f.overview,f.intro].filter(Boolean).forEach(doc=>{ const key=`doc_${doc.id}`; if(!map.has(key)) map.set(key,{kind:"doc",docId:Number(doc.id),title:`Documenti Studio — «${doc.title}»`,text:(doc.paragraphs||[]).map(x=>x.t||"").join("\n\n").slice(0,500),why:"documento Studio del libro/capitolo del seme",weight:80,source:"Documenti Studio",key}); }); } }catch(_e){}
   } else {
     const wanted = seed.query || seed.title || seed.text || "";
     const bridges = bmAssistantDetectBi12Bridges(wanted);
@@ -54651,6 +54742,7 @@ function bmDiscStudyResults(data, seed) {
       }
     }
   }
+  if(seed.type!=="verse"){ const toks=bmAssistantTokens(seed.query||seed.title||""); data.insightEntries.forEach((e,idx)=>{ if(map.has(`ins_${idx}`))return; const paras=String(e.body||"").split(/\n\s*\n/).filter(x=>!bmAssistantIsNonDiscursive(x)); const best=paras.map(x=>({x,sc:bmAssistantScoreNorm(bmAssistantNorm(x),toks,bmAssistantNorm(seed.query||""))})).sort((a,b)=>b.sc-a.sc)[0]; if(best&&best.sc>28) map.set(`ins_${idx}`,{kind:"insight",idx,title:`Perspicacia — «${e.title}»`,text:best.x.replace(/\s+/g," ").slice(0,500),why:"miglior paragrafo discorsivo pertinente al seme",weight:76,source:"Perspicacia",key:`ins_${idx}`}); }); }
   return [...map.values()].sort((a, b) => b.weight - a.weight || String(a.title).localeCompare(String(b.title), "it"));
 }
 /* Ampliamento altre Bibbie: solo edizioni installate accese dall'utente.
@@ -54796,7 +54888,7 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null, markEmpty = true) 
     if (!segmentCache.has(key)) segmentCache.set(key, bmDiscRefSegments(key, null, meta.langCode));
     return segmentCache.get(key);
   };
-  const yieldGate = bmYieldGate(9);
+  const yieldGate = bmYieldGate(8);
   for (const [anchor, refs] of Object.entries(xrefs || {})) {
     if (!/^\d+_\d+_\d+$/.test(anchor) || !Array.isArray(refs)) continue;
     for (const raw of refs) {
@@ -54814,7 +54906,7 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null, markEmpty = true) 
   // c.marginal nei capitoli dell'edizione Studio extra: stessa fonte
   // dei suoi xrefs, fusi e deduplicati come per lo Studio italiano.
   if (bible) {
-    const yieldGate = bmYieldGate(9);
+    const yieldGate = bmYieldGate(8);
     for (const b of bibleCollection(bible.books)) {
       const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
       if (!bookId) continue;
@@ -54859,7 +54951,7 @@ async function bmDiscExtraIndex(meta, bible) {
   }
   const verses = [];
   const stemPostings = new Map();
-  const yieldGate = bmYieldGate(9);
+  const yieldGate = bmYieldGate(8);
   for (const b of bibleCollection(bible.books)) {
     const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
     if (!bookId) continue;
@@ -55134,10 +55226,10 @@ async function bmDiscDeepResults(data, seed, groups) {
       for (const st of c.study || []) seen.add(st.kind === "insight" ? `ins_${st.idx}` : `si_${st.siKind}_${st.bi}_${st.ci}`);
     }
   } catch (_e) {}
-  for (const g of [groups.direct, groups.expression, groups.studio]) for (const card of g || []) seen.add(card.key);
+  for (const g of [groups.direct, groups.expression, groups.studio, groups.frame, groups.personal]) for (const card of g || []) seen.add(card.key); for(const sec of groups.extra||[]) for(const gg of Object.values(sec.groups||{})) for(const card of gg||[]) seen.add(card.key);
   const groupLabel = { direct: "collegamento diretto", expression: "stessa espressione", studio: "Studio" };
   const pivots = [], pivotKeys = new Set();
-  for (const [group, quota] of [["direct", 5], ["studio", 5], ["expression", 4]]) { // max 12 snodi bilanciati (r188)
+  for (const [group, quota] of [["direct", 4], ["studio", 4], ["expression", 4]]) { // max 12 snodi bilanciati (r188)
     let taken = 0;
     for (const card of groups[group] || []) {
       if (taken >= quota || pivots.length >= 12) break;
@@ -55154,13 +55246,13 @@ async function bmDiscDeepResults(data, seed, groups) {
   for (const { card: pivot, group } of pivots) {
     const pivotSeed = bmDiscDeepSeedFromCard(pivot);
     const pools = [
-      ...bmDiscDirectResults(data, pivotSeed).slice(0, 12),
-      ...bmDiscStudyResults(data, pivotSeed).slice(0, 12)
+      ...bmDiscDirectResults(data, pivotSeed).slice(0, 6),
+      ...bmDiscStudyResults(data, pivotSeed).slice(0, 6)
     ];
     if (pivot.kind === "bi12" && exprPivots < 4) {
       exprPivots++;
       pools.push(...bmDiscExpressionResults(data, pivotSeed)
-        .filter(c => /^(stessa espressione|ponte lessicale)/.test(c.why)).slice(0, 12));
+        .filter(c => /^(stessa espressione|ponte lessicale|stessa radice)/.test(c.why)).slice(0, 6));
     }
     const local = new Map();
     for (const c of pools) if (!local.has(c.key) || c.weight > local.get(c.key).weight) local.set(c.key, c);
@@ -55169,7 +55261,7 @@ async function bmDiscDeepResults(data, seed, groups) {
       const old = map.get(c.key);
       if (old) {
         // Convergenza da snodi indipendenti premiata dal 2° snodo (r187).
-        old.weight += 12; old.vie = (old.vie || 1) + 1; // premio convergenza Adamic-Adar semplificato: +12 per via indipendente oltre la prima
+        old.vie = (old.vie || 1) + 1; old.weight += 12; old.sourcesSet = old.sourcesSet || new Set([old.source]); old.sourcesSet.add(c.source); old.vieIndipendenti = old.sourcesSet.size;
         if (!old.why.includes(pivot.title)) old.why += ` · raggiunto anche via ${pivot.title} (${old.vie} vie indipendenti, convergenza premiata)`;
         continue;
       }
@@ -55179,8 +55271,8 @@ async function bmDiscDeepResults(data, seed, groups) {
       const inDeg = (data.incoming && data.incoming.get(c.key) || []).length;
       const hubPenalty = Math.min(18, Math.log1p(inDeg) * 3.5);
       map.set(c.key, {
-        ...c, vie: 1,
-        weight: Math.round(pivot.weight * 0.35 + c.weight * 0.65 - hubPenalty),
+        ...c, vie: 1, vieIndipendenti:1, sourcesSet:new Set([c.source]),
+        weight: Math.round((pivot.weight * 0.35 + c.weight * 0.65) / (1 + 0.35 * Math.log1p(inDeg))),
         why: `secondo salto: ${seedLabel} → ${pivot.title} (${groupLabel[group]}: ${short(pivot.why, 90)}) → ${short(c.why, 110)}${hubPenalty >= 6 ? ` · nodo molto citato (${inDeg} entranti), peso smorzato` : ""}`
       });
     }
@@ -55283,6 +55375,8 @@ function bmDiscFrameResults(data, seed) {
       }
     }
   } catch (_e) {}
+  try{ const maps=typeof bmRetrieveMaps==="function"?null:null; const placeWords=(verseRow?verseRow.tokens:[]).filter(w=>/^[A-ZÀ-Þ]/.test(w)); if(placeWords.length) frame.push({kind:"frame",key:`frame_place_${seed.key}`,title:"Dove? · luoghi nel passo",text:`Nomi propri nel versetto da verificare sulle Cartine HD: ${[...new Set(placeWords)].slice(0,6).join(", ")}.`,why:"cornice geografica locale, nessuna identificazione inventata",weight:66,frameAction:"maps",bookId:seed.bookId,chapter:seed.chapter,verse:seed.verse}); }catch(_e){}
+  try{ if(data&&data.verses){ const mine=new Set(data.verses.filter(v=>v.bookId===seed.bookId&&v.chapter===seed.chapter).flatMap(v=>[...v.stems])); const byChap=new Map(); data.verses.forEach(v=>{ if(v.bookId===seed.bookId&&v.chapter===seed.chapter)return; const k=v.bookId+"_"+v.chapter; let cur=byChap.get(k); if(!cur)byChap.set(k,cur={bookId:v.bookId,chapter:v.chapter,score:0}); v.stems.forEach(st=>{if(mine.has(st))cur.score++;}); }); const aff=[...byChap.values()].sort((a,b)=>b.score-a.score).slice(0,3); if(aff.length) frame.push({kind:"frame",key:`frame_affine_${seed.key}`,title:"Capitoli affini · DNA lessicale",text:aff.map(x=>`${bmDiscRefLabel(x.bookId,x.chapter,"")} (${x.score} stem condivisi)`).join(" · "),why:"stilometria/affinita lessicale locale on-demand",weight:67,frameAction:"constellation",bookId:seed.bookId,chapter:seed.chapter,verse:seed.verse}); } }catch(_e){}
   bmPersonalBacklinkSources(ref).forEach(src => personal.push({
     kind: "personal", privateLocalOnly: true, key: `personal_${src.id}`,
     title: src.title, text: src.text,
@@ -55293,7 +55387,7 @@ function bmDiscFrameResults(data, seed) {
   return { frame, personal };
 }
 async function bmDiscCompute(seed, onPartial, ampliamenti = []) {
-  const cacheKey = [seed && (seed.key || seed.query || seed.title || seed.ref || ""), seed && seed.type || "",
+  const cacheKey = [seed && (seed.key || seed.query || seed.title || seed.ref || ""), seed && seed.type || "", seed&&seed.kind||"", seed&&seed.idx||"", seed&&seed.siKind||"", seed&&seed.bi||"", seed&&seed.ci||"", seed&&seed.whyTarget?JSON.stringify(seed.whyTarget):"",
     bmKnowledgeVersionKey(), [...(ampliamenti || [])].sort().join(",")].join("|");
   const cached = bmLruGet(bmDiscResultsLru, cacheKey);
   if (cached && !cached.studioLoading && !cached.deepLoading && !cached.extraLoading) {
@@ -55326,6 +55420,7 @@ async function bmDiscCompute(seed, onPartial, ampliamenti = []) {
   const finalResults = { ...withDeep, extra, extraLoading: false };
   // LRU max 8: rientro istantaneo fra tab/livelli, mai risultati vuoti
   // in caricamento e mai oltre invalidazione moduli (versionKey in chiave).
+  try{ const sess=bmStudySession(); sess.discoveries=[...(finalResults.deep||[])].sort((a,b)=>(b.vie||1)-(a.vie||1)||b.weight-a.weight).slice(0,12).map(c=>({title:c.title,why:c.why,vie:c.vie||1,bookId:c.bookId,chapter:c.chapter,verse:c.verse})); sess.terms=[...new Set([...(sess.terms||[]),...((finalResults.expression||[]).flatMap(c=>bmAssistantTokens(c.why||"").slice(0,2)))])].slice(0,12); }catch(_e){}
   bmLruSet(bmDiscResultsLru, cacheKey, finalResults, 8);
   return finalResults;
 }
@@ -55735,7 +55830,7 @@ function renderBmDiscernimento() {
       ${s.fontiOpen ? fonti : ""}
       ${s.cambiaOpen ? `<div class="bm-disc-cambia">
         <input id="bmDiscSeedInput" type="text" autocomplete="off" placeholder="Versetto, parola, voce, H2617/G5485, re, tribù o catena" value="${escapeHtml(s.cambiaQuery)}" aria-label="Cambia seme Discernimento">
-        <div class="bm-disc-actions" role="group" aria-label="Tipo di seme">${[["auto","Automatico"],["verse","Versetto"],["expression","Espressione"],["insight","Voce Studio"],["strong","Strong / Radice"],["entity","Re / Tribù / Catena"]].map(([id,label]) => `<button type="button" class="bm-assistant-action${(s.cambiaType || "auto") === id ? " is-active" : ""}" data-disc-act="cambia-type" data-disc-group="${escapeHtml(id)}" aria-pressed="${(s.cambiaType || "auto") === id}">${label}</button>`).join("")}</div>
+        <div class="bm-disc-actions" role="group" aria-label="Tipo di seme">${[["auto","Automatico"],["verse","Versetto"],["expression","Espressione"],["insight","Voce Studio"],["strong","Strong / Radice"],["entity","Re / Tribù / Luogo / Catena"]].map(([id,label]) => `<button type="button" class="bm-assistant-action${(s.cambiaType || "auto") === id ? " is-active" : ""}" data-disc-act="cambia-type" data-disc-group="${escapeHtml(id)}" aria-pressed="${(s.cambiaType || "auto") === id}">${label}</button>`).join("")}</div>
         <div class="bm-disc-actions"><button type="button" class="bm-assistant-action" data-disc-act="cambia-submit">Usa questo seme</button><button type="button" class="bm-assistant-action" data-disc-act="cambia-close">Annulla</button></div>
         <div class="bm-disc-origin">Il tipo di seme lo dichiari tu: riferimento, espressione nella bi12 o voce Studio (Perspicacia/Tutta la Scrittura). Automatico riconosce i riferimenti col parser canonico.</div>
       </div>` : ""}
@@ -55849,7 +55944,7 @@ async function bmDiscSubmitSeed() {
     const native = bmNativeEngineSources(q, bmAnalyzeQuery(q), null);
     const label = native.length ? native[0].title : q;
     await openBmDiscernimento({
-      seed: { type: "expression", query: q, text: q, title: label, ref: `«${q}»`, origin: s.cambiaType === "entity" ? "entita' canonica scelta da te · motori locali" : "codice Strong/radice scelto da te · lessico locale" },
+      seed: { type: s.cambiaType === "entity" ? "entity" : "strong", query: q, text: q, title: label, ref: `«${q}»`, origin: s.cambiaType === "entity" ? "entita canonica scelta da te · motori locali" : "codice Strong/radice scelto da te · lessico locale" },
       preserve: true,
       notice: native.length ? `Seme locale riconosciuto: ${native.map(x => x.title).join(" · ")}. Collegamenti solo locali, bi12 esclusiva.` : "Seme dichiarato: cerco in bi12 e Studio locali, senza inventare radici o entita'."
     });
@@ -55863,9 +55958,10 @@ async function bmDiscSubmitSeed() {
       : first.endChapter
         ? `Intervallo tra capitoli ${bmDiscRefLabel(first.bookId, first.chapter, first.displayVSpec)}: il seme è un versetto, parto dal primo (${bmDiscRefLabel(first.bookId, first.chapter, first.vSpec)}).`
         : (first.vSpec && /[-,]/.test(first.vSpec) ? `Intervallo ${bmDiscRefLabel(first.bookId, first.chapter, first.vSpec)}: il seme è un versetto, parto dal primo.` : "");
+    const nums=bmDiscVerseNumbers(first.vSpec); const pericope = !first.endChapter && nums.length>=2 && nums.length<=5;
     await openBmDiscernimento({
-      seed: bmDiscSeedFromRef({ ...first, verse: bmDiscVerseNumbers(first.vSpec)[0] || 1 }, "scelto da te"),
-      preserve: true, notice
+      seed: pericope ? {...bmDiscSeedFromRef({ ...first, verse: nums[0] }, "pericope scelta da te"), type:"pericope", vSpec:first.vSpec, query:`${bmDiscRefLabel(first.bookId,first.chapter,first.vSpec)}`} : bmDiscSeedFromRef({ ...first, verse: nums[0] || 1 }, "scelto da te"),
+      preserve: true, notice: pericope ? `Pericope ${bmDiscRefLabel(first.bookId,first.chapter,first.vSpec)}: seme multi-versetto dichiarato.` : notice
     });
   } else {
     const notice = first && !first.vSpec ? "Hai indicato un capitolo: lo tratto come espressione da cercare nella bi12, non come versetto seme."
