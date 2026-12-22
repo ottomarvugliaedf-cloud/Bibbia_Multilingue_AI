@@ -45187,7 +45187,7 @@ function bmContextRefKey(r) {
 function bmContextStudyKey(s) {
   return [s.kind, s.idx ?? "", s.siKind || "", s.bi ?? "", s.ci ?? "", bmAssistantNorm(s.title || "")].join("|");
 }
-/* Pertinenza generale del percorso . Principio unico per le tre
+/* Pertinenza generale del percorso. Principio unico per le tre
    viste: Chat BM risponde e propone tappe pertinenti, Dialogo confronta,
    Discernimento approfondisce oltre Chat; scoperte e confronti rientrano
    nel contesto condiviso e migliorano le altre viste, sempre per scelta
@@ -45294,7 +45294,7 @@ function bmContextMergeCandidates(list) {
 }
 
 function bmContextMergeContiguous(refs) {
-  // Accorpamento tappe contigue stessa pericope : 2Sa 7:12 + 7:13
+  // Accorpamento tappe contigue stessa pericope: 2Sa 7:12 + 7:13
   // diventa una tappa 7:12-13, senza perdere provenienza ne' punteggio.
   const sorted = bmContextSortRefs(refs || []);
   const out = [];
@@ -45360,7 +45360,7 @@ function bmContextSelectRefs(candidates, intent, limit = 12) {
       if (best && (best.strong || best.score >= threshold * 0.8) && selected.length < limit) pick(best);
     }
   }
-  // Accorpamento prima del taglio finale : si seleziona un pool
+  // Accorpamento prima del taglio finale: si seleziona un pool
   // limit+4, i contigui si fondono e gli slot liberati vanno ad altri
   // libri; il taglio a limit avviene dopo la fusione, mai prima.
   const poolLimit = limit; // contigui gia accorpati prima del taglio
@@ -45450,7 +45450,7 @@ async function bmContextAnchorCandidates(data, intent) {
     // successive: un percorso comincia dove il tema nasce, non dove capita.
     const headPosting = data.stemPostings.get(bmContextStem(intent.concepts[0]));
     if (headPosting && headPosting.length) {
-      // Centralita' canonica : la prima occorrenza diventa ancora
+      // Centralita' canonica: la prima occorrenza diventa ancora
       // originaria solo con un segnale indipendente: almeno 2 riferimenti
       // entranti da libri successivi, oppure citata in almeno 2 unita'
       // Studio pertinenti distinte. Un uso secolare precoce (il regno di
@@ -45472,10 +45472,15 @@ async function bmContextAnchorCandidates(data, intent) {
           const paras = String(e.body || "").split(/\n\s*\n/)
             .filter(x => !(typeof bmAssistantIsNonDiscursive === "function" && bmAssistantIsNonDiscursive(x))).slice(0, 3);
           for (const para of paras) {
-            if (typeof bmDiscRefSegments !== "function") break;
+            if (typeof bmDiscRefSegments !== "function"
+              || typeof bmDiscSegmentTargets !== "function") break;
             for (const r of bmDiscRefSegments(para)) {
-              const nums = typeof bmDiscVerseNumbers === "function" ? bmDiscVerseNumbers(r.vSpec) : [r.verse || 1];
-              for (const v of nums) insightCitedKeys.add(`${r.bookId}_${r.chapter}_${v}`);
+              // Espansione canonica del segmento: un intervallo tra
+              // capitoli (Genesi 1:26-2:3) e un capitolo intero
+              // (vSpec vuota) citano tutti i versetti target installati,
+              // non solo i numeri del primo capitolo.
+              for (const [ch, v] of bmDiscSegmentTargets(r, data.byKey, false))
+                insightCitedKeys.add(`${r.bookId}_${ch}_${v}`);
             }
           }
         }
@@ -45613,7 +45618,7 @@ async function bmContextRecoverAnchors(contextId, intent) {
 }
 
 async function bmAssistantPathAnchorSources(query, topic, token) {
-  // Ancore locali verificate per domande di percorso/origine :
+  // Ancore locali verificate per domande di percorso/origine:
   // recuperate in locale (indice Discernimento, bi12 esclusiva) PRIMA
   // dell'unica chiamata online, cosi' origine e tappe entrano tra gli
   // estratti [F] della stessa chiamata. Nessuna semina automatica:
@@ -45841,7 +45846,7 @@ function bmContextChoiceHtml(view) {
   const headline = bmContextHeadline(c);
   const wrapClass = view === "dialogue" ? "bm-dialogue-notice" : "bm-disc-why-banner";
   if (!c.pending[view]) {
-    // Applicato : una sola riga scorribile, azioni fisse a destra.
+    // Applicato: una sola riga scorribile, azioni fisse a destra.
     // Niente banner permanente a piu' righe sopra testi/risultati: era lui
     // a schiacciare Dialogo/Discernimento dopo la scelta. Tappe/voci,
     // picks ①②, Metti, -> Chat BM e chiusura restano toccabili subito.
@@ -45861,7 +45866,7 @@ function bmContextChoiceHtml(view) {
   }
   const d = bmDialogueState(), disc = bmDiscState();
   // In altra vista (es. Scrittura del Giorno) il riferimento e' l'ultima
-  // lettura, non il versetto sotto gli occhi: etichetta onesta .
+  // lettura, non il versetto sotto gli occhi: etichetta onesta.
   const readingLabel = (typeof currentViewContext !== "undefined" && currentViewContext && currentViewContext.type !== "bible")
     ? `Ultima lettura: ${escapeHtml(bmContextRefLabel(bmDialogueCurrentRef()))}`
     : `Versetto in lettura: ${escapeHtml(bmContextRefLabel(bmDialogueCurrentRef()))}`;
@@ -46010,7 +46015,7 @@ function bmContextFromDiscernimento() {
   const prev = bmContextCurrent();
   const theme = seed.type === "verse" ? "" : String(seed.query || seed.title || seed.text || "").trim();
   const intent = bmContextIntent(prev ? prev.query : "", (prev && prev.topic) || theme);
-  // Arricchimento reciproco dichiarato : le scoperte di
+  // Arricchimento reciproco dichiarato: le scoperte di
   // Discernimento (diretti, espressione, Studio, espansione profonda)
   // rientrano nel contesto e migliorano Chat e Dialogo, sommate al
   // percorso precedente e riselezionate per pertinenza. Solo bi12 e
@@ -46055,7 +46060,7 @@ function bmContextFromDialogue() {
   const d = bmDialogueState();
   const prev = bmContextCurrent();
   const intent = bmContextIntent(prev ? prev.query : "", prev ? prev.topic : "");
-  // Arricchimento reciproco dichiarato : i testi confrontati e le
+  // Arricchimento reciproco dichiarato: i testi confrontati e le
   // citazioni che contengono (e la sintesi del confronto) rientrano nel
   // contesto e migliorano Chat e Discernimento, sommati al percorso
   // precedente e riselezionati per pertinenza.
@@ -48291,7 +48296,7 @@ function bmAssistantFilterRelevant(results, query, dfStats = null) {
   return { kept, suppressed: list.length - kept.length };
 }
 function bmAssistantExcerptAround(text, tokens, max = 560, phraseVariants = null) {
-  // Estratto BM: apparato illustrativo fuori ; la lettura nativa
+  // Estratto BM: apparato illustrativo fuori; la lettura nativa
   // dell'opera non passa di qui e resta integrale.
   const discursive = typeof bmAssistantDiscursiveText === "function" ? bmAssistantDiscursiveText(String(text || "")) : String(text || "");
   const clean = stripTagsToPlainText(discursive).replace(/\s+/g, " ").trim();
@@ -48889,7 +48894,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
   return { available: true, results: bmAssistantDiverseTop(merged, 12, r => r.bookId, 4), bi12Isolated, bi12Bridges, editionUsed, diag: { editions: diagEditions }, dfStats: primaryDfStats, requestedEditionMissing: (explicitEd.mode === "specific" || explicitEd.mode === "only_bi12") && !preferredAvailable };
 }
 
-/* Pulizia strutturale contenuti Studio , solo in RAM e solo nel
+/* Pulizia strutturale contenuti Studio, solo in RAM e solo nel
    canale ricerca/sintesi BM e Discernimento: didascalie e apparato
    illustrativo restano intatti nella lettura nativa Perspicacia/Tutta
    la Scrittura e in IndexedDB (nessun reimport), ma sono marcati
@@ -48937,7 +48942,7 @@ function bmAssistantDiscursiveText(text) {
   return kept.join("\n\n");
 }
 function bmYieldGate(budgetMs = 8) {
-  // Yield a tempo reale : il contatore fisso cedeva troppo presto
+  // Yield a tempo reale: il contatore fisso cedeva troppo presto
   // su telefoni veloci e troppo tardi su quelli lenti. L'orologio si
   // interroga ogni 64 giri; chi chiama mantiene token e guardie proprie.
   let last = performance.now(), count = 0;
@@ -49063,7 +49068,7 @@ function bmIsPrivateSource(source) {
     || /appunto|preferito|backlink personale|solo locale/i.test(String(source.label || ""));
 }
 function bmSanitizeSourcesForOnline(sources) {
-  // Privacy firewall unico : tutto cio' che e' personale viene
+  // Privacy firewall unico: tutto cio' che e' personale viene
   // scartato fisicamente prima di costruire qualunque payload online.
   return (Array.isArray(sources) ? sources : []).filter(x => x
     && !x.isMissingModule && !x.isEmptyModule && !bmIsPrivateSource(x));
@@ -49106,9 +49111,20 @@ function bmGraphCanonKeys(raw, data) {
   // versetto <= 0 scartato in ogni forma, mai snodi fantasma nel grafo.
   if (/^\d+_\d+_\d+$/.test(str)) return /_0$/.test(str) ? [] : [str];
   if (raw && typeof raw === "object" && raw.bookId) {
-    const v = (raw.verse !== undefined && raw.verse !== null)
-      ? Number(raw.verse) : (parseInt(String(raw.vSpec || "1"), 10) || 0);
-    if (v < 1 || !(Number(raw.chapter) >= 1)) return [];
+    if (!(Number(raw.chapter) >= 1)) return [];
+    // Stessa espansione della forma stringa: intervallo, intervallo tra
+    // capitoli e capitolo intero danno tutti i versetti target; un
+    // oggetto col solo versetto resta quel versetto.
+    if (raw.endChapter || raw.vSpec !== undefined) {
+      const seg = { bookId: Number(raw.bookId), chapter: Number(raw.chapter),
+        vSpec: String(raw.vSpec || ""), endChapter: Number(raw.endChapter) || 0,
+        endVerse: Number(raw.endVerse) || 0 };
+      return bmDiscSegmentTargets(seg, data && data.byKey, false)
+        .filter(([, verse]) => verse >= 1)
+        .map(([ch, verse]) => bmDiscKey(seg.bookId, ch, verse)).slice(0, 176);
+    }
+    const v = Number(raw.verse);
+    if (!(v >= 1)) return [];
     return [`${Number(raw.bookId)}_${Number(raw.chapter)}_${v}`];
   }
   try {
@@ -49120,7 +49136,9 @@ function bmGraphCanonKeys(raw, data) {
         if (!out.includes(k)) out.push(k);
         if (out.length >= 176) return out;
       }
-      if (!out.length && seg.bookId && seg.chapter) out.push(bmDiscKey(seg.bookId, seg.chapter, 1));
+      // Nessun target installato (capitolo intero senza bi12, intervallo
+      // fuori dai versetti presenti): nessuna chiave, mai un versetto 1
+      // inventato come falso rappresentante del segmento.
     }
     return out;
   } catch (_e) { return []; }
@@ -49987,21 +50005,34 @@ function bmSecondBrainTagSources(query, analysis) {
     return book ? `${book.name} ${r.chapter}:${r.vSpec || r.verse || 1}` : "";
   };
   const mineKeys = new Set(), mineLabels = [];
+  const noteByKey = (typeof bmDiscData !== "undefined" && bmDiscData && bmDiscData.byKey) || null;
   for (const n of mine) {
     if (n.bookId && n.chapter) { const k = refKeyOf(n); if (k && !mineKeys.has(k)) { mineKeys.add(k); mineLabels.push(refLabelOf(n)); } }
     try {
       for (const seg of bmDiscRefSegments(String(n.text || ""))) {
-        const nums = typeof bmDiscVerseNumbers === "function" ? bmDiscVerseNumbers(seg.vSpec) : [];
-        for (const v of (nums.length ? nums : [1])) {
-          const k = refKeyOf({ bookId: seg.bookId, chapter: seg.chapter, verse: v });
-          if (k && !mineKeys.has(k)) { mineKeys.add(k); mineLabels.push(refLabelOf({ bookId: seg.bookId, chapter: seg.chapter, vSpec: seg.vSpec })); }
+        const targets = typeof bmDiscSegmentTargets === "function"
+          ? bmDiscSegmentTargets(seg, noteByKey, false) : [];
+        let added = false;
+        for (const [ch, v] of targets) {
+          const k = refKeyOf({ bookId: seg.bookId, chapter: ch, verse: v });
+          if (k && !mineKeys.has(k)) { mineKeys.add(k); added = true; }
         }
+        if (!targets.length && !String(seg.vSpec || "").trim()) {
+          // Capitolo intero senza bi12 caricata: marcatore di capitolo,
+          // la copertura si valuta sul capitolo, non sul versetto 1.
+          const k = `${Number(seg.bookId)}_${Number(seg.chapter)}_0`;
+          if (!mineKeys.has(k)) { mineKeys.add(k); added = true; }
+        }
+        if (added) mineLabels.push(refLabelOf({ bookId: seg.bookId, chapter: seg.chapter,
+          vSpec: seg.displayVSpec || seg.vSpec }));
       }
     } catch (_e) {}
   }
   const pathRefs = session && Array.isArray(session.refs) ? session.refs : [];
-  const covered = pathRefs.filter(r => mineKeys.has(refKeyOf(r)));
-  const gaps = pathRefs.filter(r => !mineKeys.has(refKeyOf(r)));
+  const isCovered = r => mineKeys.has(refKeyOf(r))
+    || mineKeys.has(`${Number(r.bookId)}_${Number(r.chapter) || 1}_0`);
+  const covered = pathRefs.filter(isCovered);
+  const gaps = pathRefs.filter(r => !isCovered(r));
   const compare = pathRefs.length
     ? `\n\nPassi gia' coperti nei tuoi appunti${tag ? " #" + tag : ""}: ${covered.length ? covered.map(refLabelOf).filter(Boolean).join(" · ") : "nessuno delle tappe in sessione"}${mineLabels.length && !covered.length ? ` (nei tuoi appunti: ${mineLabels.slice(0, 8).join(" · ")})` : ""}.`
       + `\nPassi chiave nelle fonti locali non ancora nei tuoi appunti: ${gaps.length ? gaps.map(refLabelOf).filter(Boolean).join(" · ") : "nessuno: percorso coperto"}.`
@@ -50071,7 +50102,7 @@ async function bmReopenSessionTableFromNotes(noteId) {
   if (typeof openBmAssistantModal === "function") openBmAssistantModal({ focusInput: false });
   const ok = await bmReopenSessionTable(noteId);
   if (!ok) {
-    // Mai muto : se la scheda BM e' davvero aperta il riscontro va
+    // Mai muto: se la scheda BM e' davvero aperta il riscontro va
     // li' (deduplica azzerata, ogni tentativo risponde); con BM spento
     // la scheda non esiste e il riscontro deve essere visibile fuori.
     const msg = "Tavolo non riapribile: nessun seme, percorso o coppia Dialogo salvati in questo appunto, oppure BM e' spento in Funzioni Speciali.";
@@ -50175,21 +50206,31 @@ function bmAssistantParagraphChunks(discursiveText) {
   }
   return chunks.filter(x => x.trim());
 }
-/* Prefiltro grezzo needles normalizzate (senza accenti) cercate
+/* Prefiltro grezzo: needles normalizzate (senza accenti) cercate
    nel testo originale senza normalizzarlo tutto. Le classi accentate
    sono un sovrainsieme dichiarato: un falso positivo passa ai canali
    veri, un falso negativo non deve mai scartare una voce pertinente
-   (Gesu' con accento, traslitterazioni, migliaia 1.000, sigma finale). */
+   (Gesù con accento, Noè/Lòt/Gòg/Dàn, traslitterazioni, migliaia
+   1.000/144.000, sigma finale, greco politonico NFC U+1F00-U+1FFF:
+   spirito, grave, circonflesso e iota sottoscritto, es. χαρὶς,
+   ἀλήθεια, σῶμα). Ogni carattere della needle e' ricondotto alla sua
+   base senza segni combinanti, cosi' anche una needle gia' accentata
+   o politonica aggancia tutte le forme della stessa lettera; nel testo
+   NFD i segni combinanti dopo la base restano assorbiti da \p{M}*. */
 function bmAssistantNeedleRawRegExp(needles) {
   const classes = { a: "aàáâãäåāăą", c: "cçćč", d: "dḏ", e: "eèéêëēĕėęě",
     g: "gǧ", h: "hḥḫ", i: "iìíîïīĭįı", l: "lł", n: "nñń", o: "oòóôõöøōŏő",
     r: "rŕř", s: "sšṣ", t: "tṭ", u: "uùúûüūŭůűų", y: "yýÿ", z: "zẓ", "σ": "σς",
-    "α": "αά", "ε": "εέ", "η": "ηή", "ι": "ιίϊΐ", "ο": "οό", "υ": "υύϋΰ", "ω": "ωώ" };
+    "α": "ΆΑάαἀἁἂἃἄἅἆἇἈἉἊἋἌἍἎἏὰάᾀᾁᾂᾃᾄᾅᾆᾇᾈᾉᾊᾋᾌᾍᾎᾏᾰᾱᾲᾳᾴᾶᾷᾸᾹᾺΆᾼ", "ε": "ΈΕέεἐἑἒἓἔἕἘἙἚἛἜἝὲέῈΈ", "η": "ΉΗήηἠἡἢἣἤἥἦἧἨἩἪἫἬἭἮἯὴήᾐᾑᾒᾓᾔᾕᾖᾗᾘᾙᾚᾛᾜᾝᾞᾟῂῃῄῆῇῊΉῌ",
+    "ι": "ΊΐΙΪίιϊἰἱἲἳἴἵἶἷἸἹἺἻἼἽἾἿὶίιῐῑῒΐῖῗῘῙῚΊ", "ο": "ΌΟοόὀὁὂὃὄὅὈὉὊὋὌὍὸόῸΌ", "υ": "ΎΥΫΰυϋύὐὑὒὓὔὕὖὗὙὛὝὟὺύῠῡῢΰῦῧῨῩῪΎ",
+    "ω": "ΏΩωώὠὡὢὣὤὥὦὧὨὩὪὫὬὭὮὯὼώᾠᾡᾢᾣᾤᾥᾦᾧᾨᾩᾪᾫᾬᾭᾮᾯῲῳῴῶῷῺΏῼ", "ρ": "ΡρῤῥῬ" };
   const esc = ch => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const parts = (needles || []).filter(n => n && n.length >= 3).map(needle => {
     const chars = [...String(needle)];
     return chars.map((ch, i) => {
-      const cls = classes[ch];
+      const base = ch.normalize("NFD").replace(/\p{M}/gu, "")
+        .replace(/ς/g, "σ").toLowerCase();
+      const cls = classes[base];
       const core = cls ? `[${cls}]` : esc(ch);
       if (i >= chars.length - 1) return core + "\\p{M}*";
       return core + (/\d/.test(ch) && /\d/.test(chars[i + 1]) ? "\\.?" : "\\p{M}*");
@@ -50197,7 +50238,7 @@ function bmAssistantNeedleRawRegExp(needles) {
   });
   return parts.length ? new RegExp(parts.join("|"), "iu") : null;
 }
-/* Canali Studio in RAM con cache pigra per voce : testo discorsivo,
+/* Canali Studio in RAM con cache pigra per voce: testo discorsivo,
    paragrafi normalizzati e conteggio citazioni si calcolano una volta per
    voce candidata e restano in memoria; IndexedDB non viene toccato. */
 function bmAssistantStudyChannels(cacheObj, rawText, tokens, phraseNorm, dfStats, defaultBookId = null, intent = "") {
@@ -50228,7 +50269,7 @@ function bmAssistantStudyChannels(cacheObj, rawText, tokens, phraseNorm, dfStats
     if (sc > paraScore) { paraScore = sc; bestParaIdx = pi; }
     if (sc > 0) relevantCitations += (cache.paraCitationCounts && cache.paraCitationCounts[pi]) || 0;
   });
-  // Co-citazione corretta : premiate solo le citazioni nei
+  // Co-citazione corretta: premiate solo le citazioni nei
   // paragrafi pertinenti alla domanda, divise per log1p(citazioni totali
   // della voce): una voce-contenitore gigante non vince piu' per la sola
   // lunghezza, una voce dedicata con tappe pertinenti resta premiata.
@@ -50272,7 +50313,7 @@ function bmAssistantIntentWeights(intent) {
   // (titolo+paragrafo vs co-citazione normalizzata, vedi StudyChannels).
   if (intent === "path_origin" || intent === "doctrinal_thematic") return { title: 2.8, para: 1.0, cocit: 0.30 };
   if (intent === "verse_exegesis") return { title: 2.4, para: 1.0, cocit: 0.35 };
-  // Pesi per intento : titolo/esponente pesa di piu' per nomi,
+  // Pesi per intento: titolo/esponente pesa di piu' per nomi,
   // luoghi e lessico; il paragrafo denso per temi e profezia.
   if (intent === "lexical_strong") return { title: 3.0, para: 0.75, cocit: 0.30 };
   if (intent === "person_event_chrono" || intent === "geography") return { title: 2.8, para: 0.85, cocit: 0.30 };
@@ -50357,7 +50398,7 @@ async function bmRetrieveInsight(query, token, limit = 5, bookBoostId = 0, inten
       if (titleNorm.includes(needle) || bodyNorm.includes(needle)) { mayMatch = true; break; }
     }
     if (!mayMatch) continue;
-    // Doppio canale : ranking e pertinenza solo sul testo discorsivo;
+    // Doppio canale: ranking e pertinenza solo sul testo discorsivo;
     // la didascalia resta nella lettura nativa, non qui.
     if (!bmInsightBmNormCache.channels) bmInsightBmNormCache.channels = new Array(data.entries.length);
     const chanCache = bmInsightBmNormCache.channels[i] || (bmInsightBmNormCache.channels[i] = {});
@@ -50381,7 +50422,7 @@ async function bmRetrieveInsight(query, token, limit = 5, bookBoostId = 0, inten
       nativeTier = titleNorm.includes(contentPhrase) ? 2 : 1;
       matchedInfo.matched = [...new Set([...matchedInfo.matched, ...tokens])];
     }
-    // Micro tie-breaker : il libro di contesto dichiarato nella
+    // Micro tie-breaker: il libro di contesto dichiarato nella
     // domanda vale +15, non piu' 180 che schiacciava titolo e paragrafo.
     const bookMentionBoost = (activeBookNorm && (` ${discNorm} `.includes(` ${activeBookNorm} `) || (activeBookAbbr && ` ${discNorm} `.includes(` ${activeBookAbbr} `)))) ? 15 : 0;
     const weights = bmAssistantIntentWeights(intent);
@@ -52669,7 +52710,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
     actions: r.isFreeNote && r.id ? [bmAssistantActionButton("Apri appunto", "open_note", { id: r.id })] : r.bookId ? [bmAssistantActionButton("Apri", "open_ref", r)] : [bmAssistantActionButton("Apri Appunti", "open_notes", {})]
   }));
 
-  // 13. Motori nativi residenti : morfologia, genealogia,
+  // 13. Motori nativi residenti: morfologia, genealogia,
   // metrologia, catene curate/personali, Scrittura del Giorno e
   // backlink personali O(1). Solo locale; i personali sono marcati
   // privateLocalOnly e il firewall li esclude da ogni payload online.
@@ -54111,7 +54152,7 @@ function bmDialogueSaveScrolls() {
   });
 }
 function bmDialogueCommonTerms(a, b, analysis) {
-  // Termini comuni a IDF piu' alto : parole reali condivise fra i
+  // Termini comuni a IDF piu' alto: parole reali condivise fra i
   // due lati, gia' filtrate da stopwords e termini generici nell'analisi;
   // mai stem esposti. IDF dalla bi12 locale se l'indice e' caricato
   // (df = versetti con lo stem); parole assenti dalla bi12 escluse,
@@ -55199,7 +55240,7 @@ async function bmDialogueHandleClick(ev) {
   const idx = Number(btn.getAttribute("data-side") || 0);
   const side = d.sides[idx];
   if (act === "swap" || act === "swap-sync") {
-    // Un solo ramo di scambio : swap e swap-sync sono lo stesso
+    // Un solo ramo di scambio: swap e swap-sync sono lo stesso
     // gesto; Sync si attiva da Lenti, non da un secondo ramo duplicato.
     bmDialogueSaveScrolls();
     d.sides = [d.sides[1], d.sides[0]];
@@ -55627,7 +55668,7 @@ async function bmDiscBuildStudyIndexNow(data) {
   if (data.studyBuilt) return;
   data.studyByVerse.clear(); // retry dopo fallimento a metà: mai hit duplicati
   const addParagraph = (unit, text, defaultBookId) => {
-    // Doppio canale : didascalie/apparato fuori dall'indice Studio
+    // Doppio canale: didascalie/apparato fuori dall'indice Studio
     // di Discernimento; restano nella lettura nativa dell'opera.
     if (typeof bmAssistantIsNonDiscursive === "function" && bmAssistantIsNonDiscursive(text)) return;
     const refs = [];
@@ -55727,14 +55768,22 @@ async function bmDiscStrongAttestedVerses(codes) {
           const m = verseKey.match(/^(\d+)_(\d+)_(\d+)$/);
           if (!m) continue;
           hit.total++;
-          if (hit.refs.length < 80) hit.refs.push({
+          hit.refs.push({
             bookId: Number(m[1]), chapter: Number(m[2]), verse: Number(m[3]),
             vSpec: m[3], surface: tok[0] || "", lemma: tok[1] || "", gloss: tok[4] || "",
             corpus: lang === "gr" ? "MorphGNT" : "MorphHB"
           });
         }
       }
+      // Ordinamento canonico su TUTTI gli incontri prima del taglio:
+      // un corpus importato non ordinato non deve far vincere i primi
+      // 80 incontrati; l'etichetta «prime 80 schede in ordine canonico»
+      // resta veritiera. Deduplica per versetto (stesso codice nei due
+      // corpora) prima del taglio, cache con sole schede dichiarate.
       hit.refs.sort((a, b) => a.bookId - b.bookId || a.chapter - b.chapter || a.verse - b.verse);
+      hit.refs = hit.refs.filter((r, i, arr) => i === 0
+        || r.bookId !== arr[i - 1].bookId || r.chapter !== arr[i - 1].chapter
+        || r.verse !== arr[i - 1].verse).slice(0, 80);
       bmDiscStrongAttestedCache.map.set(code, hit);
     }
     out.total += hit.total;
@@ -56955,12 +57004,12 @@ async function bmDiscDeepResults(data, seed, groups) {
       if (seen.has(c.key)) { excludedKeys.add(c.key); continue; }
       const old = map.get(c.key);
       if (old) {
-        // Convergenza da snodi indipendenti premiata dal 2° snodo .
+        // Convergenza da snodi indipendenti premiata dal 2° snodo.
         old.vie = (old.vie || 1) + 1; old.weight += 12; old.sourcesSet = old.sourcesSet || new Set([old.source]); old.sourcesSet.add(c.source); old.vieIndipendenti = old.sourcesSet.size;
         if (!old.why.includes(pivot.title)) old.why += ` · raggiunto anche via ${pivot.title} (${old.vie} vie indipendenti, convergenza premiata)`;
         continue;
       }
-      // Smorzamento hub : un nodo con moltissimi riferimenti
+      // Smorzamento hub: un nodo con moltissimi riferimenti
       // entranti e' raggiunto da ovunque; penalita' logaritmica sul
       // grado entrante, dichiarata nel Perche' quando pesa davvero.
       const inDeg = graph ? (graph.degrees.get(c.key) || { inDegree: 0 }).inDegree : (data.incoming && data.incoming.get(c.key) || []).length;
@@ -56979,7 +57028,7 @@ async function bmDiscDeepResults(data, seed, groups) {
   return { cards, meta: { pivots: pivots.length, excluded: excludedKeys.size, shown: cards.length } };
 }
 async function bmDiscFrameResults(data, seed) {
-  // Gruppo Cornice & Memoria personale : motori nativi residenti
+  // Gruppo Cornice & Memoria personale: motori nativi residenti
   // agganciati al seme versetto, tutto locale e dichiarato. I personali
   // sono marcati privateLocalOnly e non entrano mai in payload online.
   const frame = [], personal = [];
@@ -57482,7 +57531,7 @@ function bmDiscDeepHtml(r) {
   if (r.deepLoading) return `<section class="bm-disc-group" aria-label="Espansione profonda"><div class="bm-disc-group-head"><div><div class="bm-disc-group-title">Espansione profonda · secondo salto</div><div class="bm-disc-group-sub">Oltre percorso e primi gruppi: seguo gli snodi piu' forti in riferimenti, note, Perspicacia e Tutta la Scrittura…</div></div><span class="bm-disc-count">…</span></div></section>`;
   const m = r.deepMeta || { pivots: 0, excluded: 0 };
   const sub = `Schede nuove oltre percorso e primi gruppi, da ${m.pivots} ${m.pivots === 1 ? "snodo forte" : "snodi forti"} (diretti, espressione, Studio)${m.excluded ? ` · ${m.excluded} gia' mostrate o nel percorso escluse` : ""} · solo fonti locali verificate, percorso nel Perché`;
-  // Indici sempre riferiti all'array reale r.deep : il filtro
+  // Indici sempre riferiti all'array reale r.deep: il filtro
   // convergenti non deve aprire la scheda sbagliata.
   const deepEntries = (r.deep || []).map((c, i) => [c, i])
     .filter(([c]) => s.deepFilter !== "convergent" || (c.vie || 1) >= 2);
