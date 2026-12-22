@@ -53349,18 +53349,24 @@ const bmDialogueInsightNormCache = { entries: null, norms: [] };
 const bmDialogueSiCatalogCache = { data: null, catalog: [] };
 function bmDialogueDailyKeyFromQuery(query) {
   // Data Scrittura del Giorno: oggi/ieri/domani, 22/12, 22-12, 22 dicembre.
-  const norm = bmAssistantNorm(query);
+  // r197: il match numerico [/-] va sulla query ORIGINALE, perche'
+  // bmAssistantNorm sostituisce / e - con spazi e lo rendeva impossibile.
+  // Giorno/mese validati sul calendario reale (29/02 bisestile ammesso,
+  // 31/02 e 31/04 rifiutati puliti con "", mai accettati in silenzio).
+  const raw = String(query || "");
+  const norm = bmAssistantNorm(raw);
   const dayKeyOf = d => `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   if (/\boggi\b/.test(norm)) return dayKeyOf(new Date());
   if (/\bieri\b/.test(norm)) { const d = new Date(); d.setDate(d.getDate() - 1); return dayKeyOf(d); }
   if (/\bdomani\b/.test(norm)) { const d = new Date(); d.setDate(d.getDate() + 1); return dayKeyOf(d); }
+  const daysInMonth = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const validKey = (day, month) => day >= 1 && month >= 1 && month <= 12 && day <= daysInMonth[month - 1]
+    ? `${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}` : "";
   const months = { gennaio:1, febbraio:2, marzo:3, aprile:4, maggio:5, giugno:6, luglio:7, agosto:8, settembre:9, ottobre:10, novembre:11, dicembre:12 };
   let m = norm.match(/\b(\d{1,2})\s+(gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\b/);
-  if (m && Number(m[1]) >= 1 && Number(m[1]) <= 31)
-    return `${String(months[m[2]]).padStart(2, "0")}-${String(Number(m[1])).padStart(2, "0")}`;
-  m = norm.match(/\b(\d{1,2})[/-](\d{1,2})\b/);
-  if (m && Number(m[1]) >= 1 && Number(m[1]) <= 31 && Number(m[2]) >= 1 && Number(m[2]) <= 12)
-    return `${String(Number(m[2])).padStart(2, "0")}-${String(Number(m[1])).padStart(2, "0")}`;
+  if (m) return validKey(Number(m[1]), months[m[2]]);
+  m = raw.match(/\b(\d{1,2})[/-](\d{1,2})\b/);
+  if (m) return validKey(Number(m[1]), Number(m[2]));
   return "";
 }
 function bmDialogueKindLabel(kind) { if(kind==="study_doc")return "Documento Studio"; if(kind==="daily")return "Scrittura del Giorno";
@@ -54477,6 +54483,9 @@ async function bmDialogueSuggestions(kind, query) {
       return hit ? { items: [itemOf(hit)], message: "" }
         : { items: [], message: "Questo giorno non risulta nell'archivio Scrittura del Giorno sul telefono." };
     }
+    if (/\b\d{1,2}[/-]\d{1,2}\b/.test(q)
+      || /\b\d{1,2}\s+(gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)\b/.test(bmAssistantNorm(q)))
+      return { items: [], message: "Data non valida: controlla giorno e mese (es. 22/12, 22-12, 22 dicembre, oggi)." };
     if (!q) {
       const todayKey = bmDialogueDailyKeyFromQuery("oggi");
       const ranked = days.map(([dayKey, e]) => {
@@ -55590,6 +55599,18 @@ function bmDiscPericopeVerses(seed) {
   const vs = seed && Array.isArray(seed.pericopeVerses) ? seed.pericopeVerses.map(Number).filter(v => v >= 1) : [];
   return vs.length >= 2 && vs.length <= 5 ? [...new Set(vs)].sort((a, b) => a - b) : [];
 }
+function bmDiscCardInsidePericope(card, seed, pericope) {
+  // r197: auto-collegamento interno vero solo se TUTTI i versetti della
+  // scheda stanno nella pericope seme (stesso libro/capitolo); una scheda
+  // a intervallo che sfora fuori resta un collegamento reale.
+  if (!card || card.kind !== "bi12" || !seed || !pericope || !pericope.length) return false;
+  if (Number(card.bookId) !== Number(seed.bookId) || Number(card.chapter) !== Number(seed.chapter)) return false;
+  if (card.endChapter && Number(card.endChapter) !== Number(seed.chapter)) return false;
+  if (!String(card.vSpec || "").trim()) return false; // capitolo intero: piu' ampio della pericope
+  const nums = bmDiscVerseNumbers(card.vSpec);
+  const verses = nums.length ? nums : [Number(card.verse)];
+  return verses.length > 0 && verses.every(v => pericope.includes(Number(v)));
+}
 let bmDiscStrongAttestedCache = { key: "", map: new Map() };
 async function bmDiscStrongAttestedVerses(codes) {
   // Versetti attestati MorphGNT/MorphHB per codice Strong: scansione
@@ -55671,8 +55692,18 @@ async function bmDiscResolveNativeSeed(seed) {
       || (resolved && (resolved.gloss || resolved.def)) || "";
     const lemma = (lemmaEntry && lemmaEntry.lemma) || (resolved && (resolved.lemma || resolved.orig))
       || (dictHits[0] && dictHits[0].entry.orig) || "";
-    seed.expressionQuery = italianWords[0] || "";
-    seed.studyQuery = italianWords[0] || cleanEntity;
+    // r197: codici presenti solo in BM_*_MORPH_RAW (nessuna resa in
+    // PRO_STRONG_DICT): fallback nativo = primo lemma italiano pieno
+    // (>=4 lettere, non stopword/generico) della glossa locale, dichiarato
+    // nel testo seme. Espressione/Studio/Amplia non restano vuote e non
+    // cercano mai la stringa del codice nella bi12.
+    const glossWord = italianWords.length ? ""
+      : (bmAssistantNorm(String(gloss || "").replace(/[,;/()]/g, " ")).split(" ")
+        .filter(w => w.length >= 4
+          && !(typeof BM_ASSISTANT_STOPWORDS !== "undefined" && BM_ASSISTANT_STOPWORDS.has(w))
+          && !["azione", "continuativa", "passato", "presente"].includes(w))[0] || "");
+    seed.expressionQuery = italianWords[0] || glossWord;
+    seed.studyQuery = italianWords[0] || glossWord || cleanEntity;
     seed.title = codes.length ? `${codes.join(" · ")}${lemma ? " · " + lemma : ""}` : q;
     seed.ref = `Strong/Radice «${q}»`;
     const attested = await bmDiscStrongAttestedVerses(codes);
@@ -55683,7 +55714,7 @@ async function bmDiscResolveNativeSeed(seed) {
     if (lemma || gloss || italianWords.length) seed.nativeFrameCards.push({
       kind: "frame", key: `frame_strong_${codes.join("_") || bmAssistantNorm(q)}`,
       title: `Lessico Strong · ${seed.title}`,
-      text: `${gloss}${italianWords.length ? ` Resa italiana nella bi12: ${italianWords.join(", ")}.` : ""}${lemmaEntry && lemmaEntry.note ? " " + lemmaEntry.note : ""}`.trim(),
+      text: `${gloss}${italianWords.length ? ` Resa italiana nella bi12: ${italianWords.join(", ")}.` : glossWord ? ` Espressione/Studio/Amplia cercano «${glossWord}» dalla glossa locale.` : ""}${lemmaEntry && lemmaEntry.note ? " " + lemmaEntry.note : ""}`.trim(),
       why: "glossa italiana reale da PRO_STRONG_DICT/lemma466 locale, nessuna invenzione",
       weight: 78, frameAction: "morphology",
       morphLang: codes.some(c => c.startsWith("G")) ? "gr" : "he",
@@ -55692,10 +55723,13 @@ async function bmDiscResolveNativeSeed(seed) {
     seed.text = [
       lemma ? `Lemma: ${lemma}.` : "",
       gloss ? `Glossa italiana: ${gloss}` : "",
-      italianWords.length ? `Resa bi12: ${italianWords.join(", ")} (Espressione e Studio cercano questa parola, mai il codice).` : "",
+      italianWords.length ? `Resa bi12: ${italianWords.join(", ")} (Espressione e Studio cercano questa parola, mai il codice).`
+        : glossWord ? `Nessuna resa bi12 in PRO_STRONG_DICT per questo codice: Espressione, Studio e Amplia cercano «${glossWord}», primo lemma italiano pieno della glossa locale dichiarata sopra, mai il codice.` : "",
       attested.corpora.length
         ? `Versetti attestati ${attested.corpora.join("/")} nei Diretti: ${attested.total}${attested.total > attested.refs.length ? ` (prime ${attested.refs.length} schede in ordine canonico)` : ""}.`
-        : "Corpora MorphGNT/MorphHB non importati su questo telefono: versetti attestati non disponibili, dichiarato; restano glossa ed Espressione sulla resa italiana."
+        : seed.expressionQuery
+          ? "Corpora MorphGNT/MorphHB non importati su questo telefono: versetti attestati non disponibili, dichiarato; restano glossa ed Espressione sulla parola italiana dichiarata sopra."
+          : "Corpora MorphGNT/MorphHB non importati su questo telefono e nessuna parola italiana cercabile nella glossa locale: versetti attestati ed Espressione/Amplia dichiarati vuoti, nessuna invenzione."
     ].filter(Boolean).join(" ") || `Nessuna radice locale trovata per «${q}»: dichiarato, nessuna glossa inventata.`;
     if (!codes.length) seed.missing = `Codice Strong/radice «${q}» non riconosciuto nei lessici locali: dichiarato, nessuna sostituzione.`;
     return seed;
@@ -55792,6 +55826,9 @@ function bmDiscMergeCard(map, card) {
   if (!card) return;
   const old = map.get(card.key);
   if (!old) { map.set(card.key, card); return; }
+  // r197: documento Studio di libro/capitolo: prima occorrenza intatta,
+  // mai +4 ripetuto ne' suffissi via-pericope accumulati nel Perche'.
+  if (old.kind === "doc" || card.kind === "doc") return;
   old.weight = Math.max(old.weight, card.weight) + 4;
   if (String(card.vSpec).length > String(old.vSpec).length) {
     old.vSpec = card.vSpec; old.title = card.title;
@@ -55838,12 +55875,16 @@ function bmDiscDirectResults(data, seed) {
   if (seed.type !== "verse") return [];
   const pericope = bmDiscPericopeVerses(seed);
   if (pericope.length) {
-    // Unione vera sui versetti dell'intervallo, esclusi i versetti seme.
-    for (const v of pericope) {
+    // Unione vera sui versetti PRESENTI dell'intervallo (r197: un versetto
+    // omesso/assente in bi12 non blocca ne' alimenta i gruppi), esclusi i
+    // versetti seme; documenti Studio una volta sola, senza suffisso via.
+    const presentVerses = pericope.filter(v => !data.byKey
+      || data.byKey.has(bmDiscKey(seed.bookId, seed.chapter, v)));
+    for (const v of presentVerses) {
       const sub = { ...seed, verse: v, vSpec: String(v), key: bmDiscKey(seed.bookId, seed.chapter, v), pericopeVerses: null, ref: bmDiscRefLabel(seed.bookId, seed.chapter, String(v)) };
       for (const card of bmDiscDirectResults(data, sub)) {
-        if (card.kind === "bi12" && Number(card.bookId) === Number(seed.bookId)
-          && Number(card.chapter) === Number(seed.chapter) && pericope.includes(Number(card.verse))) continue;
+        if (bmDiscCardInsidePericope(card, seed, pericope)) continue;
+        if (card.kind === "doc") { if (!map.has(card.key)) map.set(card.key, card); continue; }
         bmDiscMergeCard(map, { ...card, why: `${card.why} · via ${sub.ref} della pericope ${seed.ref}` });
       }
     }
@@ -55979,6 +56020,8 @@ function bmDiscExpressionResults(data, seed) {
   if (!data.verses.length) return [];
   let seedRow = seed && seed.type === "verse" ? data.byKey.get(seed.key) : null;
   const pericopeVerses = bmDiscPericopeVerses(seed);
+  if (!seedRow && pericopeVerses.length)
+    seedRow = pericopeVerses.map(v => data.byKey.get(bmDiscKey(seed.bookId, seed.chapter, v))).find(Boolean) || null;
   if (seedRow && pericopeVerses.length) {
     // Espressione sulla pericope intera: token/stem/testo di tutti i
     // versetti dell'intervallo, candidati interni esclusi sotto.
@@ -56098,11 +56141,16 @@ async function bmDiscStudyResults(data, seed) {
   if (!seed) return [];
   const pericopeVerses = bmDiscPericopeVerses(seed);
   if (seed.type === "verse" && pericopeVerses.length) {
-    // Studio unito su tutti i versetti della pericope, deduplicato.
-    for (const v of pericopeVerses) {
+    // Studio unito sui versetti presenti della pericope, deduplicato;
+    // r197: le co-citazioni verso gli altri versetti seme sono escluse
+    // come nei Diretti (niente auto-co-citazioni interne).
+    const presentVerses = pericopeVerses.filter(v => !data.byKey
+      || data.byKey.has(bmDiscKey(seed.bookId, seed.chapter, v)));
+    for (const v of presentVerses) {
       const sub = { ...seed, verse: v, vSpec: String(v), key: bmDiscKey(seed.bookId, seed.chapter, v),
         pericopeVerses: null, ref: bmDiscRefLabel(seed.bookId, seed.chapter, String(v)) };
       for (const card of await bmDiscStudyResults(data, sub)) {
+        if (bmDiscCardInsidePericope(card, seed, pericopeVerses)) continue;
         if (card.kind === "bi12") bmDiscMergeCard(map, { ...card, why: `${card.why} · via ${sub.ref} della pericope ${seed.ref}` });
         else if (!map.has(card.key)) map.set(card.key, card);
         else if (card.weight > map.get(card.key).weight) map.set(card.key, card);
@@ -56472,37 +56520,80 @@ async function bmDiscExtraSection(seed, editionId) {
       .catch(() => { xrefsReadOk = false; return null; });
     if (xrefsRaw !== null && (typeof xrefsRaw !== "object" || Array.isArray(xrefsRaw))) xrefsReadOk = false;
     const xrefs = xrefsRaw && typeof xrefsRaw === "object" && !Array.isArray(xrefsRaw) ? xrefsRaw : {};
-    const mappedKey = bmDiscKey(mapped.bookId, mapped.chapter, mapped.verse);
+    // r197: pericope = unione vera dei marginali/entranti di TUTTI i
+    // versetti mappati dell'intervallo (come dichiara il manuale §15.6),
+    // deduplicata con provenienza per versetto; interni alla pericope
+    // esclusi. Seme singolo: comportamento invariato sul solo versetto.
+    const pericope = bmDiscPericopeVerses(seed);
+    const mappedVerses = pericope.length ? bmDiscVerseNumbers(mapped.vSpec).filter(v => v >= 1) : [];
+    const targetVerses = mappedVerses.length ? mappedVerses : [mapped.verse];
+    const targetKeys = new Set(targetVerses.map(v => bmDiscKey(mapped.bookId, mapped.chapter, v)));
     const seedChapter = getOfflineChapterObjFast(bible, mapped.bookId, mapped.chapter);
-    const marginalGroups = seedChapter && seedChapter.marginal ? (seedChapter.marginal[String(mapped.verse)] || seedChapter.marginal[mapped.verse] || []) : [];
-    const marginalRefs = [];
-    for (const g of Array.isArray(marginalGroups) ? marginalGroups : []) for (const r of (g && g.refs) || []) marginalRefs.push(r);
+    const marginalByVerse = new Map();
+    for (const v of targetVerses) {
+      const groups = seedChapter && seedChapter.marginal
+        ? (seedChapter.marginal[String(v)] || seedChapter.marginal[v] || []) : [];
+      const refs = [];
+      for (const g of Array.isArray(groups) ? groups : []) for (const r of (g && g.refs) || []) refs.push(r);
+      marginalByVerse.set(v, refs);
+    }
+    const marginalRefs = [...marginalByVerse.values()].flat();
     const incoming = await bmDiscExtraIncoming(meta, xrefs, bible, xrefsReadOk);
-    const anchors = new Set([
-      ...(incoming.get(mappedKey) || []),
-      ...(incoming.get(bmDiscKey(mapped.bookId, mapped.chapter, 0)) || [])
-    ]);
+    const anchorProvenance = new Map();
+    for (const v of targetVerses)
+      for (const anchor of incoming.get(bmDiscKey(mapped.bookId, mapped.chapter, v)) || []) {
+        if (!anchorProvenance.has(anchor)) anchorProvenance.set(anchor, []);
+        anchorProvenance.get(anchor).push(v);
+      }
+    for (const anchor of incoming.get(bmDiscKey(mapped.bookId, mapped.chapter, 0)) || [])
+      if (!anchorProvenance.has(anchor)) anchorProvenance.set(anchor, []);
+    const anchors = new Set(anchorProvenance.keys());
     if (Object.keys(xrefs).length || marginalRefs.length || anchors.size || incoming.size) {
-      const seen = new Set();
-      const addRefCard = (parsed, why, weight) => {
+      const seen = new Map();
+      const addRefCard = (parsed, why, weight, provenance = "") => {
         const dedup = `${parsed.bookId}_${parsed.chapter}_${parsed.displayVSpec || parsed.vSpec || ""}`;
-        if (seen.has(dedup)) return;
+        const old = seen.get(dedup);
+        if (old) {
+          if (provenance && !old.why.includes(provenance)) old.why += ` · anche ${provenance}`;
+          return;
+        }
         const hit = bmDiscEditionVerseText(bible, parsed.bookId, parsed.chapter, parsed.displayVSpec || parsed.vSpec);
         if (!hit) return;
-        seen.add(dedup);
-        section.groups.refs.push(bmDiscExtraCard(meta, parsed, hit.text,
-          `${why}${hit.missing.length ? ` · assenti in questa edizione: ${hit.missing.join(", ")}` : ""}`, weight));
+        const card = bmDiscExtraCard(meta, parsed, hit.text,
+          `${why}${hit.missing.length ? ` · assenti in questa edizione: ${hit.missing.join(", ")}` : ""}`, weight);
+        seen.set(dedup, card);
+        section.groups.refs.push(card);
       };
-      for (const raw of [...(xrefs[mappedKey] || []), ...marginalRefs]) {
-        for (const seg of bmDiscRefSegments(raw, null, meta.langCode)) {
-          if (!bmDiscRefContains(seg, mapped)) addRefCard(seg, `riferimento marginale proprio di ${meta.badge} dal seme`, 92);
+      const pointsAtSeed = seg => {
+        if (Number(seg.bookId) !== Number(mapped.bookId) || Number(seg.chapter) !== Number(mapped.chapter)) return false;
+        const nums = bmDiscVerseNumbers(seg.vSpec);
+        return nums.length
+          ? nums.every(v => targetVerses.includes(Number(v)))
+          : targetVerses.some(v => bmDiscRefContains(seg, { ...mapped, verse: v }));
+      };
+      for (const v of targetVerses) {
+        const fromLabel = bmDiscRefLabel(mapped.bookId, mapped.chapter, String(v));
+        const provenance = pericope.length ? `da ${fromLabel} della pericope ${seed.ref}` : "";
+        for (const raw of [...(xrefs[bmDiscKey(mapped.bookId, mapped.chapter, v)] || []), ...(marginalByVerse.get(v) || [])]) {
+          for (const seg of bmDiscRefSegments(raw, null, meta.langCode)) {
+            if (!pointsAtSeed(seg)) addRefCard(seg,
+              pericope.length
+                ? `riferimento marginale proprio di ${meta.badge} ${provenance}`
+                : `riferimento marginale proprio di ${meta.badge} dal seme`, 92, provenance);
+          }
         }
       }
       for (const anchor of anchors) {
-        if (anchor === mappedKey) continue;
+        if (targetKeys.has(anchor)) continue;
         const m = anchor.match(/^(\d+)_(\d+)_(\d+)$/);
-        if (m) addRefCard({ bookId: +m[1], chapter: +m[2], verse: +m[3], vSpec: m[3] },
-          `riferimento entrante in ${meta.badge}: il suo marginale punta al seme`, 88);
+        if (!m) continue;
+        const pointed = anchorProvenance.get(anchor) || [];
+        const provenance = pericope.length && pointed.length
+          ? `punta a ${pointed.map(v => bmDiscRefLabel(mapped.bookId, mapped.chapter, String(v))).join(", ")} della pericope ${seed.ref}` : "";
+        addRefCard({ bookId: +m[1], chapter: +m[2], verse: +m[3], vSpec: m[3] },
+          pericope.length
+            ? `riferimento entrante in ${meta.badge}: il suo marginale ${provenance || "punta al capitolo del seme"}`
+            : `riferimento entrante in ${meta.badge}: il suo marginale punta al seme`, 88, provenance);
       }
       section.groups.refs.sort((a, b) => b.weight - a.weight || String(a.title).localeCompare(String(b.title), "it"));
     } else {
@@ -56670,7 +56761,12 @@ async function bmDiscDeepResults(data, seed, groups) {
   const seen = new Set();
   const markSeed = sd => {
     if (!sd) return;
-    if (sd.type === "verse") seen.add(bmDiscKey(sd.bookId, sd.chapter, sd.verse));
+    if (sd.type === "verse") {
+      seen.add(bmDiscKey(sd.bookId, sd.chapter, sd.verse));
+      // r197: anche i versetti 2..5 della pericope sono seme, mai
+      // riproposti come schede nuove del secondo salto.
+      for (const v of bmDiscPericopeVerses(sd)) seen.add(bmDiscKey(sd.bookId, sd.chapter, v));
+    }
     else if (sd.kind === "insight") seen.add(`ins_${sd.idx}`);
     else if (sd.kind === "si") seen.add(`si_${sd.siKind}_${sd.bi}_${sd.ci}`);
   };
@@ -56947,6 +57043,7 @@ function bmDiscSeedFromRef(ref, origin = "") {
 }
 async function bmDiscResolveSeed(seed) {
   const data = await bmDiscLoadData();
+  if (seed) seed.partialNotice = "";
   if (seed && seed.type === "verse") {
     seed.key = bmDiscKey(seed.bookId, seed.chapter, seed.verse);
     const pericope = bmDiscPericopeVerses(seed);
@@ -56960,9 +57057,17 @@ async function bmDiscResolveSeed(seed) {
         return { verse: v, text: row ? row.text : "" };
       });
       const present = seed.pericopeTexts.filter(x => x.text);
+      const absent = pericope.filter(v => !seed.pericopeTexts.find(x => x.verse === v && x.text));
       seed.text = present.map(x => `${x.verse} ${x.text}`).join("\n");
-      seed.missing = present.length === pericope.length ? ""
-        : `bi12 italiana assente o parziale su ${pericope.filter(v => !seed.pericopeTexts.find(x => x.verse === v && x.text)).join(", ")} della pericope ${seed.ref}: nessuna citazione inventata, gruppi dai versetti presenti dichiarati.`;
+      // r197: missing solo quando NON resta nessun versetto presente;
+      // con presenti + assenti (es. versetto omesso TR) avviso parziale
+      // separato, testo dei presenti visibile e gruppi dai presenti
+      // (Cornice/Profonda non piu' bloccate da seed.missing).
+      seed.partialNotice = present.length && absent.length
+        ? `Pericope parziale nella bi12 italiana: versetto/i ${absent.join(", ")} assente/i o omesso/i in ${seed.ref}; mostro e collego solo i versetti presenti, nessuna citazione inventata.`
+        : "";
+      seed.missing = present.length ? ""
+        : `bi12 italiana assente o parziale su tutta la pericope ${seed.ref} (versetti ${pericope.join(", ")}): nessuna citazione inventata.`;
     } else {
       delete seed.pericopeVerses; delete seed.pericopeTexts;
       seed.ref = bmDiscRefLabel(seed.bookId, seed.chapter, String(seed.verse));
@@ -57379,6 +57484,7 @@ function renderBmDiscernimento() {
         <button type="button" class="bm-assistant-action bm-disc-cambia-btn" data-disc-act="cambia">Cambia</button>
       </div>
       <div class="bm-disc-seed-text">${escapeHtml(seed ? (seed.missing || seed.text || "Parti da un versetto, una parola o una voce di studio.") : "Parti da un versetto: vedrai collegamenti diretti, stessa espressione bi12 e studio, ciascuno con il perché.")}</div>
+      ${seed && seed.partialNotice ? `<div class="bm-disc-origin" role="status">⚠ ${escapeHtml(seed.partialNotice)}</div>` : ""}
       ${seed && seed.choices && seed.choices.length ? `<div class="bm-disc-actions" role="group" aria-label="Scegli rinvio Perspicacia">${seed.choices.map((c, i) => `<button type="button" class="bm-assistant-action" data-disc-act="cambia-choice" data-disc-idx="${i}">${escapeHtml(c.title)}</button>`).join("")}</div>` : ""}
       <div class="bm-disc-origin">${seed && seed.origin ? `Da ${escapeHtml(seed.origin)} · ` : ""}${(s.ampliamenti || []).length ? "Base bi12 prima, ampliamenti separati sotto." : s.whyExtraEditionId ? "Base bi12 prima; edizione sotto verificata solo per il collegamento." : "Solo bi12 italiana, come hai scelto."}</div>
       ${s.fontiOpen ? fonti : ""}
@@ -57676,11 +57782,17 @@ async function bmDiscHandleClick(ev) {
   else if (act === "memory" && card) {
     const deck = getMemoryDeck();
     const id = `${card.bookId}_${card.chapter}_${card.verse || 1}`;
-    if (!deck.some(c => c.id === id)) {
-      deck.unshift({ id, bookId: card.bookId, chapter: card.chapter, vSpec: String(card.verse || 1), ref: card.title, text: card.text || "", source: "discernimento", rep: 0, interval: 0, ef: 2.5, due: "", lastReview: "", lapses: 0 });
+    const existed = deck.some(c => c.id === id);
+    const hasText = Boolean(String(card.text || "").trim());
+    if (!existed && hasText) {
+      deck.unshift({ id, bookId: card.bookId, chapter: card.chapter, vSpec: String(card.verse || 1), ref: card.title, text: card.text, source: "discernimento", rep: 0, interval: 0, ef: 2.5, due: "", lastReview: "", lapses: 0 });
       saveMemoryDeck(deck);
     }
-    s.notice = `«${card.title}» nella Palestra SM-2 (aggiunto su tua scelta, solo locale).`;
+    s.notice = !hasText
+      ? `«${card.title}» senza testo bi12: non aggiunto alla Palestra SM-2 (mai carte vuote).`
+      : existed
+        ? `«${card.title}» e' gia' nella Palestra SM-2.`
+        : `«${card.title}» nella Palestra SM-2 (aggiunto su tua scelta, solo locale).`;
     renderBmDiscernimento();
   }
   else if (act === "path-chain" || act === "path-note" || act === "path-constellation" || act === "path-memory") {
@@ -57698,15 +57810,23 @@ async function bmDiscHandleClick(ev) {
       suspendBmAssistantForNative();
       await openVerseConstellationModal(seedRef.bookId, seedRef.chapter, seedRef.verse || 1, "gb:bi12");
     } else if (act === "path-memory") {
-      const deck = getMemoryDeck(); const seen = new Set(deck.map(c => c.id)); let added = 0;
+      const deck = getMemoryDeck(); const seen = new Set(deck.map(c => c.id));
+      let added = 0, empty = 0;
       uniqueRefs.slice(0, 6).forEach(r => {
         const id = `${r.bookId}_${r.chapter}_${r.verse || 1}`;
-        if (seen.has(id)) return; seen.add(id); added++;
-        if (!String(r.text || "").trim()) return; // mai carte SM-2 vuote
+        if (seen.has(id)) return;
+        // r197: testo vuoto controllato PRIMA di seen/added: la notifica
+        // dichiara solo carte SM-2 davvero inserite (mai carte vuote).
+        if (!String(r.text || "").trim()) { empty++; return; }
+        seen.add(id); added++;
         deck.unshift({ id, bookId: r.bookId, chapter: r.chapter, vSpec: String(r.verse || 1), ref: r.title || bmDiscRefLabel(r.bookId, r.chapter, String(r.verse || 1)), text: r.text, source: "discernimento", rep: 0, interval: 0, ef: 2.5, due: "", lastReview: "", lapses: 0 });
       });
       saveMemoryDeck(deck);
-      s.notice = added ? `Aggiunti ${added} versetti del percorso alla Palestra SM-2.` : "Versetti del percorso gia' nella Palestra SM-2.";
+      s.notice = added
+        ? `Aggiunti ${added} versetti del percorso alla Palestra SM-2.${empty ? ` ${empty} senza testo bi12 non aggiunti (mai carte vuote).` : ""}`
+        : empty
+          ? `Nessun versetto aggiunto alla Palestra SM-2: ${empty} senza testo bi12 (mai carte vuote).`
+          : "Versetti del percorso gia' nella Palestra SM-2.";
       renderBmDiscernimento();
     } else if (act === "path-chain") {
       if (uniqueRefs.length < 2) { s.notice = "Servono almeno due tappe nel percorso per salvarlo come Catena."; renderBmDiscernimento(); }
