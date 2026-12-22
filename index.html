@@ -8024,6 +8024,7 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-text { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:11px 12px; font-size:var(--font-size-verse,16px); line-height:1.58; white-space:pre-wrap; overflow-wrap:anywhere; }
     .bm-dialogue-text u.bm-dialogue-common { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; text-decoration-color:currentColor; }
     .bm-dialogue-text u.bm-dialogue-bridge { text-decoration:underline dotted; text-decoration-thickness:2px; text-underline-offset:3px; }
+    .bm-dialogue-roots-legend { flex-shrink:0; padding:5px 12px; font-size:12px; line-height:1.45; color:var(--text-muted); border-top:1px dashed var(--border-color); overflow-wrap:anywhere; }
     .bm-dialogue-text u.bm-dialogue-diff-top { text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; text-decoration-color:#f5b942; }
     .bm-dialogue-text u.bm-dialogue-diff-bottom { text-decoration:underline dashed; text-decoration-thickness:2px; text-underline-offset:3px; text-decoration-color:var(--primary-light); }
     .bm-dialogue-text u.bm-dialogue-diff-sub { text-decoration:underline double; text-decoration-thickness:2px; text-underline-offset:3px; text-decoration-color:#e879f9; background:rgba(232,121,249,0.14); border-radius:3px; }
@@ -49075,20 +49076,20 @@ function bmKnowledgeGraph(data) {
     if (!canonCache.has(k)) canonCache.set(k, bmGraphCanonKeys(raw, data));
     return canonCache.get(k);
   };
-  const addEdge = (fromRaw, toRaw, type, weight, source) => {
+  const addEdge = (fromRaw, toRaw, type, weight, source, detail) => {
     for (const from of canon(fromRaw).slice(0, 12)) {
       for (const to of canon(toRaw)) {
         if (!from || !to || from === to) continue;
         const ek = `${from}>${to}|${type.replace(/_(in|out)$/, "")}`;
         if (edgeSeen.has(ek)) continue;
         edgeSeen.add(ek);
-        const edge = { from, to, type, weight: weight || 1, source: source || type, detail: "" };
+        const edge = { from, to, type, weight: weight || 1, source: source || type, detail: detail || "" };
         if (!adjOut.has(from)) adjOut.set(from, []);
         if (!adjIn.has(to)) adjIn.set(to, []);
         adjOut.get(from).push(edge); adjIn.get(to).push(edge);
         const d = deg(to); d.inDegree++;
         if (Number(from.split("_")[0]) > Number(to.split("_")[0])) d.forwardInDegree++;
-        if (["marginal_in","chain_link","marginal_out"].includes(type)) d.curatedInDegree++;
+        if (["marginal_in","chain_link","marginal_out","prophecy_link","hermeneutic_link","chiasm_link"].includes(type)) d.curatedInDegree++;
         deg(from).outDegree++;
       }
     }
@@ -49108,6 +49109,55 @@ function bmKnowledgeGraph(data) {
       if (Array.isArray(refs)) refs.forEach(to => addEdge(key, typeof to === "string" ? to : (to && to.key), type, type === "xref_out" ? 0.6 : 1, type));
     }
   }
+  // r192: le tre collezioni curate entrano nel grafo governante come archi
+  // tipizzati canonici in entrambi i sensi (prima edgesOut inventava un
+  // nodo "prophecy" fuori da shortestPath/centralita'). Ogni riferimento
+  // composto si ancora al primo versetto e la pericope si collega in
+  // catena consecutiva: nessun prodotto cartesiano che gonfi i gradi,
+  // deduplica per coppia/tipo in addEdge, nessun doppio conteggio.
+  const addCurated = (fromRaw, toRaw, type, weight, source, detail) => {
+    const fromKeys = canon(fromRaw), toKeys = canon(toRaw);
+    if (!fromKeys.length || !toKeys.length) return;
+    const chain = keys => { for (let i = 1; i < keys.length; i++) {
+      const a = keys[i - 1].split("_").map(Number), b = keys[i].split("_").map(Number);
+      if (a[0] !== b[0] || a[1] !== b[1] || b[2] - a[2] !== 1) continue;
+      addEdge(keys[i - 1], keys[i], type, weight, source, detail);
+      addEdge(keys[i], keys[i - 1], type, weight, source, detail);
+    } };
+    chain(fromKeys); chain(toKeys);
+    addEdge(fromKeys[0], toKeys[0], type, weight, source, detail);
+    addEdge(toKeys[0], fromKeys[0], type, weight, source, detail);
+  };
+  try {
+    for (const pr of (typeof CORE_MESSIANIC_PROPHECIES !== "undefined" ? CORE_MESSIANIC_PROPHECIES : [])) {
+      const otRef = typeof getBook === "function" && getBook(pr.b) ? `${getBook(pr.b).name} ${pr.c}${pr.v ? ":" + pr.v : ""}` : "";
+      if (!otRef) continue;
+      for (const ntRef of pr.nt || [])
+        addCurated(otRef, ntRef, "prophecy_link", 1.2, "Profezie Messianiche",
+          `profezia messianica (${pr.cat || "Messia"}): ${pr.desc || ""}`);
+    }
+  } catch (_e) {}
+  try {
+    for (const h of (typeof BM_HERMENEUTIC_TYPES !== "undefined" ? BM_HERMENEUTIC_TYPES : []))
+      addCurated(h.otRef, h.ntRef, "hermeneutic_link", 1.1, "Ermeneutica",
+        `tipo/antitipo ermeneutico «${h.title}»${h.proofRef ? " · prova " + h.proofRef : ""}`);
+  } catch (_e) {}
+  try {
+    for (const ch of (typeof BM_BIBLICAL_CHIASMS !== "undefined" ? BM_BIBLICAL_CHIASMS : [])) {
+      const steps = ch.steps || [];
+      const detail = `chiasmo «${ch.title}»`;
+      const byLvl = new Map();
+      for (const st of steps) {
+        if (!byLvl.has(st.lvl)) byLvl.set(st.lvl, []);
+        byLvl.get(st.lvl).push(st);
+      }
+      for (const pair of byLvl.values())
+        if (pair.length === 2) addCurated(pair[0].ref, pair[1].ref, "chiasm_link", 1.1, "Chiasmi", `${detail}: simmetrici ${pair[0].code}/${pair[1].code}`);
+      const pivot = steps.find(st => st.pivot);
+      if (pivot) for (const st of steps)
+        if (st !== pivot) addCurated(st.ref, pivot.ref, "chiasm_link", 1, "Chiasmi", `${detail}: fulcro ${pivot.ref}`);
+    }
+  } catch (_e) {}
   if (data.studyByVerse) for (const [key, hits] of data.studyByVerse)
     for (const h of hits || []) { const d = deg(key); d.inDegree++; d.curatedInDegree++; }
   const strongCache = new Map();
@@ -49128,18 +49178,20 @@ function bmKnowledgeGraph(data) {
       return { ...row, ...deg(key), strongCodes: strongCache.get(key) };
     },
     edgesIn(key) { return (adjIn.get(key) || []).slice(); },
-    edgesOut(key) {
-      const out = (adjOut.get(key) || []).slice();
-      try { (typeof CORE_MESSIANIC_PROPHECIES !== "undefined" ? CORE_MESSIANIC_PROPHECIES : []).forEach(pr => {
-        if (JSON.stringify(pr).includes(key)) out.push({ from: key, to: "prophecy", type: "prophecy_link", weight: 1.2, source: "Profezie Messianiche", detail: pr.desc || "" });
-      }); } catch (_e) {}
-      return out;
+    edgesOut(key) { return (adjOut.get(key) || []).slice(); },
+    edgeLabel(edge) {
+      if (!edge) return "";
+      const labels = { prophecy_link: "profezia messianica", hermeneutic_link: "tipo/antitipo ermeneutico",
+        chiasm_link: "chiasmo", marginal_in: "marginale Studio", marginal_out: "marginale Studio",
+        xref_in: "riferimento importato", xref_out: "riferimento importato",
+        chain_link: "nucleo base", encyclopedia_cite: "citazione Studio" };
+      return labels[edge.type] || edge.source || edge.type || "";
     },
     neighbors(key) {
       const seen = new Map();
       [...this.edgesOut(key), ...this.edgesIn(key)].forEach(e => {
         const other = e.from === key ? e.to : e.from;
-        if (other && other !== "prophecy" && !seen.has(other)) seen.set(other, { key: other, edge: e });
+        if (other && !seen.has(other)) seen.set(other, { key: other, edge: e });
       });
       return [...seen.values()];
     },
@@ -49367,37 +49419,64 @@ function bmPersonalBacklinkSources(ref) {
   return out;
 }
 function bmDialogueSharedRoots(a, b) {
-  // Lente Radici & Strong r190: stem/flessioni italiane diverse collegate
-  // dalla stessa radice originale (Strong + 466 lemmi curati), non solo
-  // parola italiana identica nel dizionario.
+  // Lente Radici & Strong r192: radici certificate MorphGNT/MorphHB nel
+  // versetto (O(1)) e rese italiane dello stesso codice viaggiano insieme:
+  // word resta la superficie originale attestata, italianWord/italianWords
+  // sono le parole bi12 corrispondenti, cosi' i pannelli italiani possono
+  // sottolineare e la legenda dichiara codice e lemma senza rumore.
   const rootsOf = side => {
     const map = new Map();
     if (!side || !side.text) return map;
-    // r191: radici certificate nel versetto (MorphGNT/MorphHB O(1)) prima
-    // di qualunque inferenza dalla resa italiana.
+    const textWords = new Set(bmAssistantNorm(side.text).split(/\s+/).filter(Boolean));
+    const merge = (hit, italianWord) => {
+      if (!hit || !hit.code) return;
+      let cur = map.get(hit.code);
+      if (!cur) {
+        cur = { code: hit.code, word: hit.word || "", orig: hit.orig || "", def: hit.def || "",
+          via: hit.via || "", certified: Boolean(hit.certified), italianWord: "", italianWords: [] };
+        map.set(hit.code, cur);
+      }
+      if (hit.certified && !cur.certified) {
+        cur.certified = true; cur.word = hit.word || cur.word; cur.via = hit.via || cur.via;
+      }
+      if (!cur.orig && hit.orig) cur.orig = hit.orig;
+      if (!cur.def && hit.def) cur.def = hit.def;
+      if (!cur.word && hit.word) cur.word = hit.word;
+      const iw = italianWord ? bmAssistantNorm(italianWord) : "";
+      if (iw && textWords.has(iw) && !cur.italianWords.includes(iw)) cur.italianWords.push(iw);
+      if (!cur.italianWord && cur.italianWords.length) cur.italianWord = cur.italianWords[0];
+      // Glossa certificata presente nella resa bi12: incrocio dichiarato,
+      // solo parole piene (>=5) davvero nel testo, mai inventate.
+      if (cur.certified && cur.def) {
+        for (const gw of bmAssistantNorm(cur.def).split(/\s+/)) {
+          if (gw.length >= 5 && textWords.has(gw) && !cur.italianWords.includes(gw)) cur.italianWords.push(gw);
+        }
+        if (!cur.italianWord && cur.italianWords.length) cur.italianWord = cur.italianWords[0];
+      }
+    };
     if (side.bookId && side.chapter) {
       const verses = (typeof bmAssistantVerseSpecNumbers === "function"
         ? bmAssistantVerseSpecNumbers(side.vSpec || String(side.verse || "")) : null) || [side.verse || 1];
       for (const v of verses.slice(0, 12)) {
-        for (const hit of bmMorphVerseCodesSync(side.bookId, side.chapter, v)) {
-          if (!map.has(hit.code)) map.set(hit.code, { code: hit.code, word: hit.word, orig: hit.orig, def: hit.def, via: hit.via });
-        }
+        for (const hit of bmMorphVerseCodesSync(side.bookId, side.chapter, v))
+          merge({ ...hit, certified: true }, "");
       }
     }
-    for (const hit of bmMorphCodesForText(side.text)) {
-      if (!map.has(hit.code)) map.set(hit.code, { code: hit.code, word: hit.word, orig: hit.orig || "", def: hit.def || "", via: hit.via });
-    }
+    for (const hit of bmMorphCodesForText(side.text)) merge(hit, hit.word);
     // Flessioni: ogni parola risolta al lemma, cosi' rese diverse convergono.
     const words = [...new Set(bmAssistantNorm(side.text).split(/\s+/).filter(w => w.length >= 5))].slice(0, 60);
     for (const w of words) {
       const r = bmMorphResolveItalianWord(w);
-      if (r && r.code && !map.has(r.code)) map.set(r.code, { code: r.code, word: w, orig: r.lemma || r.orig || "", def: r.gloss || r.def || "", via: r.via || "flessione" });
+      if (r && r.code) merge({ code: r.code, word: w, orig: r.lemma || r.orig || "",
+        def: r.gloss || r.def || "", via: r.via || "flessione" }, w);
     }
     return map;
   };
   const ma = rootsOf(a), mb = rootsOf(b);
   return [...ma.values()].filter(x => mb.has(x.code))
-    .map(x => ({ ...x, wordB: mb.get(x.code).word, orig: x.orig || mb.get(x.code).orig }))
+    .map(x => { const y = mb.get(x.code); return { ...x, wordB: y.word, orig: x.orig || y.orig,
+      def: x.def || y.def, certifiedB: y.certified, viaB: y.via,
+      italianWordB: y.italianWord, italianWordsB: y.italianWords }; })
     .slice(0, 8);
 }
 function bmDiscWhyBridgeCards(data, seed, target, groups) {
@@ -49411,10 +49490,11 @@ function bmDiscWhyBridgeCards(data, seed, target, groups) {
     const targetKey = bmDiscKey(target.bookId, target.chapter, target.verse || 1);
     const label = key => { const p = String(key).split("_"); return bmDiscRefLabel(Number(p[0]), Number(p[1]), p[2] || "1"); };
     const bridges = [];
-    const path = seedKey ? graph.shortestPath(seedKey, targetKey, 3) : null;
-    if (path && path.length > 2) {
-      bridges.push({ title: path.slice(1, -1).map(x => label(x.key)).join(" → "),
-        why: `${seed.ref || seed.title || label(seedKey)} → ${path.slice(1, -1).map(x => label(x.key)).join(" → ")} → ${label(targetKey)} (cammino minimo nel grafo, ${path.length - 1} salti)` });
+    const path = seedKey ? graph.shortestPath(seedKey, targetKey, 4) : null;
+    if (path && path.length > 1) {
+      const hops = path.slice(1).map(x => `—[${graph.edgeLabel(x.edge)}]→ ${label(x.key)}`).join(" ");
+      bridges.push({ title: path.slice(1, -1).map(x => label(x.key)).join(" → ") || label(targetKey),
+        why: `${seed.ref || seed.title || label(seedKey)} ${hops} (cammino minimo nel grafo, ${path.length - 1} salti, tipi dichiarati)` });
     }
     if (seedKey) {
       const mine = new Set(graph.neighbors(seedKey).map(x => x.key));
@@ -49422,7 +49502,7 @@ function bmDiscWhyBridgeCards(data, seed, target, groups) {
         .sort((x, y) => graph.centrality(y.key) - graph.centrality(x.key)).slice(0, 3)
         .forEach(x => { if (!bridges.some(b => b.title === label(x.key))) bridges.push({
           title: label(x.key),
-          why: `${seed.ref || seed.title || label(seedKey)} → ${label(x.key)} → ${label(targetKey)} (vicino comune nel grafo, centralita' ${Math.round(graph.centrality(x.key) * 10) / 10})` }); });
+          why: `${seed.ref || seed.title || label(seedKey)} → ${label(x.key)} → ${label(targetKey)} (vicino comune nel grafo via ${graph.edgeLabel(x.edge)}, centralita' ${Math.round(graph.centrality(x.key) * 10) / 10})` }); });
     }
     return bridges.slice(0, 3);
   } catch (_e) { return []; }
@@ -49529,6 +49609,10 @@ let bmMorphPreloadPromise = null;
 async function bmMorphPreloadExternalCorpora() {
   // Carica (una volta) i corpora importati per il lookup O(1); se non
   // importati, getExternalMorphCorpus dichiara assenza senza rete.
+  // Dopo un reset/import i corpora in RAM ripartono da null: la promessa
+  // vecchia non deve congelare il fallback italiano.
+  if (typeof bmMorphExternalCache !== "undefined"
+    && bmMorphExternalCache.gr === null && bmMorphExternalCache.he === null) bmMorphPreloadPromise = null;
   if (bmMorphPreloadPromise) return bmMorphPreloadPromise;
   bmMorphPreloadPromise = (async () => {
     if (typeof getExternalMorphCorpus !== "function") return false;
@@ -53579,10 +53663,22 @@ function bmDialogueTextHtml(side, other, analysis, idx) {
   }
   if (d.highlightMode === "roots") {
     const roots = bmDialogueSharedRoots(side, other);
-    const rootWords = new Set(roots.flatMap(r => [bmAssistantNorm(r.word), bmAssistantNorm(r.wordB)]));
+    // r192: si sottolinea la resa italiana dello stesso codice certificato
+    // (e la superficie originale se il pannello la contiene davvero).
+    const rootWords = new Map();
+    for (const r of roots) {
+      const label = `${r.code}${r.orig ? " " + r.orig : ""}${r.certified || r.certifiedB ? " · radice certificata nel versetto" : ""}`;
+      // Qui a=side sempre: le rese di questo pannello sono italianWords.
+      const mine = [...(r.italianWords || []), r.italianWord, r.word];
+      for (const w of mine) { const nw = bmAssistantNorm(w || ""); if (nw && !rootWords.has(nw)) rootWords.set(nw, label); }
+    }
     if (!rootWords.size) return html;
     return bmDialogueMarkPlainSegments(html, seg => seg.replace(/(<u[^>]*>.*?<\/u>)|([\p{L}][\p{L}\p{N}'’]*)/gu,
-      (mm, marked, word) => marked || (rootWords.has(bmAssistantNorm(word)) ? '<u class="bm-dialogue-bridge">' + word + "</u>" : word)));
+      (mm, marked, word) => {
+        if (marked) return marked;
+        const label = rootWords.get(bmAssistantNorm(word));
+        return label ? `<u class="bm-dialogue-bridge" title="${escapeHtml(label)}">${word}</u>` : word;
+      }));
   }
   const commonStems = new Set((analysis ? analysis.common : []).map(x => x.stem));
   const normSide = bmAssistantNorm(side.text), normOther = bmAssistantNorm(other.text);
@@ -53664,6 +53760,16 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
       ${picker}
     </div>
     <div class="bm-dialogue-text${side.editionId && isRtlBible(side.editionId) ? " bm-rtl" : ""}"${side.editionId && isRtlBible(side.editionId) ? ' dir="rtl"' : ""} data-dialogue-text="${idx}">${bmDialogueTextHtml(side, other, analysis, idx)}</div>
+    ${d.highlightMode === "roots" && other && other.text ? (() => {
+      const roots = bmDialogueSharedRoots(idx ? other : side, idx ? side : other);
+      if (!roots.length) return `<div class="bm-dialogue-roots-legend">Radici condivise: nessuna rilevata fra i due testi.</div>`;
+      const items = roots.map(r => {
+        const iw = idx ? r.italianWordB : r.italianWord;
+        const cert = (idx ? r.certifiedB : r.certified) ? " ✓ certificata" : "";
+        return `${escapeHtml(r.code)} ${escapeHtml(r.orig || (idx ? r.wordB : r.word))}${iw ? ` · qui «${escapeHtml(iw)}»` : ""}${cert}`;
+      }).join(" · ");
+      return `<div class="bm-dialogue-roots-legend" role="note">Radici condivise: ${items}</div>`;
+    })() : ""}
   </section>`;
 }
 function bmDialogueSaveScrolls() {
@@ -54256,7 +54362,7 @@ function bmDialogueLocalSynthesis() {
   ];
   try{ if(typeof computeLcsDiffFlags==="function" && a.kind==="bi12" && b.kind==="bi12"){ const flags=computeLcsDiffFlags(a.text,b.text); const n=Array.isArray(flags)?flags.filter(Boolean).length:0; const wd=bmLcsWordDiff(a.text,b.text); lines.push(`Allineamento LCS locale parola per parola: ${wd.addedCount} aggiunte in [B] (${wd.added.slice(0,8).join(', ')||'—'}), ${wd.omittedCount} omissioni da [A] (${wd.omitted.slice(0,8).join(', ')||'—'})${wd.substitutions.length?`, sostituzioni: ${wd.substitutions.map(x=>x.from+' → '+x.to).join('; ')}`:''}.`); } }catch(_e){}
   const roots = bmDialogueSharedRoots(a, b);
-  if (roots.length) lines.push("Radici originali condivise (Strong locale):\n" + roots.map(r => `• ${r.code} ${r.orig} — sopra «${r.word}», sotto «${r.wordB}»${r.def ? ": " + r.def : ""}`).join("\n"));
+  if (roots.length) lines.push("Radici originali condivise (Strong locale):\n" + roots.map(r => `• ${r.code} ${r.orig} — sopra «${r.italianWord || r.word}», sotto «${r.italianWordB || r.wordB}»${r.certified || r.certifiedB ? " (radice certificata nel versetto MorphGNT/MorphHB)" : ""}${r.def ? ": " + r.def : ""}`).join("\n"));
   try {
     if (typeof computeChapterStylometry === "function" && a.kind === "bi12" && b.kind === "bi12" && (a.wholeChapter || b.wholeChapter)) {
       const sa = computeChapterStylometry([], a.text), sb = computeChapterStylometry([], b.text);
@@ -54698,7 +54804,7 @@ async function bmDialogueHandleClick(ev) {
   else if (act === "sync") { d.syncScroll = !d.syncScroll; renderBmDialogue(); }
   else if (act === "lenses") { d.lensMenuOpen = !d.lensMenuOpen; renderBmDialogue(); }
   else if (act === "swap-sync") { bmDialogueSaveScrolls(); d.sides = [d.sides[1], d.sides[0]]; d.history = [d.history[1], d.history[0]]; d.histIdx = [d.histIdx[1], d.histIdx[0]]; d.scrolls = [d.scrolls[1], d.scrolls[0]]; d.online = ""; d.synthesis = ""; renderBmDialogue(); }
-  else if (act === "roots-to-disc") { const roots = bmDialogueSharedRoots(d.sides[0], d.sides[1]); const terms = roots.map(r => r.word).slice(0, 4); if (terms.length < 1) { d.notice = "Nessuna radice condivisa da seminare in Discernimento."; renderBmDialogue(); } else await openBmDiscernimento({ seed: { type: "expression", query: terms.join(" "), text: terms.join(" "), title: terms.join(" "), ref: `«${terms.join(" ")}»`, origin: "Dialogo 🪞 · radici" }, notice: `Seme da Dialogo 🪞: radici condivise (${roots.map(r => r.code).join(", ")}), scelto da te. Solo locale, bi12 esclusiva.`, preserve: true, keepContextBar: true }); }
+  else if (act === "roots-to-disc") { const roots = bmDialogueSharedRoots(d.sides[0], d.sides[1]); const terms = roots.map(r => r.italianWord || r.italianWordB || r.code).slice(0, 4); if (terms.length < 1) { d.notice = "Nessuna radice condivisa da seminare in Discernimento."; renderBmDialogue(); } else await openBmDiscernimento({ seed: { type: "expression", query: terms.join(" "), text: terms.join(" "), title: terms.join(" "), ref: `«${terms.join(" ")}»`, origin: "Dialogo 🪞 · radici" }, notice: `Seme da Dialogo 🪞: radici condivise (${roots.map(r => r.code).join(", ")}), scelto da te. Solo locale, bi12 esclusiva.`, preserve: true, keepContextBar: true }); }
   else if (act === "roots" || act === "common" || act === "diff") {
     d.highlightMode = d.highlightMode === act ? "off" : act; d.lensMenuOpen = false;
     if (act === "roots" && d.highlightMode === "roots") {
@@ -55398,7 +55504,17 @@ function bmDiscExpressionResults(data, seed) {
     let why = "", weight = 0;
     const phraseValid = content.length >= 2;
     if (exactQuery) { why = `stessa espressione bi12 «${query}»`; weight = 97; }
-    else if (seedRow && typeof bmDialogueSharedRoots==="function" && bmDialogueSharedRoots({text:seedRow.text},{text:row.text}).length) { const rr=bmDialogueSharedRoots({text:seedRow.text},{text:row.text})[0]; why=`stessa radice originale ${rr.code} (${rr.orig||rr.word}) resa diversamente nella bi12`; weight=88; }
+    else if (seedRow && typeof bmDialogueSharedRoots === "function" && (() => {
+      // r192: coordinate versetto a entrambi i lati, cosi' il lookup O(1)
+      // MorphGNT/MorphHB lavora anche in Discernimento, non solo Dialogo.
+      const rr = bmDialogueSharedRoots(
+        { text: seedRow.text, bookId: seedRow.bookId, chapter: seedRow.chapter, verse: seedRow.verse },
+        { text: row.text, bookId: row.bookId, chapter: row.chapter, verse: row.verse })[0];
+      if (!rr) return false;
+      why = `stessa radice originale ${rr.code} (${rr.orig || rr.word})${rr.certified || rr.certifiedB ? " certificata nel versetto" : ""} resa «${rr.italianWord || rr.word}»/«${rr.italianWordB || rr.wordB}» nella bi12`;
+      weight = 88;
+      return true;
+    })()) { /* why/weight gia' dichiarati sopra */ }
     else if (phraseValid) {
       why = `stessa espressione bi12 «${phrase.join(" ")}»`; weight = 72 + phrase.length * 4 + Math.min(12, c.score);
     } else if (bridgeHit) {
@@ -56154,8 +56270,17 @@ async function bmDiscFrameResults(data, seed) {
   return { frame, personal };
 }
 async function bmDiscCompute(seed, onPartial, ampliamenti = []) {
+  // r192: corpora MorphGNT/MorphHB precaricati (una tantum, riprovabile
+  // dopo import) prima di Espressione/Perché e della chiave cache, come
+  // gia' in Chat/Dialogo: il fallback italiano non si congela mai.
+  if (typeof bmMorphPreloadExternalCorpora === "function")
+    await bmMorphPreloadExternalCorpora().catch(() => false);
   const cacheKey = [seed && (seed.key || seed.query || seed.title || seed.ref || ""), seed && seed.type || "", seed&&seed.kind||"", seed&&seed.idx||"", seed&&seed.siKind||"", seed&&seed.bi||"", seed&&seed.ci||"", seed&&seed.whyTarget?JSON.stringify(seed.whyTarget):"",
-    bmKnowledgeVersionKey(), [...(ampliamenti || [])].sort().join(",")].join("|");
+    bmKnowledgeVersionKey(), [...(ampliamenti || [])].sort().join(","),
+    // Stato corpora morfologici nella chiave: risultati calcolati col
+    // fallback italiano non si riusano dopo preload/import certificato.
+    (typeof bmMorphExternalCache !== "undefined"
+      ? `morph:${(bmMorphExternalCache.gr && bmMorphExternalCache.gr.updated) || 0}/${(bmMorphExternalCache.he && bmMorphExternalCache.he.updated) || 0}` : "morph:?")].join("|");
   const cached = bmLruGet(bmDiscResultsLru, cacheKey);
   if (cached && !cached.studioLoading && !cached.deepLoading && !cached.extraLoading) {
     if (typeof onPartial === "function") onPartial(cached);
@@ -56571,10 +56696,16 @@ function renderBmDiscernimento() {
       ? `<div>Ponte di 2º salto: <b>SÌ</b> — ${bridges.map(b => escapeHtml(b.why)).join(" · ")}</div>`
       : `<div>Ponte di 2º salto: <b>${loading ? "in caricamento…" : "NO"}</b></div>`;
     const rootsLine = (() => {
-      const seedText = seed && seed.text ? seed.text : "";
       const targetCard = direct || expr || deep;
-      const roots = seedText && targetCard && targetCard.text ? bmDialogueSharedRoots({ text: seedText }, { text: targetCard.text }) : [];
-      return `<div>Radice originale condivisa: <b>${roots.length ? "SÌ" : "NO"}</b>${roots.length ? " — " + roots.map(x => `${escapeHtml(x.code)} ${escapeHtml(x.orig)}`).join(", ") : ""}</div>`;
+      const byKey = (typeof bmDiscData !== "undefined" && bmDiscData && bmDiscData.byKey) || null;
+      const seedRow = seed && seed.bookId && byKey ? byKey.get(bmDiscKey(seed.bookId, seed.chapter, seed.verse || 1)) : null;
+      const targetRow = target && target.bookId && byKey ? byKey.get(bmDiscKey(target.bookId, target.chapter, target.verse || 1)) : null;
+      const seedSide = { text: (seed && seed.text) || (seedRow && seedRow.text) || "",
+        bookId: seed && seed.bookId, chapter: seed && seed.chapter, verse: seed && seed.verse, vSpec: seed && seed.vSpec };
+      const targetSide = { text: (targetCard && targetCard.text) || (targetRow && targetRow.text) || "",
+        bookId: target && target.bookId, chapter: target && target.chapter, verse: target && target.verse, vSpec: target && target.vSpec };
+      const roots = seedSide.text && targetSide.text ? bmDialogueSharedRoots(seedSide, targetSide) : [];
+      return `<div>Radice originale condivisa: <b>${roots.length ? "SÌ" : "NO"}</b>${roots.length ? " — " + roots.map(x => `${escapeHtml(x.code)} ${escapeHtml(x.orig)}${x.certified || x.certifiedB ? " (certificata nel versetto)" : ""}${x.italianWord || x.italianWordB ? ` · «${escapeHtml(x.italianWord || "")}»/«${escapeHtml(x.italianWordB || "")}»` : ""}`).join(", ") : ""}</div>`;
     })();
     return `<div class="bm-disc-why-banner" role="status"><b>Perché sono collegati?</b>${prov}${line("Diretto", direct)}${line("Stessa espressione bi12", expr)}${rootsLine}${line("Studio", studio, r.studioLoading)}${bridgeLine}${line("Espansione profonda (2º salto)", deep, r.deepLoading)}${target.editionId && target.editionId !== "gb:bi12" ? line((s.ampliamenti || []).includes(target.editionId) ? "Ampliamento scelto" : "Verifica edizione", extra, r.extraLoading) : ""}${loading ? "<div>Calcolo ancora in corso: il verdetto si completa a Studio e ampliamenti finiti.</div>" : (!direct && !expr && !studio && !deep && !extra ? "<div>Nessun collegamento nelle liste calcolate: Espressione considera i primi 150 candidati e Studio non deduce co-citazioni sopra 8 citazioni per paragrafo.</div>" : "")}</div>`;
   })();
