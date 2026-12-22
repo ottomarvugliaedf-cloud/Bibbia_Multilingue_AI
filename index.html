@@ -45328,7 +45328,11 @@ function bmContextSelectRefs(candidates, intent, limit = 12) {
       if (best && (best.strong || best.score >= threshold * 0.8) && selected.length < limit) pick(best);
     }
   }
-  while (selected.length < limit && pool.length) {
+  // Accorpamento prima del taglio finale (r187): si seleziona un pool
+  // limit+4, i contigui si fondono e gli slot liberati vanno ad altri
+  // libri; il taglio a limit avviene dopo la fusione, mai prima.
+  const poolLimit = limit + 4;
+  while (selected.length < poolLimit && pool.length) {
     let best = null, bestValue = -Infinity;
     for (const r of pool) {
       const sameBook = selected.filter(x => x.bookId === r.bookId).length;
@@ -45340,9 +45344,29 @@ function bmContextSelectRefs(candidates, intent, limit = 12) {
     }
     pick(best);
   }
+  let finalRefs = bmContextMergeContiguous(selected);
+  let trimmedAfterMerge = 0;
+  if (finalRefs.length > limit) {
+    // Taglio dopo fusione: cadono le tappe piu' deboli, proteggendo gli
+    // estremi dichiarati nella domanda e le tappe forti.
+    const extremeBooks = intent && intent.path && intent.bookIds && intent.bookIds.length >= 2
+      ? new Set([intent.bookIds[0], intent.bookIds[intent.bookIds.length - 1]]) : new Set();
+    const removable = [...finalRefs].sort((a, b) =>
+      (Number(a.strong) - Number(b.strong))
+      || (Number(extremeBooks.has(a.bookId)) - Number(extremeBooks.has(b.bookId)))
+      || (a.score - b.score));
+    const drop = new Set();
+    for (const r of removable) {
+      if (finalRefs.length - drop.size <= limit) break;
+      if (r.strong && finalRefs.length - drop.size > limit && removable.some(x => !x.strong && !drop.has(x))) continue;
+      drop.add(r);
+    }
+    trimmedAfterMerge = drop.size;
+    finalRefs = bmContextMergeContiguous(finalRefs.filter(r => !drop.has(r)));
+  }
   return {
-    refs: bmContextMergeContiguous(selected),
-    truncated: Math.max(0, merged.length - selected.length),
+    refs: finalRefs,
+    truncated: Math.max(0, merged.length - selected.length) + trimmedAfterMerge,
     dropped: Math.max(0, merged.length - kept.length),
     candidates: sorted.slice(0, 80)
   };
@@ -45392,18 +45416,48 @@ async function bmContextAnchorCandidates(data, intent) {
     // successive: un percorso comincia dove il tema nasce, non dove capita.
     const headPosting = data.stemPostings.get(bmContextStem(intent.concepts[0]));
     if (headPosting && headPosting.length) {
+      // Centralita' canonica (r187): la prima occorrenza diventa ancora
+      // originaria solo con un segnale indipendente: almeno 2 riferimenti
+      // entranti da libri successivi, oppure citata in almeno 2 unita'
+      // Studio pertinenti distinte. Un uso secolare precoce (il regno di
+      // Nimrod) non viene promosso a origine del tema. Nessun hardcoding.
+      // Fallback forte ma dichiarato: la centralita' puo' mancare per
+      // dati assenti, non per demerito; la soglia percorso resta alta.
       const startBook = intent.bookIds && intent.bookIds[0];
-      let origin = null;
+      const needMatched = Math.min(2, intent.concepts.length);
+      const hasCentrality = row => {
+        const key = `${row.bookId}_${row.chapter}_${row.verse}`;
+        let laterIncoming = 0;
+        for (const hit of (data.incoming && data.incoming.get(key)) || []) {
+          const m = String(hit && hit.anchor || "").match(/^(\d+)_/);
+          if (m && Number(m[1]) > row.bookId) laterIncoming++;
+          if (laterIncoming >= 2) return true;
+        }
+        if (data.studyBuilt && data.studyByVerse) {
+          const units = new Set();
+          for (const hit of data.studyByVerse.get(key) || []) {
+            const relHit = bmContextConceptScore(`${hit.title || ""} ${hit.snippet || ""}`, intent);
+            if (relHit.matched >= needMatched) units.add(`${hit.kind}:${hit.idx ?? ""}:${hit.siKind || ""}:${hit.bi ?? ""}:${hit.ci ?? ""}:${hit.title || ""}`);
+            if (units.size >= 2) return true;
+          }
+        }
+        return false;
+      };
+      let origin = null, fallback = null, scannedPosting = 0;
       for (const ord of headPosting) {
+        if (++scannedPosting > 600) break;
         const row = data.verses[ord];
         if (!row) continue;
         const rel = bmContextConceptScore(row.text, intent);
         const occurrences = (row.tokens || []).filter(w => bmContextStem(w) === bmContextStem(intent.concepts[0])).length;
-        if (occurrences >= 2 || rel.matched >= Math.min(2, intent.concepts.length) || (startBook && row.bookId === startBook)) { origin = { row, rel }; break; }
-        if (!origin) origin = { row, rel };
-        if (ord - headPosting[0] > 4000) break;
+        const strongPertinent = occurrences >= 2 || rel.matched >= needMatched;
+        const pertinent = strongPertinent || (startBook && row.bookId === startBook);
+        if (!pertinent) continue;
+        if (!fallback && strongPertinent) fallback = { row, rel };
+        if (hasCentrality(row)) { origin = { row, rel }; break; }
       }
-      if (origin) verify(origin.row, 96, "ancora originaria · prima occorrenza pertinente bi12", Math.max(1, origin.rel.matched));
+      if (origin) verify(origin.row, 96, "ancora originaria · prima occorrenza pertinente bi12 con centralita' canonica", Math.max(1, origin.rel.matched));
+      else if (fallback) verify(fallback.row, 88, "prima occorrenza pertinente bi12 · centralita' canonica non confermata, nessuna origine forzata", Math.max(1, fallback.rel.matched));
     }
   }
   // 2. Voci Studio il cui titolo e' il concetto: citazioni nei paragrafi
@@ -45427,9 +45481,9 @@ async function bmContextAnchorCandidates(data, intent) {
   if (data.studyBuilt && data.studyByVerse) {
     const headStem = bmContextStem(intent.concepts[0]);
     const agg = new Map();
-    let scanned = 0;
+    const yieldGate = bmYieldGate(9);
     for (const [key, hits] of data.studyByVerse) {
-      if (++scanned % 6000 === 0 && typeof bmDiscYield === "function") await bmDiscYield();
+      if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
       let best = 0, matched = 0, strongHits = 0;
       for (const hit of hits || []) {
         const hay = `${hit.title || ""} ${hit.snippet || ""}`;
@@ -48764,9 +48818,7 @@ function bmAssistantDiscursiveText(text) {
   if (!BM_NONDISCURSIVE_HINT_RE.test(raw)) return raw;
   const kept = [];
   for (const para of raw.split(/\n\s*\n/)) {
-    const sentences = typeof bmAssistantSentenceParts === "function"
-      ? bmAssistantSentenceParts(para.replace(/\s+/g, " "))
-      : para.split(/(?<=[.!?])\s+/);
+    const sentences = bmAssistantSentenceParts(para.replace(/\s+/g, " "));
     const good = sentences.filter(sent => !bmAssistantIsNonDiscursive(sent))
       .map(sent => sent
         .replace(/\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|foto|figura)\s*\]/gi, " ")
@@ -48777,7 +48829,17 @@ function bmAssistantDiscursiveText(text) {
   }
   return kept.join("\n\n");
 }
-function bmAssistantParagraphNorms(discursiveText) {
+function bmYieldGate(budgetMs = 9) {
+  // Yield a tempo reale (r187): il contatore fisso cedeva troppo presto
+  // su telefoni veloci e troppo tardi su quelli lenti. L'orologio si
+  // interroga ogni 64 giri; chi chiama mantiene token e guardie proprie.
+  let last = performance.now(), count = 0;
+  return {
+    due() { return (++count % 64 === 0) && (performance.now() - last >= budgetMs); },
+    reset() { last = performance.now(); }
+  };
+}
+function bmAssistantParagraphChunks(discursiveText) {
   const paras = String(discursiveText || "").split(/\n\s*\n/).map(x => x.replace(/\s+/g, " ").trim()).filter(x => x.length >= 25);
   const chunks = [];
   for (const para of (paras.length ? paras : [String(discursiveText || "")])) {
@@ -48785,14 +48847,17 @@ function bmAssistantParagraphNorms(discursiveText) {
     // Paragrafo unico lunghissimo: finestre di frasi, densita' locale vera
     // invece della media sull'intero articolo.
     let cur = "";
-    const sentences = typeof bmAssistantSentenceParts === "function" ? bmAssistantSentenceParts(para) : para.split(/(?<=[.!?])\s+/);
+    const sentences = bmAssistantSentenceParts(para);
     for (const sent of sentences) {
       if (cur && (cur.length + sent.length) > 850) { chunks.push(cur); cur = sent; }
       else cur = cur ? cur + " " + sent : sent;
     }
     if (cur.trim()) chunks.push(cur);
   }
-  return chunks.map(x => bmAssistantNorm(x)).filter(Boolean);
+  return chunks.filter(x => x.trim());
+}
+function bmAssistantParagraphNorms(discursiveText) {
+  return bmAssistantParagraphChunks(discursiveText).map(x => bmAssistantNorm(x)).filter(Boolean);
 }
 /* Canali Studio in RAM con cache pigra per voce (r186): testo discorsivo,
    paragrafi normalizzati e conteggio citazioni si calcolano una volta per
@@ -48802,20 +48867,27 @@ function bmAssistantStudyChannels(cacheObj, rawText, tokens, phraseNorm, dfStats
   if (cache.discText === undefined) {
     cache.discText = bmAssistantDiscursiveText(rawText);
     cache.discNorm = bmAssistantNorm(cache.discText);
-    cache.paraNorms = bmAssistantParagraphNorms(cache.discText);
+    const paraChunks = bmAssistantParagraphChunks(cache.discText);
+    cache.paraNorms = paraChunks.map(x => bmAssistantNorm(x)).filter(Boolean);
+    cache.paraCitationCounts = paraChunks.map(x => (x.match(/\b\d{1,3}:\d{1,3}\b/g) || []).length);
     cache.citationCount = (cache.discText.match(/\b\d{1,3}:\d{1,3}\b/g) || []).length;
   }
-  let paraScore = 0;
+  let paraScore = 0, relevantCitations = 0;
   const needles = [...new Set((tokens || []).flatMap(t => [t, bmAssistantStem(t).slice(0, 4)]))].filter(n => n && n.length >= 3);
-  for (const paraNorm of cache.paraNorms) {
-    if (needles.length && !needles.some(n => paraNorm.includes(n))) continue;
+  cache.paraNorms.forEach((paraNorm, pi) => {
+    if (needles.length && !needles.some(n => paraNorm.includes(n))) return;
     const sc = bmAssistantScoreNorm(paraNorm, tokens, phraseNorm, dfStats);
     if (sc > paraScore) paraScore = sc;
-  }
-  // Co-citazione normalizzata: log(1+citazioni della voce), tetto basso,
-  // mai in grado da sola di battere titolo/esponente o paragrafo denso.
-  const citationBoost = Math.min(42, 12 * Math.log1p(cache.citationCount || 0));
-  return { discText: cache.discText, discNorm: cache.discNorm, paraScore, citationBoost, citationCount: cache.citationCount || 0 };
+    if (sc > 0) relevantCitations += (cache.paraCitationCounts && cache.paraCitationCounts[pi]) || 0;
+  });
+  // Co-citazione corretta (r187): premiate solo le citazioni nei
+  // paragrafi pertinenti alla domanda, divise per log1p(citazioni totali
+  // della voce): una voce-contenitore gigante non vince piu' per la sola
+  // lunghezza, una voce dedicata con tappe pertinenti resta premiata.
+  const citationBoost = relevantCitations > 0
+    ? Math.min(42, 30 * (Math.log1p(relevantCitations) / Math.log1p(Math.max(1, cache.citationCount || 0))) * Math.min(1, Math.log1p(relevantCitations) / 2))
+    : 0;
+  return { discText: cache.discText, discNorm: cache.discNorm, paraScore, citationBoost, citationCount: cache.citationCount || 0, relevantCitations };
 }
 function bmAssistantIntentWeights(intent) {
   // Pesi per intento (r186): titolo/esponente pesa di piu' per nomi,
@@ -48832,7 +48904,7 @@ function bmAssistantRankWhy(parts) {
     ["titolo della voce", parts.titleContrib || 0],
     ["paragrafo piu' pertinente della voce", parts.paraContrib || 0],
     ["menzione nativa dell'espressione", (parts.nativeTier || 0) * 220],
-    ["co-citazioni nella voce", parts.citationBoost || 0],
+    ["co-citazioni pertinenti nella voce, normalizzate sulla lunghezza", parts.citationBoost || 0],
     ["libro di contesto dichiarato", parts.bookBoost || 0]
   ].sort((a, b) => b[1] - a[1]);
   return channels[0][1] > 0 ? channels[0][0] : "pertinenza testuale locale";
@@ -48887,9 +48959,10 @@ async function bmRetrieveInsight(query, token, limit = 5, bookBoostId = 0, inten
     .map(p => new RegExp(`^${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s+(?:[ivx]+|\\d+))?$`, "i"));
   const activeBookNorm = bookBoostId ? bmAssistantNorm(getBook(Number(bookBoostId)).name) : "";
   const activeBookAbbr = bookBoostId ? bmAssistantNorm(getBook(Number(bookBoostId)).abbr || "") : "";
+  const yieldGate = bmYieldGate(9);
   for (let i = 0; i < data.entries.length; i++) {
-    if (i > 0 && i % 900 === 0) {
-      await new Promise(r => setTimeout(r, 0));
+    if (yieldGate.due()) {
+      await new Promise(r => setTimeout(r, 0)); yieldGate.reset();
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true };
     }
     const rawTitle = titles[i] || "";
@@ -48984,9 +49057,10 @@ async function bmRetrieveSi(query, token, limit = 5, bookBoostId = 0, intent = "
   const nativeResults = [];
   let suppressed = 0;
   const contentPhrase = tokens.join(" ");
+  const yieldGate = bmYieldGate(9);
   for (let i = 0; i < rows.length; i++) {
-    if (i > 0 && i % 120 === 0) {
-      await new Promise(r => setTimeout(r, 0));
+    if (yieldGate.due()) {
+      await new Promise(r => setTimeout(r, 0)); yieldGate.reset();
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true };
     }
     const row = rows[i];
@@ -49092,7 +49166,7 @@ async function bmRetrieveStudyDocs(query, token, limit = 3, intent = "") {
     for (let i = 0; i < data.documents.length; i++) {
       const d = data.documents[i];
       if (!d || !d.title || (typeof isStudyDocEmptyShell === "function" && isStudyDocEmptyShell(d))) continue;
-      const bodyRaw = Array.isArray(d.paragraphs) ? d.paragraphs.map(p => (p && p.t) ? String(p.t) : "").filter(Boolean).join(" ") : "";
+      const bodyRaw = Array.isArray(d.paragraphs) ? d.paragraphs.map(p => (p && p.t) ? String(p.t) : "").filter(Boolean).join("\n\n") : "";
       if (!bodyRaw) continue;
       const titleNorm = bmAssistantNorm(d.title);
       const bodyNorm = bmAssistantNorm(bodyRaw);
@@ -49108,9 +49182,10 @@ async function bmRetrieveStudyDocs(query, token, limit = 3, intent = "") {
   const bridgeTokens = bi12Bridges.flatMap(b => b.bi12Phrases.flatMap(p => bmAssistantTokens(p)));
   const expandedTokens = [...new Set([...tokens.flatMap(t => BM_ASSISTANT_SYNONYMS[t] || [t]), ...bridgeTokens])];
   const scored = [];
+  const yieldGate = bmYieldGate(9);
   for (let i = 0; i < cached.rows.length; i++) {
-    if (i > 0 && i % 100 === 0) {
-      await new Promise(r => setTimeout(r, 0));
+    if (yieldGate.due()) {
+      await new Promise(r => setTimeout(r, 0)); yieldGate.reset();
       if (token !== bmAssistantState.token || !bmAssistantEnabled()) return { available: true, results: [], cancelled: true };
     }
     const r = cached.rows[i];
@@ -52239,6 +52314,47 @@ function bmDialogueSaveScrolls() {
     }
   });
 }
+function bmDialogueCommonTerms(a, b, analysis) {
+  // Termini comuni a IDF piu' alto (r187): parole reali condivise fra i
+  // due lati, gia' filtrate da stopwords e termini generici nell'analisi;
+  // mai stem esposti. IDF dalla bi12 locale se l'indice e' caricato
+  // (df = versetti con lo stem); parole assenti dalla bi12 escluse,
+  // perche' in Discernimento non collegherebbero nulla.
+  const common = (analysis && analysis.common) || [];
+  if (!a || !b || !common.length) return [];
+  const data = (typeof bmDiscData !== "undefined") ? bmDiscData : null;
+  const scored = [];
+  for (const x of common) {
+    let idf = null;
+    if (data && data.stemPostings && data.verses && data.verses.length) {
+      const posting = data.stemPostings.get(bmAssistantStem(bmAssistantNorm(x.word)));
+      if (!posting || !posting.length) continue;
+      idf = Math.log(1 + (data.verses.length - posting.length + 0.5) / (posting.length + 0.5));
+    }
+    const fallback = Math.min(x.word.length, 14) / 4 + (x.proper ? 1.2 : 0) + Math.log1p(x.tfContent || x.tf || 1);
+    scored.push({ word: x.word, score: idf === null ? fallback : idf + Math.log1p(x.tfContent || 1) * 0.25 });
+  }
+  return scored.sort((x, y) => y.score - x.score).slice(0, 4).map(x => x.word);
+}
+async function bmDialogueCommonToDiscernimento() {
+  const d = bmDialogueState();
+  const [a, b] = d.sides;
+  // Indice locale caricato a richiesta esplicita: IDF vera, nessuna
+  // automazione silenziosa e nessun invio online.
+  try { if (typeof bmDiscLoadData === "function") await bmDiscLoadData(); } catch (_e) {}
+  const terms = bmDialogueCommonTerms(a, b, bmDialogueAnalysis(a, b));
+  if (terms.length < 2) {
+    d.notice = "Termini comuni troppo generici o assenti dalla bi12 locale: non semino Discernimento con parole che non collegano nulla.";
+    renderBmDialogue();
+    return;
+  }
+  const query = terms.join(" ");
+  await openBmDiscernimento({
+    seed: { type: "expression", query, text: query, title: query, ref: `«${query}»`, origin: "Dialogo 🪞 · termini comuni" },
+    notice: `Seme da Dialogo 🪞: termini comuni a IDF piu' alto fra i due testi (${terms.join(", ")}), scelti da te con un tocco. Collegamenti solo locali, bi12 esclusiva.`,
+    preserve: true, keepContextBar: true
+  });
+}
 function renderBmDialogue() {
   const box = document.getElementById("bmDialogueView");
   if (!box) return;
@@ -52275,6 +52391,7 @@ function renderBmDialogue() {
       <button type="button" class="bm-assistant-action" data-dialogue-act="synthesis" ${a && b && a.text && b.text ? "" : "disabled"}>Sintesi</button>
       ${bmAssistantEnabled() && (a || b) ? `<button type="button" class="bm-assistant-action" data-dialogue-act="to-chat" title="Porta i due testi in Chat BM come contesto dichiarato (nessun invio automatico)">→ Chat BM</button>` : ""}
       <button type="button" class="bm-assistant-action${d.highlightMode === "common" ? " is-active" : ""}" data-dialogue-act="common" aria-pressed="${d.highlightMode === "common"}" aria-label="Parole comuni: sottolinea le parole in comune" title="Sottolineato = parola in comune" ${a && b && a.text && b.text ? "" : "disabled"}>Parole comuni</button>
+      ${d.highlightMode !== "off" && bmDialogueCommonTerms(a, b, analysis).length >= 2 ? `<button type="button" class="bm-assistant-action" data-dialogue-act="common-to-disc" title="Semina Discernimento con i termini comuni a IDF piu' alto: ${escapeHtml(bmDialogueCommonTerms(a, b, analysis).join(", "))} (ponte esplicito, nessun invio automatico)">Usa termini comuni in Discernimento: ${escapeHtml(bmDialogueCommonTerms(a, b, analysis).join(", "))}</button>` : ""}
       <button type="button" class="bm-assistant-action${d.highlightMode === "diff" ? " is-active" : ""}" data-dialogue-act="diff" aria-pressed="${d.highlightMode === "diff"}" aria-label="Differenze: sottolinea solo sopra in ambra e solo sotto in azzurro tratteggiato" title="Sottolineato = solo sopra (ambra) o solo sotto (azzurro tratteggiato)" ${a && b && a.text && b.text ? "" : "disabled"}>Differenze</button>
     </div>
     <div class="bm-dialogue-side-wrap is-bottom" style="flex:${100 - d.split} 1 0">${bmDialogueSideHtml(b, 1, a, analysis)}</div>
@@ -53155,6 +53272,7 @@ async function bmDialogueHandleClick(ev) {
     document.querySelector(`[data-dialogue-act="${act}"]`)?.focus({ preventScroll: true });
   }
   else if (act === "why-connected") await bmDiscWhyFromDialogue();
+  else if (act === "common-to-disc") await bmDialogueCommonToDiscernimento();
   else if (act === "to-chat") {
     if (bmContextFromDialogue()) { setBmDialogueView("chat"); bmRenderChatContextBar(); }
     else { d.notice = "Nessun testo in Dialogo da portare in Chat BM."; renderBmDialogue(); }
@@ -53392,13 +53510,13 @@ async function bmDiscBuildIncomingIndex(xrefsStudio, xrefsExt, studio, byKey = n
   };
   const addMap = async (map, source) => {
     if (!map || typeof map !== "object") return;
-    let i = 0;
+    const yieldGate = bmYieldGate(9);
     for (const [anchor, refs] of Object.entries(map)) {
       if (!/^\d+_\d+_\d+$/.test(anchor) || !Array.isArray(refs)) continue;
       for (const raw of refs) {
         for (const seg of segmentsCached(raw)) addTarget(seg, anchor, source);
       }
-      if (++i % 20000 === 0) await bmDiscYield();
+      if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
     }
   };
   await addMap(xrefsStudio, "studio");
@@ -53406,7 +53524,7 @@ async function bmDiscBuildIncomingIndex(xrefsStudio, xrefsExt, studio, byKey = n
   await addMap(BM_BASE_CROSS_REFS, "base");
   // Marginali di capitolo Studio (c.marginal): stessa provenienza Studio.
   if (studio) {
-    let i = 0;
+    const yieldGate = bmYieldGate(9);
     for (const b of bibleCollection(studio.books)) {
       const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
       if (!bookId) continue;
@@ -53422,7 +53540,7 @@ async function bmDiscBuildIncomingIndex(xrefsStudio, xrefsExt, studio, byKey = n
             for (const seg of segmentsCached(raw)) addTarget(seg, anchor, "studio");
           }
         }
-        if (++i % 400 === 0) await bmDiscYield();
+        if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
       }
     }
   }
@@ -53447,6 +53565,7 @@ async function bmDiscLoadData() {
     const byKey = new Map();
     const stemPostings = new Map();
     if (bible) {
+      const yieldGate = bmYieldGate(9);
       for (const b of bibleCollection(bible.books)) {
         const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
         if (!bookId) continue;
@@ -53475,8 +53594,8 @@ async function bmDiscLoadData() {
               arr.push(ord);
             }
           }
+          if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
         }
-        if (verses.length % 8000 < 1500) await bmDiscYield();
       }
     }
     for (const [st, arr] of stemPostings) stemPostings.set(st, Uint32Array.from(arr));
@@ -53562,12 +53681,13 @@ async function bmDiscBuildStudyIndexNow(data) {
     const hit = { ...unit, refs, refCount: new Set(refs.map(r => r.label)).size, snippet: bmAssistantDiscursiveText(String(text || "")).replace(/\s+/g, " ").trim().slice(0, 360) };
     for (const r of refs) bmDiscAddStudyHit(data, r.key, hit);
   };
+  const yieldGate = bmYieldGate(9);
   for (let i = 0; i < data.insightEntries.length; i++) {
     const e = data.insightEntries[i];
     for (const p of String(e.body || "").split(/\n\s*\n/)) {
       if (p.trim()) addParagraph({ kind: "insight", idx: i, title: e.title || "Perspicacia", source: "Perspicacia" }, p, null);
     }
-    if (i % 350 === 349) await bmDiscYield();
+    if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
   }
   if (data.siData) {
     const catalog = bmDialogueSiCatalog(data.siData);
@@ -53576,7 +53696,7 @@ async function bmDiscBuildStudyIndexNow(data) {
       for (const p of String(s.content || "").split(/\n\s*\n/)) {
         if (p.trim()) addParagraph({ kind: "si", siKind: s.siKind, bi: s.bi, ci: s.ci, title: s.display || s.title, source: "Tutta la Scrittura" }, p, s.bookId || null);
       }
-      if (i % 60 === 59) await bmDiscYield();
+      if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
     }
   }
   data.studyBuilt = true;
@@ -53726,7 +53846,7 @@ function bmDiscDirectResults(data, seed) {
     ];
     for (const [doc, why] of docs) {
       if (!doc) continue;
-      const text = (Array.isArray(doc.paragraphs) ? doc.paragraphs.map(p => p && p.t ? String(p.t) : "").filter(Boolean).join(" ") : "").slice(0, 700);
+      const text = (Array.isArray(doc.paragraphs) ? doc.paragraphs.map(p => p && p.t ? String(p.t) : "").filter(Boolean).join("\n\n") : "").slice(0, 700);
       const key = `doc_${doc.id}`;
       if (!map.has(key)) map.set(key, { kind: "doc", docId: Number(doc.id), title: doc.title || "Documento Studio", text, why, weight: 84, source: "Documenti Studio", key });
     }
@@ -54025,7 +54145,7 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null, markEmpty = true) 
     if (!segmentCache.has(key)) segmentCache.set(key, bmDiscRefSegments(key, null, meta.langCode));
     return segmentCache.get(key);
   };
-  let i = 0;
+  const yieldGate = bmYieldGate(9);
   for (const [anchor, refs] of Object.entries(xrefs || {})) {
     if (!/^\d+_\d+_\d+$/.test(anchor) || !Array.isArray(refs)) continue;
     for (const raw of refs) {
@@ -54038,12 +54158,12 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null, markEmpty = true) 
         }
       }
     }
-    if (++i % 20000 === 0) await bmDiscYield();
+    if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
   }
   // c.marginal nei capitoli dell'edizione Studio extra: stessa fonte
   // dei suoi xrefs, fusi e deduplicati come per lo Studio italiano.
   if (bible) {
-    let ci = 0;
+    const yieldGate = bmYieldGate(9);
     for (const b of bibleCollection(bible.books)) {
       const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
       if (!bookId) continue;
@@ -54065,7 +54185,7 @@ async function bmDiscExtraIncoming(meta, xrefs, bible = null, markEmpty = true) 
             }
           }
         }
-        if (++ci % 400 === 0) await bmDiscYield();
+        if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
       }
     }
   }
@@ -54088,6 +54208,7 @@ async function bmDiscExtraIndex(meta, bible) {
   }
   const verses = [];
   const stemPostings = new Map();
+  const yieldGate = bmYieldGate(9);
   for (const b of bibleCollection(bible.books)) {
     const bookId = bmAssistantBibleNumber(b, ["nr", "bookId", "bookNumber", "number", "id"]);
     if (!bookId) continue;
@@ -54114,8 +54235,8 @@ async function bmDiscExtraIndex(meta, bible) {
           arr.push(ord);
         }
       }
+      if (yieldGate.due()) { await bmDiscYield(); yieldGate.reset(); }
     }
-    if (verses.length % 8000 < 1500) await bmDiscYield();
   }
   for (const [st, arr] of stemPostings) stemPostings.set(st, Uint32Array.from(arr));
   const index = { verses, stemPostings };
@@ -54396,14 +54517,20 @@ async function bmDiscDeepResults(data, seed, groups) {
       if (seen.has(c.key)) { excludedKeys.add(c.key); continue; }
       const old = map.get(c.key);
       if (old) {
-        old.weight += 6; old.vie = (old.vie || 1) + 1;
-        if (!old.why.includes(pivot.title)) old.why += ` · raggiunto anche via ${pivot.title}`;
+        // Convergenza da snodi indipendenti premiata dal 2° snodo (r187).
+        old.weight += 6 + 10; old.vie = (old.vie || 1) + 1;
+        if (!old.why.includes(pivot.title)) old.why += ` · raggiunto anche via ${pivot.title} (convergenza premiata)`;
         continue;
       }
+      // Smorzamento hub (r187): un nodo con moltissimi riferimenti
+      // entranti e' raggiunto da ovunque; penalita' logaritmica sul
+      // grado entrante, dichiarata nel Perche' quando pesa davvero.
+      const inDeg = (data.incoming && data.incoming.get(c.key) || []).length;
+      const hubPenalty = Math.min(18, Math.log1p(inDeg) * 3.5);
       map.set(c.key, {
         ...c, vie: 1,
-        weight: Math.round(pivot.weight * 0.35 + c.weight * 0.65),
-        why: `secondo salto: ${seedLabel} → ${pivot.title} (${groupLabel[group]}: ${short(pivot.why, 90)}) → ${short(c.why, 110)}`
+        weight: Math.round(pivot.weight * 0.35 + c.weight * 0.65 - hubPenalty),
+        why: `secondo salto: ${seedLabel} → ${pivot.title} (${groupLabel[group]}: ${short(pivot.why, 90)}) → ${short(c.why, 110)}${hubPenalty >= 6 ? ` · nodo molto citato (${inDeg} entranti), peso smorzato` : ""}`
       });
     }
     await bmDiscYield();
