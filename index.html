@@ -50123,6 +50123,28 @@ function bmAssistantParagraphChunks(discursiveText) {
   }
   return chunks.filter(x => x.trim());
 }
+/* Prefiltro grezzo r199: needles normalizzate (senza accenti) cercate
+   nel testo originale senza normalizzarlo tutto. Le classi accentate
+   sono un sovrainsieme dichiarato: un falso positivo passa ai canali
+   veri, un falso negativo non deve mai scartare una voce pertinente
+   (Gesu' con accento, traslitterazioni, migliaia 1.000, sigma finale). */
+function bmAssistantNeedleRawRegExp(needles) {
+  const classes = { a: "aàáâãäåāăą", c: "cçćč", d: "dḏ", e: "eèéêëēĕėęě",
+    g: "gǧ", h: "hḥḫ", i: "iìíîïīĭįı", l: "lł", n: "nñń", o: "oòóôõöøōŏő",
+    r: "rŕř", s: "sšṣ", t: "tṭ", u: "uùúûüūŭůűų", y: "yýÿ", z: "zẓ", "σ": "σς",
+    "α": "αά", "ε": "εέ", "η": "ηή", "ι": "ιίϊΐ", "ο": "οό", "υ": "υύϋΰ", "ω": "ωώ" };
+  const esc = ch => ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = (needles || []).filter(n => n && n.length >= 3).map(needle => {
+    const chars = [...String(needle)];
+    return chars.map((ch, i) => {
+      const cls = classes[ch];
+      const core = cls ? `[${cls}]` : esc(ch);
+      if (i >= chars.length - 1) return core + "\\p{M}*";
+      return core + (/\d/.test(ch) && /\d/.test(chars[i + 1]) ? "\\.?" : "\\p{M}*");
+    }).join("");
+  });
+  return parts.length ? new RegExp(parts.join("|"), "iu") : null;
+}
 /* Canali Studio in RAM con cache pigra per voce (r186): testo discorsivo,
    paragrafi normalizzati e conteggio citazioni si calcolano una volta per
    voce candidata e restano in memoria; IndexedDB non viene toccato. */
@@ -50131,17 +50153,27 @@ function bmAssistantStudyChannels(cacheObj, rawText, tokens, phraseNorm, dfStats
   if (cache.discText === undefined) {
     cache.discText = bmAssistantDiscursiveText(rawText);
     cache.discNorm = bmAssistantNorm(cache.discText);
-    const paraChunks = bmAssistantParagraphChunks(cache.discText);
-    cache.paraNorms = paraChunks.map(x => bmAssistantNorm(x)).filter(Boolean);
-    cache.paraCitationCounts = paraChunks.map(x => (x.match(/\b\d{1,3}:\d{1,3}\b/g) || []).length);
+    // r199: testi, norme e citazioni dei paragrafi restano allineati
+    // per indice (un chunk a norma vuota non sfasa piu' i conteggi) e
+    // il miglior paragrafo torna dai canali, senza rispezzare/rinormare.
+    cache.paraTexts = [];
+    cache.paraNorms = [];
+    cache.paraCitationCounts = [];
+    for (const chunk of bmAssistantParagraphChunks(cache.discText)) {
+      const paraNorm = bmAssistantNorm(chunk);
+      if (!paraNorm) continue;
+      cache.paraTexts.push(chunk);
+      cache.paraNorms.push(paraNorm);
+      cache.paraCitationCounts.push((chunk.match(/\b\d{1,3}:\d{1,3}\b/g) || []).length);
+    }
     cache.citationCount = (cache.discText.match(/\b\d{1,3}:\d{1,3}\b/g) || []).length;
   }
-  let paraScore = 0, relevantCitations = 0;
+  let paraScore = 0, relevantCitations = 0, bestParaIdx = -1;
   const needles = [...new Set((tokens || []).flatMap(t => [t, bmAssistantStem(t).slice(0, 4)]))].filter(n => n && n.length >= 3);
   cache.paraNorms.forEach((paraNorm, pi) => {
     if (needles.length && !needles.some(n => paraNorm.includes(n))) return;
     const sc = bmAssistantScoreNorm(paraNorm, tokens, phraseNorm, dfStats);
-    if (sc > paraScore) paraScore = sc;
+    if (sc > paraScore) { paraScore = sc; bestParaIdx = pi; }
     if (sc > 0) relevantCitations += (cache.paraCitationCounts && cache.paraCitationCounts[pi]) || 0;
   });
   // Co-citazione corretta (r187): premiate solo le citazioni nei
@@ -50180,7 +50212,8 @@ function bmAssistantStudyChannels(cacheObj, rawText, tokens, phraseNorm, dfStats
   const citationBoost = Math.min(42, (relevantCitations > 0
     ? 30 * (Math.log1p(relevantCitations) / Math.log1p(Math.max(1, cache.citationCount || 0))) * Math.min(1, Math.log1p(relevantCitations) / 2)
     : 0) + cocit * 60 * (bmAssistantIntentWeights(intent).cocit ?? 0.30));
-  return { discText: cache.discText, discNorm: cache.discNorm, paraScore, citationBoost, citationCount: cache.citationCount || 0, relevantCitations, pathHits };
+  return { discText: cache.discText, discNorm: cache.discNorm, paraScore, citationBoost, citationCount: cache.citationCount || 0, relevantCitations, pathHits,
+    bestParaIdx, bestParaText: bestParaIdx >= 0 ? (cache.paraTexts[bestParaIdx] || "") : "" };
 }
 function bmAssistantIntentWeights(intent) {
   // Profili specifica r189: tema/percorso ~70/30, versetto puntuale ~65/35
@@ -55703,7 +55736,10 @@ async function bmDiscResolveNativeSeed(seed) {
           && !(typeof BM_ASSISTANT_STOPWORDS !== "undefined" && BM_ASSISTANT_STOPWORDS.has(w))
           && !["azione", "continuativa", "passato", "presente"].includes(w))[0] || "");
     seed.expressionQuery = italianWords[0] || glossWord;
-    seed.studyQuery = italianWords[0] || glossWord || cleanEntity;
+    // r199: con un codice Strong mai il codice grezzo come parola di
+    // Studio; senza resa ne' parola piena di glossa studyQuery resta
+    // vuota dichiarata. Senza codice (parola scritta da te) invariato.
+    seed.studyQuery = italianWords[0] || glossWord || (codes.length ? "" : cleanEntity);
     seed.title = codes.length ? `${codes.join(" · ")}${lemma ? " · " + lemma : ""}` : q;
     seed.ref = `Strong/Radice «${q}»`;
     const attested = await bmDiscStrongAttestedVerses(codes);
@@ -55724,7 +55760,8 @@ async function bmDiscResolveNativeSeed(seed) {
       lemma ? `Lemma: ${lemma}.` : "",
       gloss ? `Glossa italiana: ${gloss}` : "",
       italianWords.length ? `Resa bi12: ${italianWords.join(", ")} (Espressione e Studio cercano questa parola, mai il codice).`
-        : glossWord ? `Nessuna resa bi12 in PRO_STRONG_DICT per questo codice: Espressione, Studio e Amplia cercano «${glossWord}», primo lemma italiano pieno della glossa locale dichiarata sopra, mai il codice.` : "",
+        : glossWord ? `Nessuna resa bi12 in PRO_STRONG_DICT per questo codice: Espressione, Studio e Amplia cercano «${glossWord}», primo lemma italiano pieno della glossa locale dichiarata sopra, mai il codice.`
+          : codes.length ? "Nessuna resa italiana ne' parola piena di glossa locale per questo codice: Espressione, Studio e Amplia restano vuoti dichiarati, mai il codice cercato come parola." : "",
       attested.corpora.length
         ? `Versetti attestati ${attested.corpora.join("/")} nei Diretti: ${attested.total}${attested.total > attested.refs.length ? ` (prime ${attested.refs.length} schede in ordine canonico)` : ""}.`
         : seed.expressionQuery
@@ -56107,8 +56144,12 @@ function bmDiscExpressionResults(data, seed) {
     .sort((a, b) => Number(b.exact) - Number(a.exact) || b.score - a.score || a.ord - b.ord).slice(0, 150);
   const out = [];
   // r193: radici del seme una volta sola fuori dal ciclo candidati.
+  // r199: su pericope le radici certificate leggono TUTTI i versetti
+  // dell'intervallo (vSpec a elenco, formato del parser canonico
+  // bmAssistantVerseSpecNumbers), non solo il versetto ancora.
   const seedRoots = (seedRow && typeof bmDialogueRootsOf === "function")
-    ? bmDialogueRootsOf({ text: seedRow.text, bookId: seedRow.bookId, chapter: seedRow.chapter, verse: seedRow.verse })
+    ? bmDialogueRootsOf({ text: seedRow.text, bookId: seedRow.bookId, chapter: seedRow.chapter, verse: seedRow.verse,
+        vSpec: pericopeVerses.length ? pericopeVerses.join(",") : String(seedRow.verse) })
     : null;
   for (const c of candidates) {
     const row = data.verses[c.ord];
@@ -56123,7 +56164,8 @@ function bmDiscExpressionResults(data, seed) {
       // r192: coordinate versetto a entrambi i lati, cosi' il lookup O(1)
       // MorphGNT/MorphHB lavora anche in Discernimento, non solo Dialogo.
       const rr = bmDialogueSharedRoots(
-        { text: seedRow.text, bookId: seedRow.bookId, chapter: seedRow.chapter, verse: seedRow.verse },
+        { text: seedRow.text, bookId: seedRow.bookId, chapter: seedRow.chapter, verse: seedRow.verse,
+          vSpec: pericopeVerses.length ? pericopeVerses.join(",") : String(seedRow.verse) },
         { text: row.text, bookId: row.bookId, chapter: row.chapter, verse: row.verse }, seedRoots)[0];
       if (!rr) return false;
       why = `stessa radice originale ${rr.code} (${rr.orig || rr.word})${rr.certified || rr.certifiedB ? " certificata nel versetto" : ""} resa «${rr.italianWord || rr.word}»/«${rr.italianWordB || rr.wordB}» nella bi12`;
@@ -56195,7 +56237,10 @@ async function bmDiscStudyResults(data, seed) {
     }
     try{ if(data.docsData&&typeof findBookStudyDocs==="function"){ const f=findBookStudyDocs(data.docsData,seed.bookId,seed.chapter); [f.chapDeep,f.overview,f.intro].filter(Boolean).forEach(doc=>{ const key=`doc_${doc.id}`; if(!map.has(key)) map.set(key,{kind:"doc",docId:Number(doc.id),title:`Documenti Studio — «${doc.title}»`,text:(doc.paragraphs||[]).map(x=>x.t||"").join("\n\n").slice(0,500),why:"documento Studio del libro/capitolo del seme",weight:80,source:"Documenti Studio",key}); }); } }catch(_e){}
   } else {
-    const wanted = seed.studyQuery || seed.query || seed.title || seed.text || "";
+    // r199: studyQuery vuota esplicita (Strong senza glossa) non ricade
+    // mai su query/title: sarebbe il codice grezzo cercato come parola.
+    const wanted = seed.studyQuery !== undefined ? seed.studyQuery
+      : (seed.query || seed.title || seed.text || "");
     const bridges = bmAssistantDetectBi12Bridges(wanted);
     const bridgeTitles = bridges.flatMap(b => (b.bi12Phrases || []).map(ph => ({ phrase: ph, trigger: b.trigger })));
     const titleWhy = title => {
@@ -56203,12 +56248,12 @@ async function bmDiscStudyResults(data, seed) {
       const bt = bridgeTitles.find(x => bmDialogueTitleMatches(title, x.phrase) || bmAssistantNorm(title) === bmAssistantNorm(x.phrase));
       return bt ? `ponte lessicale dichiarato: «${bt.trigger}» → voce «${title}»` : "";
     };
-    data.insightEntries.forEach((e, idx) => {
+    if (wanted) data.insightEntries.forEach((e, idx) => {
       if (seed.type === "insight" && seed.kind === "insight" && seed.idx === idx) return;
       const why = titleWhy(e.title || "");
       if (why) map.set(`ins_${idx}`, { kind: "insight", idx, title: `Perspicacia — «${e.title}»`, text: bmAssistantDiscursiveText(String(e.body || "")).replace(/\s+/g, " ").slice(0, 500), why: why.replace("titolo corrispondente al seme", "voce Perspicacia con questo titolo"), weight: 90, source: "Perspicacia", key: `ins_${idx}` });
     });
-    if (data.siData) {
+    if (wanted && data.siData) {
       for (const sec of bmDialogueSiCatalog(data.siData)) {
         if (seed.type === "insight" && seed.kind === "si" && seed.siKind === sec.siKind && seed.bi === sec.bi && seed.ci === sec.ci) continue;
         const why = titleWhy(sec.title || "") || titleWhy(sec.display || "");
@@ -56224,7 +56269,8 @@ async function bmDiscStudyResults(data, seed) {
     // stessa Perspicacia; altrimenti canali cacheati sui dati Disc).
     // Niente split/norm/score ricalcolati su ogni paragrafo a ogni seme:
     // bmAssistantStudyChannels cachea discText/paraNorms per voce.
-    const wantedText = seed.studyQuery || seed.query || seed.title || "";
+    const wantedText = seed.studyQuery !== undefined ? seed.studyQuery
+      : (seed.query || seed.title || "");
     const toks = bmAssistantTokens(wantedText);
     if (toks.length) {
       const phrase = bmAssistantNorm(wantedText);
@@ -56238,6 +56284,10 @@ async function bmDiscStudyResults(data, seed) {
       const channelsCache = aligned ? bmInsightBmNormCache.channels : data.discInsightChannels;
       const dfStats = aligned ? bmInsightBmNormCache.dfStats : null;
       const needles = [...new Set(toks.flatMap(t => [t, bmAssistantStem(t).slice(0, 4)]))].filter(n => n && n.length >= 3);
+      // r199: prefiltro anche a freddo (!aligned): regex accentata sul
+      // testo grezzo, nessuna normalizzazione di tutte le voci; a caldo
+      // restano le norme gia' in cache. Stesse needles, stessi esiti.
+      const coldNeedleRe = !aligned && needles.length ? bmAssistantNeedleRawRegExp(needles) : null;
       const gate = bmYieldGate(8);
       for (let idx = 0; idx < data.insightEntries.length; idx++) {
         if (gate.due()) { await bmDiscYield(); gate.reset(); }
@@ -56248,14 +56298,19 @@ async function bmDiscStudyResults(data, seed) {
           const bodyNorm = bmInsightBmNormCache.bodies[idx] || "";
           const titleNorm = (bmInsightBmNormCache.titles && bmInsightBmNormCache.titles[idx]) || "";
           if (!needles.some(n => bodyNorm.includes(n) || titleNorm.includes(n))) continue;
+        } else if (coldNeedleRe) {
+          const cachedDiscNorm = channelsCache[idx] && channelsCache[idx].discNorm;
+          const mayMatch = cachedDiscNorm !== undefined
+            ? needles.some(n => cachedDiscNorm.includes(n))
+            : coldNeedleRe.test(String(e.title || "")) || coldNeedleRe.test(String(e.body || ""));
+          if (!mayMatch) continue;
         }
         const chanCache = channelsCache[idx] || (channelsCache[idx] = {});
         const channels = bmAssistantStudyChannels(chanCache, String(e.body || ""), toks, phrase, dfStats, null, "");
         if (!(channels.paraScore > 28)) continue;
-        const paras = bmAssistantParagraphChunks(channels.discText || "");
-        const best = paras.map(x => ({ x, sc: bmAssistantScoreNorm(bmAssistantNorm(x), toks, phrase, dfStats) }))
-          .sort((a, b) => b.sc - a.sc)[0];
-        const text = best && best.x ? best.x : String(channels.discText || "").slice(0, 500);
+        // r199: miglior paragrafo dai canali (quello che ha dato
+        // paraScore), nessun secondo giro di split/norm/score.
+        const text = channels.bestParaText || String(channels.discText || "").slice(0, 500);
         map.set(`ins_${idx}`, { kind: "insight", idx, title: `Perspicacia — «${e.title}»`,
           text: String(text).replace(/\s+/g, " ").slice(0, 500),
           why: "miglior paragrafo discorsivo pertinente al seme", weight: 76,
@@ -57647,12 +57702,13 @@ async function bmDiscSubmitSeed() {
   }
   if (s.cambiaType === "strong" || s.cambiaType === "entity" || /^\b[HG]\d{1,5}\b/i.test(q)) {
     s.cambiaOpen = false; s.cambiaQuery = ""; clearBmDialogueKbState();
-    const native = bmNativeEngineSources(q, bmAnalyzeQuery(q), null);
-    const label = native.length ? native[0].title : q;
+    // r199: nessuna risoluzione preliminare qui. L'unico punto che
+    // dichiara l'esito e' bmDiscResolveNativeSeed (facette forzate,
+    // Cartine HD, lessici Strong): un banner anticipato senza facette
+    // contraddiceva la card seme per Davide/Gerusalemme e simili.
     await openBmDiscernimento({
-      seed: { type: s.cambiaType === "entity" ? "entity" : "strong", query: q, text: q, title: label, ref: `«${q}»`, origin: s.cambiaType === "entity" ? "entita canonica scelta da te · motori locali" : "codice Strong/radice scelto da te · lessico locale" },
-      preserve: true,
-      notice: native.length ? `Seme locale riconosciuto: ${native.map(x => x.title).join(" · ")}. Collegamenti solo locali, bi12 esclusiva.` : "Seme dichiarato: cerco in bi12 e Studio locali, senza inventare radici o entita'."
+      seed: { type: s.cambiaType === "entity" ? "entity" : "strong", query: q, text: q, title: q, ref: `«${q}»`, origin: s.cambiaType === "entity" ? "entita canonica scelta da te · motori locali" : "codice Strong/radice scelto da te · lessico locale" },
+      preserve: true, notice: ""
     });
     return;
   }
