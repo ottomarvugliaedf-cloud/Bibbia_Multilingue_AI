@@ -8040,20 +8040,27 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-message { margin-top:8px; font-size:13px; line-height:1.4; color:var(--text-muted); }
     .bm-dialogue-notice .bm-assistant-action { min-height:30px; padding:2px 10px; font-size:12px; margin-right:7px; }
     .bm-dialogue-notice { flex-shrink:0; margin:6px 10px 0; padding:7px 10px; border:1px solid var(--border-color); border-radius:10px; font-size:13px; line-height:1.35; color:var(--text-main); background:color-mix(in srgb, var(--bg-main) 82%, transparent); }
-    /* Contesto condiviso r181: riga compatta chiusa di default, percorso a
-       tappe solo a richiesta (▸ Percorso), modale sempre scorribile. */
+    /* Contesto condiviso r182: interazioni r180 integralmente visibili e
+       toccabili subito (tappe/voci/preset/tema/picks/azioni), ma il percorso
+       è una striscia orizzontale scorribile di una riga invece delle pillole
+       affastellate r180: non blocca risposta Chat né affolla Dialogo/
+       Discernimento. ▸ Tutte le tappe espande a capo (scorribile in verticale
+       dentro la barra), ▾ Compatta torna alla striscia. */
     .bm-context-bar { flex-shrink:0; }
     .bm-dialogue-notice.bm-context-bar { max-height:min(30dvh, calc(var(--bm-assistant-vv-height,100dvh) * 0.3)); overflow-y:auto; overscroll-behavior:contain; }
     .bm-context-chat { margin:6px 10px 0; padding:6px 9px; border:1px solid var(--border-color); border-radius:12px; font-size:13px; line-height:1.35; color:var(--text-main); background:color-mix(in srgb, var(--bg-main) 82%, transparent); max-height:min(30dvh, calc(var(--bm-assistant-vv-height,100dvh) * 0.3)); overflow-y:auto; overscroll-behavior:contain; }
     #bmContextChatBar { flex-shrink:0; min-height:0; }
     .bm-context-summary { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
-    .bm-context-summary-text { flex:1 1 130px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .bm-context-summary-text { flex:1 1 150px; min-width:0; overflow-wrap:anywhere; }
+    .bm-disc-why-banner.bm-context-bar { max-height:min(42dvh, calc(var(--bm-assistant-vv-height,100dvh) * 0.42)); overflow-y:auto; overscroll-behavior:contain; }
     .bm-context-summary .bm-assistant-action { flex:0 1 auto; min-height:32px; max-width:100%; padding:2px 10px; font-size:12px; white-space:nowrap; }
-    .bm-context-detail { margin-top:6px; }
     body.bm-paper-on .bm-context-chat { background:#fff3cd; border-color:#c99a2e; color:#3a2a00; }
     body.oled-mode:not(.bm-paper-on) .bm-context-chat { background:#060606; }
-    .bm-context-chips { display:flex; flex-wrap:wrap; align-items:center; gap:5px; margin-top:7px; }
-    .bm-context-chips .bm-context-chip { min-height:32px; padding:3px 10px; font-size:12.5px; white-space:normal; max-width:100%; text-align:left; }
+    .bm-context-chips { display:flex; flex-wrap:nowrap; align-items:center; gap:5px; margin-top:7px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; padding-bottom:3px; scrollbar-width:thin; }
+    .bm-context-chips.is-expanded { flex-wrap:wrap; overflow-x:hidden; overflow-y:visible; }
+    .bm-context-chips .bm-context-chip { flex:0 0 auto; min-height:32px; padding:3px 10px; font-size:12.5px; white-space:nowrap; max-width:none; text-align:left; }
+    .bm-context-chips.is-expanded .bm-context-chip { flex:0 1 auto; white-space:normal; max-width:100%; }
+    .bm-context-chips .bm-context-sep { flex:0 0 auto; font-size:12px; color:var(--text-muted); font-weight:800; }
     .bm-context-hint { font-size:12px; color:var(--text-muted); font-weight:700; }
     .bm-context-trunc { font-size:12px; color:var(--text-muted); font-weight:700; }
     .bm-context-actions { margin-top:7px; }
@@ -45266,9 +45273,9 @@ function bmContextCountsLabel(c) {
 }
 function bmContextToggleHtml(view, c) {
   const open = Boolean(c.expanded && c.expanded[view]);
-  return `<button type="button" class="bm-assistant-action" data-context-choice="toggle" data-context-view="${view}" data-context-id="${c.id}" aria-expanded="${open}">${open ? "▾ Nascondi" : "▸ Percorso"}</button>`;
+  return `<button type="button" class="bm-assistant-action" data-context-choice="toggle" data-context-view="${view}" data-context-id="${c.id}" aria-expanded="${open}" aria-label="${open ? "Percorso in striscia compatta scorribile" : "Mostra tutte le tappe e le voci a capo"}">${open ? "▾ Compatta" : "▸ Tutte le tappe"}</button>`;
 }
-function bmContextChipsHtml(view, c) {
+function bmContextChipsHtml(view, c, expanded = false) {
   const picks = c.picks.dialogue || [];
   const discSeed = view === "discernimento" ? bmDiscState().seed : null;
   const refChips = c.refs.map((r, i) => {
@@ -45285,7 +45292,8 @@ function bmContextChipsHtml(view, c) {
   }).join("");
   const trunc = (c.refsTruncated || c.studyTruncated)
     ? `<span class="bm-context-trunc">+${(c.refsTruncated || 0) + (c.studyTruncated || 0)} oltre le tappe mostrate, dichiarate non seminate</span>` : "";
-  return `${refChips ? `<div class="bm-context-chips" role="group" aria-label="Percorso in ordine biblico">${refChips}${trunc}</div>` : trunc ? `<div class="bm-context-chips">${trunc}</div>` : ""}${studyChips ? `<div class="bm-context-chips" role="group" aria-label="Voci Studio del contesto">${studyChips}</div>` : ""}`;
+  if (!refChips && !studyChips && !trunc) return "";
+  return `<div class="bm-context-chips${expanded ? " is-expanded" : ""}" role="group" aria-label="Percorso in ordine biblico e voci Studio, scorribile in orizzontale">${refChips}${studyChips ? `<span class="bm-context-sep" aria-hidden="true">· Studio:</span>${studyChips}` : ""}${trunc}</div>`;
 }
 function bmContextChoiceHtml(view) {
   const c = bmContextCurrent();
@@ -45303,8 +45311,9 @@ function bmContextChoiceHtml(view) {
       ? `<button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}" ${(c.picks.dialogue || []).length ? "" : "disabled"}>Metti in Dialogo${(c.picks.dialogue || []).length ? ` (${c.picks.dialogue.length}/2)` : ""}</button>` : "";
     const open = Boolean(c.expanded && c.expanded[view]);
     return `<div class="${wrapClass} bm-context-bar" data-context-banner="${view}" role="group" aria-label="Percorso del contesto condiviso">
-      <div class="bm-context-summary"><span class="bm-context-summary-text"><b>🧵 Contesto</b> · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` · ${escapeHtml(headline)}` : ""}</span>${bmContextToggleHtml(view, c)}${view === "dialogue" && (c.picks.dialogue || []).length ? applyBtn : ""}${cross}<button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="${view}" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕</button></div>
-      ${open ? `<div class="bm-context-detail"><span class="bm-context-hint">${view === "dialogue" ? "Tocca ① sopra, ② sotto" : "Tocca una tappa per farne il seme"}</span>${bmContextChipsHtml(view, c)}</div>` : ""}
+      <div class="bm-context-summary"><span class="bm-context-summary-text"><b>🧵 Percorso</b> da ${escapeHtml(c.originLabel)} · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` · ${escapeHtml(headline)}` : ""} <span class="bm-context-hint">${view === "dialogue" ? "tocca ① sopra, ② sotto" : "tocca una tappa o una voce per farne il seme"}</span></span>${bmContextToggleHtml(view, c)}</div>
+      ${bmContextChipsHtml(view, c, open)}
+      <div class="bm-disc-actions bm-context-actions">${applyBtn}${cross}<button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="${view}" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕ Contesto</button></div>
     </div>`;
   }
   const d = bmDialogueState(), disc = bmDiscState();
@@ -45312,18 +45321,25 @@ function bmContextChoiceHtml(view) {
     ? (d.sides[0] || d.sides[1] ? `Stato precedente: ${escapeHtml((d.sides[0] && d.sides[0].title) || (d.sides[1] && d.sides[1].title) || "Dialogo già aperto")}` : `Versetto in lettura: ${escapeHtml(bmContextRefLabel(bmDialogueCurrentRef()))}`)
     : (disc.seed ? `Seme precedente: ${escapeHtml(disc.seed.ref || disc.seed.title || disc.seed.text || "Discernimento già aperto")}` : `Versetto in lettura: ${escapeHtml(bmContextRefLabel(bmDialogueCurrentRef()))}`);
   const theme = bmContextThemeSeedable(c);
-  const discActions = "";
+  const discActions = view === "discernimento" && hasSeed
+    ? `<div class="bm-disc-actions bm-context-actions">
+         ${c.refs.length ? `<button type="button" class="bm-assistant-action" data-context-pick="r0" data-context-view="discernimento" data-context-id="${c.id}">Prima tappa: ${escapeHtml(bmContextRefLabel(c.refs[0]))}</button>` : ""}
+         ${theme ? `<button type="button" class="bm-assistant-action" data-context-choice="theme" data-context-view="discernimento" data-context-id="${c.id}">Tema: «${escapeHtml(theme)}»</button>` : ""}
+       </div>` : "";
   const dialogueActions = view === "dialogue" && hasSeed
-    ? `<div class="bm-context-hint">Tocca ① il testo sopra e ② quello sotto (tappe e/o voci).</div>` : "";
+    ? `<div class="bm-disc-actions bm-context-actions">
+         ${c.refs.length >= 2 ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-ends" data-context-view="dialogue" data-context-id="${c.id}">Primo ↔ ultimo del percorso</button>` : ""}
+         ${c.refs.length && c.study.length ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-study" data-context-view="dialogue" data-context-id="${c.id}">Passo + voce Studio</button>` : ""}
+         <button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}" ${(c.picks.dialogue || []).length ? "" : "disabled"}>Metti in Dialogo${(c.picks.dialogue || []).length ? ` (${c.picks.dialogue.length}/2)` : ""}</button>
+       </div>` : "";
   const open = Boolean(c.expanded && c.expanded[view]);
-  const quick = hasSeed ? (view === "discernimento"
-    ? `${c.refs.length ? `<button type="button" class="bm-assistant-action" data-context-pick="r0" data-context-view="discernimento" data-context-id="${c.id}">Prima tappa: ${escapeHtml(bmContextRefLabel(c.refs[0]))}</button>` : ""}${theme ? `<button type="button" class="bm-assistant-action" data-context-choice="theme" data-context-view="discernimento" data-context-id="${c.id}">Tema: «${escapeHtml(theme)}»</button>` : ""}`
-    : `${c.refs.length >= 2 ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-ends" data-context-view="dialogue" data-context-id="${c.id}">Primo ↔ ultimo</button>` : ""}${c.refs.length && c.study.length ? `<button type="button" class="bm-assistant-action" data-context-choice="preset-study" data-context-view="dialogue" data-context-id="${c.id}">Passo + voce Studio</button>` : ""}`) : "";
   return `<div class="${wrapClass} bm-context-bar" data-context-banner="${view}" role="group" aria-label="Scelta contesto ${view === "dialogue" ? "Dialogo" : "Discernimento"}">
-    <div class="bm-context-summary"><span class="bm-context-summary-text"><b>Da dove partiamo?</b> ${hasSeed ? `🧵 ${escapeHtml(bmContextCountsLabel(c))} da ${escapeHtml(c.originLabel)}` : `Nessun seme locale da ${escapeHtml(c.originLabel)}: non invento, non ricado in silenzio`}</span>${hasSeed ? bmContextToggleHtml(view, c) : ""}</div>
-    ${open && hasSeed ? `<div class="bm-context-detail"><span class="bm-context-hint">${headline ? `${escapeHtml(headline)} · ` : ""}percorso in ordine biblico, scelta tua</span>${bmContextChipsHtml(view, c)}${discActions}${dialogueActions}</div>` : ""}
+    <div class="bm-context-summary"><span class="bm-context-summary-text"><b>Da dove partiamo?</b> ${hasSeed
+      ? `🧵 Contesto fresco da ${escapeHtml(c.originLabel)} · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` ${escapeHtml(headline)}` : ""}: percorso in ordine biblico, non lo imposto e non ricado in silenzio sulla lettura.`
+      : `Il contesto fresco da ${escapeHtml(c.originLabel)} non ha semi locali verificati (online o altre fonti): non invento un seme e non ricado in silenzio sulla lettura.`}</span>${hasSeed ? bmContextToggleHtml(view, c) : ""}</div>
+    ${hasSeed ? `<div class="bm-context-hint">${view === "dialogue" ? "Tocca ① il testo sopra e ② quello sotto (tappe e/o voci), oppure un preset dichiarato:" : "Tocca una tappa o una voce per farne il seme, oppure:"}</div>${bmContextChipsHtml(view, c, open)}` : ""}
+    ${discActions}${dialogueActions}
     <div class="bm-disc-actions bm-context-actions">
-      ${quick}${view === "dialogue" && (c.picks.dialogue || []).length ? `<button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}">Metti in Dialogo (${c.picks.dialogue.length}/2)</button>` : ""}
       <button type="button" class="bm-assistant-action" data-context-choice="current" data-context-view="${view}" data-context-id="${c.id}">${existing}</button>
       <button type="button" class="bm-assistant-action" data-context-choice="dismiss" data-context-view="${view}" data-context-id="${c.id}" aria-label="Chiudi scelta contesto e resta qui">✕ Resta qui</button>
     </div>
@@ -45335,11 +45351,14 @@ function bmContextRefreshBanner(view) {
   const html = bmContextChoiceHtml(view);
   if (!html) { old.remove(); return; }
   const scrollTop = old.scrollTop;
+  const chipsScroll = old.querySelector(".bm-context-chips")?.scrollLeft || 0;
   const tpl = document.createElement("template");
   tpl.innerHTML = html.trim();
   const next = tpl.content.firstElementChild;
   old.replaceWith(next);
   next.scrollTop = scrollTop;
+  const nextChips = next.querySelector(".bm-context-chips");
+  if (nextChips) nextChips.scrollLeft = chipsScroll;
 }
 function bmRenderChatContextBar() {
   const bar = document.getElementById("bmContextChatBar");
@@ -45350,10 +45369,18 @@ function bmRenderChatContextBar() {
   const pendingChat = Boolean(c.pending.chat);
   bar.hidden = false;
   const open = Boolean(c.expanded && c.expanded.chat);
+  const chipsScroll = bar.querySelector(".bm-context-chips")?.scrollLeft || 0;
   bar.innerHTML = `<div class="bm-context-bar bm-context-chat" data-context-banner="chat" role="group" aria-label="Contesto condiviso in Chat BM">
-    <div class="bm-context-summary"><span class="bm-context-summary-text"><b>🧵 ${pendingChat ? "Contesto per Chat?" : "Percorso"}</b> · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` · ${escapeHtml(headline)}` : ""}</span>${c.refs.length || c.study.length ? bmContextToggleHtml("chat", c) : ""}<button type="button" class="bm-assistant-action" data-context-choice="use-chat" data-context-view="chat" data-context-id="${c.id}">Usa</button>${pendingChat ? `<button type="button" class="bm-assistant-action" data-context-choice="dismiss" data-context-view="chat" data-context-id="${c.id}">✕ Resta qui</button>` : `<button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="chat" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕</button>`}</div>
-    ${open ? `<div class="bm-context-detail"><span class="bm-context-hint">${pendingChat ? "Nessun invio automatico: preparo solo la bozza se tocchi Usa" : "Tocca una tappa per citarla nella prossima domanda"}</span>${bmContextChipsHtml("chat", c)}</div>` : ""}
+    <div class="bm-context-summary"><span class="bm-context-summary-text"><b>🧵 ${pendingChat ? "Contesto da portare in Chat?" : "Percorso"}</b> da ${escapeHtml(c.originLabel)} · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` · ${escapeHtml(headline)}` : ""} <span class="bm-context-hint">${pendingChat ? "nessun invio automatico: preparo solo la bozza se tocchi tu" : "tocca una tappa o una voce per citarla nella prossima domanda"}</span></span>${c.refs.length || c.study.length ? bmContextToggleHtml("chat", c) : ""}</div>
+    ${bmContextChipsHtml("chat", c, open)}
+    <div class="bm-disc-actions bm-context-actions">
+      <button type="button" class="bm-assistant-action" data-context-choice="use-chat" data-context-view="chat" data-context-id="${c.id}">Usa come contesto</button>
+      ${pendingChat ? `<button type="button" class="bm-assistant-action" data-context-choice="dismiss" data-context-view="chat" data-context-id="${c.id}">✕ Resta qui</button>` : ""}
+      <button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="chat" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕ Contesto</button>
+    </div>
   </div>`;
+  const nextChips = bar.querySelector(".bm-context-chips");
+  if (nextChips) nextChips.scrollLeft = chipsScroll;
 }
 function bmContextSideFromPick(c, pick) {
   const idx = Number(String(pick).slice(1));
@@ -45374,7 +45401,6 @@ async function bmContextApplyDialogue(c) {
   const contextId = c.id;
   c.pending.dialogue = false;
   c.applied.dialogue = true;
-  if (c.expanded) c.expanded.dialogue = false;
   const originNote = `Contesto da ${c.originLabel}${c.query ? ` alla domanda «${c.query.length > 90 ? c.query.slice(0, 90).trim() + "…»" : c.query + "»"}` : ""}`;
   if (chosen.length >= 2) {
     await openBmDialogue({ top: chosen[0].side, bottom: chosen[1].side, preserve: true, keepContextBar: true });
@@ -45403,7 +45429,6 @@ async function bmContextApplyDiscPick(c, pick) {
   const contextId = c.id;
   c.pending.discernimento = false;
   c.applied.discernimento = true;
-  if (c.expanded) c.expanded.discernimento = false;
   let seed = null, detail = "";
   if (pick === "theme") {
     const theme = bmContextThemeSeedable(c);
@@ -45512,8 +45537,6 @@ async function bmApplyContextChoice(view, choice, contextId, pick = "") {
     if (view === "discernimento") { await bmContextApplyDiscPick(c, pick); return; }
     if (view === "chat") {
       const chosen = bmContextSideFromPick(c, pick);
-      if (c.expanded) c.expanded.chat = false;
-      bmRenderChatContextBar();
       const input = document.getElementById("bmAssistantInput");
       if (chosen && input) {
         const insert = pick[0] === "r" ? bmContextRefLabel(c.refs[Number(pick.slice(1))]) : chosen.label;
@@ -45532,7 +45555,7 @@ async function bmApplyContextChoice(view, choice, contextId, pick = "") {
     bmContextRefreshBanner("dialogue");
     const chip = document.querySelector(`[data-context-banner="dialogue"] [data-context-pick="${pick}"]`);
     chip?.focus({ preventScroll: true });
-    chip?.scrollIntoView({ block: "nearest" });
+    chip?.scrollIntoView({ block: "nearest", inline: "nearest" });
     return;
   }
   if (choice === "theme") { await bmContextApplyDiscPick(c, "theme"); return; }
@@ -45557,7 +45580,6 @@ async function bmApplyContextChoice(view, choice, contextId, pick = "") {
   if (choice === "use-chat") {
     c.pending.chat = false;
     c.applied.chat = true;
-    if (c.expanded) c.expanded.chat = false;
     const input = document.getElementById("bmAssistantInput");
     if (input) {
       const draft = bmContextChatDraft(c);
