@@ -8040,23 +8040,29 @@ body.oled-mode .pub-ref-badge {
     .bm-dialogue-message { margin-top:8px; font-size:13px; line-height:1.4; color:var(--text-muted); }
     .bm-dialogue-notice .bm-assistant-action { min-height:30px; padding:2px 10px; font-size:12px; margin-right:7px; }
     .bm-dialogue-notice { flex-shrink:0; margin:6px 10px 0; padding:7px 10px; border:1px solid var(--border-color); border-radius:10px; font-size:13px; line-height:1.35; color:var(--text-main); background:color-mix(in srgb, var(--bg-main) 82%, transparent); }
-    /* Contesto condiviso r182: interazioni r180 integralmente visibili e
-       toccabili subito (tappe/voci/preset/tema/picks/azioni), ma il percorso
-       è una striscia orizzontale scorribile di una riga invece delle pillole
-       affastellate r180: non blocca risposta Chat né affolla Dialogo/
-       Discernimento. ▸ Tutte le tappe espande a capo (scorribile in verticale
-       dentro la barra), ▾ Compatta torna alla striscia. */
+    /* Contesto condiviso r183: la ricerca Chat BM torna esattamente quella
+       r179 (motore/query/Groq mai toccati da r180): nessuna barra contesto
+       sopra o sotto la risposta dopo una domanda Chat, cosi' .bm-assistant-
+       messages conserva tutta la sua altezza r179. La barra Chat compare
+       SOLO quando l'utente porta esplicitamente il contesto da Dialogo/
+       Discernimento con -> Chat BM, sotto la risposta e compatta, e sparisce
+       dopo Usa/Resta qui. In Dialogo/Discernimento la scelta dichiarata
+       «Da dove partiamo?» resta intera e toccabile subito (striscia
+       scorribile di una riga, preset/tema/picks/azioni visibili); una volta
+       applicato il contesto resta una sola riga scorribile con le azioni
+       fisse a destra, senza banner permanente che schiaccia testi/risultati
+       e senza scroll annidati che intrappolano il dito. */
     .bm-context-bar { flex-shrink:0; }
-    .bm-dialogue-notice.bm-context-bar { max-height:min(30dvh, calc(var(--bm-assistant-vv-height,100dvh) * 0.3)); overflow-y:auto; overscroll-behavior:contain; }
+    .bm-dialogue-notice.bm-context-bar { max-height:min(36dvh, calc(var(--bm-assistant-vv-height,100dvh) * 0.36)); overflow-y:auto; overscroll-behavior:contain; }
+    .bm-disc-why-banner.bm-context-bar { overflow:visible; }
     .bm-context-chat { margin:6px 10px 0; padding:6px 9px; border:1px solid var(--border-color); border-radius:12px; font-size:13px; line-height:1.35; color:var(--text-main); background:color-mix(in srgb, var(--bg-main) 82%, transparent); max-height:min(30dvh, calc(var(--bm-assistant-vv-height,100dvh) * 0.3)); overflow-y:auto; overscroll-behavior:contain; }
     #bmContextChatBar { flex-shrink:0; min-height:0; }
     .bm-context-summary { display:flex; flex-wrap:wrap; align-items:center; gap:6px; min-width:0; }
     .bm-context-summary-text { flex:1 1 150px; min-width:0; overflow-wrap:anywhere; }
-    .bm-disc-why-banner.bm-context-bar { max-height:min(42dvh, calc(var(--bm-assistant-vv-height,100dvh) * 0.42)); overflow-y:auto; overscroll-behavior:contain; }
     .bm-context-summary .bm-assistant-action { flex:0 1 auto; min-height:32px; max-width:100%; padding:2px 10px; font-size:12px; white-space:nowrap; }
     body.bm-paper-on .bm-context-chat { background:#fff3cd; border-color:#c99a2e; color:#3a2a00; }
     body.oled-mode:not(.bm-paper-on) .bm-context-chat { background:#060606; }
-    .bm-context-chips { display:flex; flex-wrap:nowrap; align-items:center; gap:5px; margin-top:7px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; padding-bottom:3px; scrollbar-width:thin; }
+    .bm-context-chips { display:flex; flex-wrap:nowrap; align-items:center; gap:5px; margin-top:7px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; padding-bottom:3px; scrollbar-width:thin; touch-action:pan-x pan-y; -webkit-overflow-scrolling:touch; }
     .bm-context-chips.is-expanded { flex-wrap:wrap; overflow-x:hidden; overflow-y:visible; }
     .bm-context-chips .bm-context-chip { flex:0 0 auto; min-height:32px; padding:3px 10px; font-size:12.5px; white-space:nowrap; max-width:none; text-align:left; }
     .bm-context-chips.is-expanded .bm-context-chip { flex:0 1 auto; white-space:normal; max-width:100%; }
@@ -8064,6 +8070,13 @@ body.oled-mode .pub-ref-badge {
     .bm-context-hint { font-size:12px; color:var(--text-muted); font-weight:700; }
     .bm-context-trunc { font-size:12px; color:var(--text-muted); font-weight:700; }
     .bm-context-actions { margin-top:7px; }
+    /* Applicato: una riga sola. Striscia scorribile a sinistra, azioni
+       sempre visibili a destra; i testi Dialogo e i risultati
+       Discernimento riprendono tutto lo spazio. */
+    .bm-context-applied { display:flex; align-items:center; gap:6px; min-width:0; padding-top:6px; padding-bottom:6px; }
+    .bm-context-applied .bm-context-thread { flex:0 0 auto; font-size:13px; }
+    .bm-context-applied .bm-context-chips { flex:1 1 auto; min-width:0; margin-top:0; padding-bottom:0; }
+    .bm-context-applied .bm-assistant-action { flex:0 0 auto; min-height:32px; padding:2px 9px; font-size:12px; white-space:nowrap; }
     .bm-dialogue-empty { padding:14px 12px; line-height:1.5; color:var(--text-muted); }
     .bm-dialogue-synthesis { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:12px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; }
     .bm-dialogue-synthesis-head { flex-shrink:0; display:flex; gap:7px; align-items:center; padding:9px 10px 0; }
@@ -45209,11 +45222,13 @@ function bmCaptureAnswerContext(text, sources, options = {}) {
   // aiuto/esempi) e mai da testo online non verificato.
   if ((sources || []).length && options.originKind !== "online" && typeof bmDiscCitedRefs === "function") bmDiscCitedRefs(text || "").forEach(addRef);
   if (!refs.length && !study.length && !(sources || []).length) { bmAssistantState.lastAnswerContext = null; bmRenderChatContextBar(); return; }
+  // r183: in Chat nessuna barra percorso dopo la risposta (come r179):
+  // il contesto si offre solo nei tab Dialogo/Discernimento, dichiarato.
   bmAssistantState.lastAnswerContext = bmContextNew({
     query: bmAssistantState.lastQuery, topic: bmAssistantState.lastTopic,
     theme: bmAssistantState.lastTopic || bmAssistantState.lastStudyQuery || "",
     originView: "chat", originLabel: "risposta Chat BM", refs, study,
-    pending: { dialogue: true, discernimento: true }, applied: { chat: true }
+    pending: { dialogue: true, discernimento: true }, applied: {}
   });
   bmRenderChatContextBar();
 }
@@ -45302,18 +45317,19 @@ function bmContextChoiceHtml(view) {
   const headline = bmContextHeadline(c);
   const wrapClass = view === "dialogue" ? "bm-dialogue-notice" : "bm-disc-why-banner";
   if (!c.pending[view]) {
-    // Barra percorso compatta: solo dove il contesto è nato o è stato
-    // portato dall'utente; tappe sempre cliccabili, chiusura sempre sua.
+    // Applicato (r183): una sola riga scorribile, azioni fisse a destra.
+    // Niente banner permanente a piu' righe sopra testi/risultati: era lui
+    // a schiacciare Dialogo/Discernimento dopo la scelta. Tappe/voci,
+    // picks ①②, Metti, -> Chat BM e chiusura restano toccabili subito.
     if (!hasSeed) return "";
     const cross = view !== "chat" && bmAssistantEnabled()
-      ? `<button type="button" class="bm-assistant-action" data-context-choice="to-chat" data-context-view="${view}" data-context-id="${c.id}">→ Chat BM</button>` : "";
+      ? `<button type="button" class="bm-assistant-action" data-context-choice="to-chat" data-context-view="${view}" data-context-id="${c.id}" title="Porta tema, percorso e voci in Chat BM (nessun invio automatico)">→ Chat BM</button>` : "";
     const applyBtn = view === "dialogue"
-      ? `<button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}" ${(c.picks.dialogue || []).length ? "" : "disabled"}>Metti in Dialogo${(c.picks.dialogue || []).length ? ` (${c.picks.dialogue.length}/2)` : ""}</button>` : "";
-    const open = Boolean(c.expanded && c.expanded[view]);
-    return `<div class="${wrapClass} bm-context-bar" data-context-banner="${view}" role="group" aria-label="Percorso del contesto condiviso">
-      <div class="bm-context-summary"><span class="bm-context-summary-text"><b>🧵 Percorso</b> da ${escapeHtml(c.originLabel)} · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` · ${escapeHtml(headline)}` : ""} <span class="bm-context-hint">${view === "dialogue" ? "tocca ① sopra, ② sotto" : "tocca una tappa o una voce per farne il seme"}</span></span>${bmContextToggleHtml(view, c)}</div>
-      ${bmContextChipsHtml(view, c, open)}
-      <div class="bm-disc-actions bm-context-actions">${applyBtn}${cross}<button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="${view}" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕ Contesto</button></div>
+      ? `<button type="button" class="bm-assistant-action" data-context-choice="apply-dialogue" data-context-view="dialogue" data-context-id="${c.id}" ${(c.picks.dialogue || []).length ? "" : "disabled"} title="Metti in Dialogo i testi scelti ① sopra e ② sotto" aria-label="Metti in Dialogo">Metti${(c.picks.dialogue || []).length ? ` (${c.picks.dialogue.length}/2)` : ""}</button>` : "";
+    return `<div class="${wrapClass} bm-context-bar bm-context-applied" data-context-banner="${view}" role="group" aria-label="Percorso del contesto condiviso da ${escapeHtml(c.originLabel)}${headline ? ` ${escapeHtml(headline)}` : ""}: ${view === "dialogue" ? "tocca ① sopra, ② sotto" : "tocca una tappa o una voce per farne il seme"}">
+      <span class="bm-context-thread" aria-hidden="true" title="Percorso da ${escapeHtml(c.originLabel)} · ${escapeHtml(bmContextCountsLabel(c))}">🧵</span>
+      ${bmContextChipsHtml(view, c, false)}
+      ${applyBtn}${cross}<button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="${view}" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso" title="Chiudi il contesto condiviso">✕</button>
     </div>`;
   }
   const d = bmDialogueState(), disc = bmDiscState();
@@ -45364,18 +45380,20 @@ function bmRenderChatContextBar() {
   const bar = document.getElementById("bmContextChatBar");
   if (!bar) return;
   const c = bmContextCurrent();
-  if (!c || c.dismissed.chat || (!c.refs.length && !c.study.length && !bmContextHeadline(c))) { bar.innerHTML = ""; bar.hidden = true; return; }
+  // r183: barra Chat solo su -> Chat BM esplicito (pending.chat). Dopo una
+  // risposta Chat (r179) e dopo Usa/Resta qui la risposta ha tutto lo spazio.
+  if (!c || c.dismissed.chat || !c.pending.chat || (!c.refs.length && !c.study.length && !bmContextHeadline(c))) { bar.innerHTML = ""; bar.hidden = true; return; }
   const headline = bmContextHeadline(c);
   const pendingChat = Boolean(c.pending.chat);
   bar.hidden = false;
   const open = Boolean(c.expanded && c.expanded.chat);
   const chipsScroll = bar.querySelector(".bm-context-chips")?.scrollLeft || 0;
   bar.innerHTML = `<div class="bm-context-bar bm-context-chat" data-context-banner="chat" role="group" aria-label="Contesto condiviso in Chat BM">
-    <div class="bm-context-summary"><span class="bm-context-summary-text"><b>🧵 ${pendingChat ? "Contesto da portare in Chat?" : "Percorso"}</b> da ${escapeHtml(c.originLabel)} · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` · ${escapeHtml(headline)}` : ""} <span class="bm-context-hint">${pendingChat ? "nessun invio automatico: preparo solo la bozza se tocchi tu" : "tocca una tappa o una voce per citarla nella prossima domanda"}</span></span>${c.refs.length || c.study.length ? bmContextToggleHtml("chat", c) : ""}</div>
+    <div class="bm-context-summary"><span class="bm-context-summary-text"><b>🧵 Contesto da portare in Chat?</b> da ${escapeHtml(c.originLabel)} · ${escapeHtml(bmContextCountsLabel(c))}${headline ? ` · ${escapeHtml(headline)}` : ""} <span class="bm-context-hint">nessun invio automatico: preparo solo la bozza se tocchi tu; tocca una tappa per citarla</span></span>${c.refs.length || c.study.length ? bmContextToggleHtml("chat", c) : ""}</div>
     ${bmContextChipsHtml("chat", c, open)}
     <div class="bm-disc-actions bm-context-actions">
       <button type="button" class="bm-assistant-action" data-context-choice="use-chat" data-context-view="chat" data-context-id="${c.id}">Usa come contesto</button>
-      ${pendingChat ? `<button type="button" class="bm-assistant-action" data-context-choice="dismiss" data-context-view="chat" data-context-id="${c.id}">✕ Resta qui</button>` : ""}
+      <button type="button" class="bm-assistant-action" data-context-choice="dismiss" data-context-view="chat" data-context-id="${c.id}">✕ Resta qui</button>
       <button type="button" class="bm-assistant-action" data-context-choice="clear" data-context-view="chat" data-context-id="${c.id}" aria-label="Chiudi il contesto condiviso">✕ Contesto</button>
     </div>
   </div>`;
@@ -45555,7 +45573,9 @@ async function bmApplyContextChoice(view, choice, contextId, pick = "") {
     bmContextRefreshBanner("dialogue");
     const chip = document.querySelector(`[data-context-banner="dialogue"] [data-context-pick="${pick}"]`);
     chip?.focus({ preventScroll: true });
-    chip?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Solo la striscia scorre in orizzontale: nessun salto della vista.
+    const strip = chip?.closest(".bm-context-chips");
+    if (chip && strip) strip.scrollLeft += chip.getBoundingClientRect().left - strip.getBoundingClientRect().left - 6;
     return;
   }
   if (choice === "theme") { await bmContextApplyDiscPick(c, "theme"); return; }
@@ -45580,6 +45600,7 @@ async function bmApplyContextChoice(view, choice, contextId, pick = "") {
   if (choice === "use-chat") {
     c.pending.chat = false;
     c.applied.chat = true;
+    c.dismissed.chat = true; // bozza nel campo: barra via, risposta libera
     const input = document.getElementById("bmAssistantInput");
     if (input) {
       const draft = bmContextChatDraft(c);
@@ -46315,8 +46336,8 @@ function ensureBmAssistantDom() {
         </div>
         <div id="bmDialogueView" aria-label="Dialogo: passo sopra, voce sotto"></div>
         <div id="bmDiscernimentoView" aria-label="Discernimento: collegamenti spiegati del seme"></div>
-        <div id="bmContextChatBar" hidden></div>
         <div class="bm-assistant-messages" id="bmAssistantMessages" role="log" aria-live="off" aria-label="Conversazione con BM"></div>
+        <div id="bmContextChatBar" hidden></div>
         <div class="bm-assistant-voicebar" role="group" aria-label="Controlli voce BM">
           <button type="button" class="bm-assistant-voice-btn" id="bmAssistantVoiceToggleBtn" aria-pressed="false" title="Attiva o disattiva le risposte vocali">🔈 Voce: No</button>
           <span class="bm-assistant-voice-spacer"></span>
