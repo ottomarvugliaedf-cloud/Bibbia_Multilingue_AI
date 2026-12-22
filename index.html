@@ -673,6 +673,12 @@
       margin-left: 1px;
       margin-right: 1px;
     }
+    /* Riferimento pubblicazione lungo/composto: la pillola si spezza dentro
+       i propri bordi (mai oltre il contenitore), la punteggiatura resta
+       incollata fuori e il segmento seguente va a capo intero. */
+    .bm-nowrap-pill .pub-ref-badge {
+      white-space: normal;
+    }
     /* Transizione Cinematografica a 120Hz sul cambio vista/capitolo */
     @keyframes bmViewFadeIn {
       from { opacity: 0.35; transform: translate3d(0, 5px, 0); }
@@ -2279,6 +2285,12 @@
     }
 .pub-ref-badge {
   display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
   background: rgba(156, 39, 176, 0.18);
   color: #e1bee7;
   border: 1px solid #ba68c8;
@@ -21663,7 +21675,7 @@ const BM_BIBLE_REF_REGEXES = (() => {
 const BM_BIBLE_CHAIN_RE = BM_BIBLE_REF_REGEXES.chain;
 const BM_BIBLE_TAIL_SEG_RE = BM_BIBLE_REF_REGEXES.tailSeg;
 
-const BM_PUB_REF_RE = (() => {
+const BM_PUB_REF_REGEXES = (() => {
   const INV = String.raw`[\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]`;
   const WS_INV = String.raw`[ \t\f\v\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\u00AD\u034F\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]`;
   const SEP = String.raw`${WS_INV}+`;
@@ -21672,7 +21684,7 @@ const BM_PUB_REF_RE = (() => {
   const HY = String.raw`[–—\-\u2010\u2011\u2012\u2212]`;
   const PG_TOK = String.raw`(?:[Pp][Pp]?\.|[Pp][AaÁá][Gg][Gg]?[Ss]?(?:\.|\b))`;
   const PAR_TOK = String.raw`(?:[Pp][AaÁá][Rr][Rr]?[Ss]?(?:\.:?|:|\b)|[Pp][Aa][Rr][Aa][Gg][Rr][Aa][Ff][OoIi]\b|[Pp][ÁáAa][Rr][Rr][Aa][Ff][Oo][Ss]?\b|[Pp][Aa][Rr][ÁáAa][Gg][Rr][Aa][Ff][Oo][Ss]?\b|[Pp][Aa][Rr][Aa][Gg][Rr][Aa][Pp][Hh][Ss]?\b|¶+|§§?|[Pp][Uu][Nn][Tt][OoIi]\b)`;
-  const SEC_TOK = String.raw`(?:[Cc]ap\.|[Cc]h\.|[Cc]hap\.|[Ll]ez\.|[Ss]ez\.|[Ss]ec\.|[Ss]toria\b|${PG_TOK})`;
+  const SEC_TOK = String.raw`(?:[Cc]ap\.|CAP\.|[Cc]h\.|[Cc]hap\.|[Ll]ez\.|LEZ\.|[Ss]ez\.|SEZ\.|[Ss]ec\.|SEC\.|[Ss]toria\b|${PG_TOK})`;
   const NUM_BOOK_12 = String.raw`(?:Sam(?:uel(?:e)?)?|S[am]|Re(?:yes|is|y)?|Ki(?:ngs)?|Rs|Cr(?:[oóô]n(?:ache|icas)?|o)?|Ch(?:ron(?:icles)?)?|Cor(?:[ií]nt(?:i|hians|ios)|inzi)?|Co|Tess?(?:alon(?:icesi|icenses))?|Thess?(?:alonians)?|T[hs]|Te|Tim(?:[oó]teo|othy)?|T[im]|Piet(?:ro)?|Pet(?:er)?|Ped(?:ro)?|P[te]|Giov(?:anni)?|Gv|Jo(?:hn|[ãa]o)?|Juan|Jn)`;
   const NUM_BOOK_3 = String.raw`(?:Giov(?:anni)?|Gv|Jo(?:hn|[ãa]o)?|Juan|Jn)`;
   const NUM_BAD_END = String.raw`(?:\.\d|\/\d|${OPT}:\d|[A-Za-zÀ-ÿ°ªº])`;
@@ -21681,21 +21693,186 @@ const BM_PUB_REF_RE = (() => {
   const NUM_END = String.raw`(?!\d|${NUM_BAD_END})`;
   const NUM_TOK = String.raw`${NUM_GUARD}\d+${NUM_END}(?:${OPT}${HY}${OPT}\d+${NUM_END})?`;
   const N = String.raw`${NUM_TOK}(?:${OPT},${OPT}${NUM_TOK})*`;
-  const PG = String.raw`(?:${CSEP}${PG_TOK}${OPT}${N})`;
-  const PAR = String.raw`(?:${CSEP}${PAR_TOK}${OPT}${N})`;
-  return new RegExp(
-    String.raw`\b(?:` +
-    String.raw`(?:w|wp|ws|g|km|mwb|yb)\d{0,2}${SEP}\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?:${PG}|${SEP}${N})?${PAR}?` +
+  // Lista pagine/paragrafi: ", 13 par. 17" non è il paragrafo 13 della
+  // stessa voce, è il segmento composto seguente (articolo 13, par. 17):
+  // la virgola resta alla coda, mai inghiottita nella lista precedente.
+  const N_LOC = String.raw`${NUM_TOK}(?:${OPT},${OPT}${NUM_TOK}(?!${SEP}(?:${PAR_TOK}|${PG_TOK}|${SEC_TOK})))*`;
+  const PG = String.raw`(?:${CSEP}${PG_TOK}${OPT}${N_LOC})`;
+  const PAR = String.raw`(?:${CSEP}${PAR_TOK}${OPT}${N_LOC})`;
+  const LOC = String.raw`(?:${PG}${PAR}?|${PAR})`;
+  const BASE =
+    String.raw`(?:w|wp|ws|g|km|mwb|yb)\d{0,2}${SEP}\d{1,2}\/\d{1,2}(?:\/\d{2,4})?(?:${PG}|${SEP}${N}${PG}?)?${PAR}?` +
     String.raw`|` +
-    String.raw`(?:w|wp|ws|g|mwb)\d{2}${INV}*\.${INV}*\d{1,2}(?:${PG}|${SEP}${N})?${PAR}?` +
+    String.raw`(?:w|wp|ws|g|km|mwb)\d{2}${INV}*\.${INV}*\d{1,2}(?:${PG}|${SEP}${N}${PG}?)?${PAR}?` +
     String.raw`|` +
-    String.raw`(?:g|yb|km|mwb)\d{2}(?:${PG}|${SEP}${N})${PAR}?` +
+    String.raw`(?:g|yb|km|mwb)\d{2}(?:${PG}|${SEP}${N}${PG}?)${PAR}?` +
     String.raw`|` +
     String.raw`(?:it-[12]|it|si|dx|bhs|bh|rs|kl|jr|re|ia|cl|lvs|lv|lff|lfb|ypq|yp[12]?|dp|ed|gt|pm|kr|th|ba|ad|be|bt|od|ol|ct|cv|hl|im|jd|jv|lr|my|ph|pr|rr|sg|sp|tp|uw|wiy|wi|wb|wh|iw|fy|gm|gr|jy|nh|yc|lp|rp|cf|ca|mb|rj|we|ds|sn|br|ka|jh|yy|gh|gb|sjb|su|ta|dw|wly|rc|bm|bp|wsp|ms)${SEP}${SEC_TOK}${OPT}${N}${PG}?${PAR}?` +
     String.raw`|` +
-    String.raw`(?:Perspicacia,\s+vol\.|Insight,\s+Vol\.|Estudo\s+Perspicaz,\s+vol\.)${OPT}[12],${SEP}${PG_TOK}${OPT}${N}${PAR}?` +
-    String.raw`)`, "g");
+    String.raw`(?:Perspicacia,\s+vol\.|Insight,\s+Vol\.|Estudo\s+Perspicaz,\s+vol\.)${OPT}[12],${SEP}${PG_TOK}${OPT}${N_LOC}${PAR}?`;
+  // Coda composta con prefisso eliso ("w25.02 11 par. 16; 13 par. 17"):
+  // stesso articolo/numero eliso, locatore esplicito oppure numero nudo
+  // solo se chiuso da punteggiatura/fine, così la prosa
+  // seguente ("; 13 persone…") non viene mai inghiottita.
+  const TERM = String.raw`(?=${OPT}(?:;|\)|\]|\}|[.!?](?!\d)|[»”'’*†]|$))`;
+  // Numeri di coda semplici: il locatore obbligatorio (o il terminatore
+  // per il numero nudo) esclude già i libri biblici numerati, quindi la
+  // guardia NUM_GUARD della base non va ripetuta a ogni segmento.
+  const NUM_S = String.raw`\d+${NUM_END}(?:${OPT}${HY}${OPT}\d+${NUM_END})?`;
+  const N_S = String.raw`${NUM_S}(?:${OPT},${OPT}${NUM_S})*`;
+  const N_LOC_S = String.raw`${NUM_S}(?:${OPT},${OPT}${NUM_S}(?!${SEP}(?:${PAR_TOK}|${PG_TOK}|${SEC_TOK})))*`;
+  const PG_S = String.raw`(?:${CSEP}${PG_TOK}${OPT}${N_LOC_S})`;
+  const PAR_S = String.raw`(?:${CSEP}${PAR_TOK}${OPT}${N_LOC_S})`;
+  const LOC_S = String.raw`(?:${PG_S}${PAR_S}?|${PAR_S})`;
+  const VOL_SEG = String.raw`(?:[Vv][Oo][Ll]\.${OPT}[12](?:(?:${OPT},)?(?:${LOC_S}|${TERM})|${OPT},${OPT}${N_S}(?:${PAR_S}|${TERM})))`;
+  const DATE_SEG = String.raw`(?:(?:0?[1-9]|[12]\d|3[01])\/(?:0?[1-9]|1[0-2])(?:\/\d{2,4})?(?:${LOC_S}|${SEP}${N_S}(?:${LOC_S}|${TERM})|${TERM}))`;
+  const ISSUE_SEG = String.raw`(?:(?:\d{2}${INV}*\.${INV}*(?:0[1-9]|1[0-2])|\.${INV}*(?:0[1-9]|1[0-2]))(?:${LOC_S}|${SEP}${N_S}(?:${LOC_S}|${TERM})|${TERM}))`;
+  const SEC_SEG = String.raw`(?:${SEC_TOK}${OPT}${N_S}${PG_S}?${PAR_S}?)`;
+  const SEG_LOC =
+    String.raw`(?:${VOL_SEG}|${DATE_SEG}|${ISSUE_SEG}|${SEC_SEG}` +
+    String.raw`|${PAR_TOK}${OPT}${N_LOC_S}${PG_S}?` +
+    String.raw`|${N_S}(?:${LOC_S}|${CSEP}${SEC_SEG}))`;
+  const SEG_BARE = String.raw`(?:${N_S}${TERM})`;
+  const CONJ = String.raw`(?:[Ee]|[Ee]d|[Aa]nd|[Yy]|[Oo]|[Oo]u|[Oo]r)`;
+  const TAIL_SEP =
+    String.raw`(?:${OPT};${OPT}(?:${CONJ}${SEP})?|${OPT},${OPT}(?:${CONJ}${SEP})?|${SEP}${CONJ}${SEP})`;
+  const TAIL_START = String.raw`(?=\d|\.${INV}*\d|[Vv][Oo][Ll]\.|${PG_TOK}|${PAR_TOK}|${SEC_TOK})`;
+  const TAIL = String.raw`(?:${TAIL_SEP}${TAIL_START}(?:${SEG_LOC}|${SEG_BARE}))`;
+  return {
+    base: new RegExp(String.raw`^(?:${BASE})`),
+    tail: new RegExp(String.raw`^(${TAIL_SEP})(${SEG_LOC}|${SEG_BARE})`),
+    ref: new RegExp(String.raw`\b(?:${BASE})(?:${TAIL})*`, "g")
+  };
 })();
+const BM_PUB_REF_RE = BM_PUB_REF_REGEXES.ref;
+const BM_PUB_BASE_RE = BM_PUB_REF_REGEXES.base;
+const BM_PUB_TAIL_RE = BM_PUB_REF_REGEXES.tail;
+
+// Espande il segmento eliso di un riferimento composto ereditando il
+// contesto dal segmento precedente già espanso ("13 par. 17" dopo
+// "w25.02 11 par. 16" diventa "w25.02 13 par. 17"; un successivo
+// "par. 18" eredita articolo 13, non 11). L'etichetta visibile resta
+// quella scritta nella fonte, come nelle catene di versetti.
+function bmPubExpandElidedRef(prevRef, seg) {
+  const prev = String(prevRef || "").replace(/\s+/g, " ").trim();
+  const part = String(seg || "").replace(/\s+/g, " ").trim();
+  if (!prev || !part) return part || prev;
+  const isVol = /^vol\./i.test(part);
+  const isDate = /^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b/.test(part);
+  const isIssue = /^\d{2}\.\d{1,2}\b/.test(part);
+  const isMonth = /^\.\d{1,2}\b/.test(part);
+  const isLocator = /^(?:pp?\.|(?:pagg?|pags?|págs?)(?:\.|\b)|parr?(?:\.:?|:|\b)|pars\.|párrs?(?:\.:?|:|\b)|paragraf[oi]\b|párrafos?\b|parágrafos?\b|paragraphs?\b|punt[oi]\b|¶|§|cap\.|ch\.|chap\.|lez\.|sez\.|sec\.|storia\b|vol\.)/i.test(part);
+  const isBareNum = /^\d+(?:\s*[-–—]\s*\d+)?(?:\s*,\s*\d+(?:\s*[-–—]\s*\d+)?)*$/.test(part);
+  let m = prev.match(/^(Perspicacia|Insight|Estudo Perspicaz)(?:,\s*vol\.\s*([12]))?/i);
+  if (m) {
+    if (isVol) return `${m[1]}, ${part}`;
+    const withVol = m[2] ? `${m[1]}, vol. ${m[2]}` : m[1];
+    if (isBareNum) return `${withVol}, p. ${part}`;
+    const numLoc = part.match(/^(\d+(?:\s*[-–—]\s*\d+)?)\s+(.+)$/);
+    if (numLoc && /^(?:parr?(?:\.:?|:|\b)|pars\.|párrs?(?:\.:?|:|\b)|punt[oi]\b|¶|§)/i.test(numLoc[2])) {
+      return `${withVol}, p. ${numLoc[1]} ${numLoc[2]}`;
+    }
+    if (isLocator && !/^(?:pp?\.|(?:pagg?|pags?|págs?)(?:\.|\b))/i.test(part)) {
+      const page = prev.match(/\b(pp?\.|pagg?\.|págs?\.)\s*(\d+(?:\s*[-–—]\s*\d+)?)/i);
+      if (page) return `${withVol}, ${page[1]} ${page[2]} ${part}`;
+    }
+    return `${withVol}, ${part}`;
+  }
+  m = prev.match(/^(w|wp|ws|g|km|mwb)(\d{2})\.(\d{1,2})(?:\s+(\d+))?/i);
+  if (m) {
+    const issue = `${m[1]}${m[2]}.${m[3]}`;
+    if (isIssue) return `${m[1]}${part}`;
+    if (isMonth) return `${m[1]}${m[2]}${part}`;
+    if (isDate) return `${m[1]}${m[2]} ${part}`;
+    if (isLocator) return `${issue}${m[4] ? " " + m[4] : ""} ${part}`;
+    return `${issue} ${part}`;
+  }
+  m = prev.match(/^(w|wp|ws|g|km|mwb|yb)(\d{0,2})\s+(\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)(?:\s+(\d+))?/i);
+  if (m) {
+    const dated = `${m[1]}${m[2]} ${m[3]}`;
+    if (isDate) return `${m[1]}${m[2]} ${part}`;
+    if (isIssue) return `${m[1]}${part}`;
+    if (isMonth) return `${m[1]}${m[2]}${part}`;
+    if (isLocator) return `${dated}${m[4] ? " " + m[4] : ""} ${part}`;
+    return `${dated} ${part}`;
+  }
+  m = prev.match(/^(g|yb|km|mwb)(\d{2})(?:\s+(\d+))?/i);
+  if (m) {
+    const yearly = `${m[1]}${m[2]}`;
+    if (isIssue && m[1].toLowerCase() === "yb") {
+      const rest = part.replace(/^\d{2}\.\d{2}\s*/, "");
+      return `${m[1]}${part.slice(0, 2)}${rest ? " " + rest : ""}`;
+    }
+    if (isIssue) return `${m[1]}${part}`;
+    if (isMonth) return `${yearly}${part}`;
+    if (isDate) return `${yearly} ${part}`;
+    if (isLocator) return `${yearly}${m[3] ? " " + m[3] : ""} ${part}`;
+    return `${yearly} ${part}`;
+  }
+  m = prev.match(/^([a-z]+(?:-[12]|\d)?)\b/i);
+  if (m) {
+    const code = m[1];
+    if (isIssue || isMonth || isDate) return `${code} ${part}`;
+    const locTokens = [...prev.matchAll(/\b(cap\.|ch\.|chap\.|lez\.|sez\.|sec\.|storia|pp?\.|pagg?\.|págs?\.)\s*(\d+(?:\s*[-–—]\s*\d+)?)/gi)];
+    const lastLoc = locTokens.length ? locTokens[locTokens.length - 1] : null;
+    if (isBareNum) {
+      return lastLoc ? `${code} ${lastLoc[1]} ${part}` : `${code} ${part}`;
+    }
+    const numLoc = part.match(/^(\d+(?:\s*[-–—]\s*\d+)?)\s+(.+)$/);
+    if (numLoc && lastLoc && /^(?:parr?(?:\.:?|:|\b)|pars\.|párrs?(?:\.:?|:|\b)|punt[oi]\b|¶|§|pp?\.|(?:pagg?|pags?|págs?)(?:\.|\b))/i.test(numLoc[2])) {
+      return `${code} ${lastLoc[1]} ${numLoc[1]} ${numLoc[2]}`;
+    }
+    if (isLocator && !/^(?:cap\.|ch\.|chap\.|lez\.|sez\.|sec\.|storia\b)/i.test(part)) {
+      const sec = prev.match(/\b(cap\.|ch\.|chap\.|lez\.|sez\.|sec\.|storia)\s*(\d+(?:\s*[-–—]\s*\d+)?)/i);
+      const page = prev.match(/\b(pp?\.|pagg?\.|págs?\.)\s*(\d+(?:\s*[-–—]\s*\d+)?)/i);
+      const ctx = [sec ? `${sec[1]} ${sec[2]}` : "", page && !/^(?:pp?\.|(?:pagg?|pags?|págs?)(?:\.|\b))/i.test(part) ? `${page[1]} ${page[2]}` : ""].filter(Boolean).join(" ");
+      if (ctx) return `${code} ${ctx} ${part}`;
+    }
+    return `${code} ${part}`;
+  }
+  return part;
+}
+
+// Spezza un riferimento composto nei suoi segmenti cliccabili, in ordine,
+// conservando separatore ed etichetta originali; ogni segmento eliso
+// porta in data-ref la forma espansa e coerente.
+function bmPubRefSegments(clean) {
+  const text = String(clean || "").trim();
+  const baseM = text.match(BM_PUB_BASE_RE);
+  if (!baseM) return [{ label: text, ref: text, sep: "" }];
+  const segments = [{ label: baseM[0], ref: baseM[0], sep: "" }];
+  let rest = text.slice(baseM[0].length);
+  while (rest) {
+    const tailM = rest.match(BM_PUB_TAIL_RE);
+    if (!tailM) {
+      const last = segments[segments.length - 1];
+      last.label += rest;
+      last.ref += rest;
+      break;
+    }
+    const label = tailM[2].trim();
+    segments.push({
+      label,
+      ref: bmPubExpandElidedRef(segments[segments.length - 1].ref, label),
+      sep: tailM[1]
+    });
+    rest = rest.slice(tailM[0].length);
+  }
+  return segments;
+}
+
+// Separatore composto a schermo: ";" e "," restano incollati alla
+// pillola precedente (mai orfani a inizio riga), il segmento seguente
+// va a capo senza orfani; la congiunzione resta col segmento che introduce.
+function bmPubSepHtml(sep) {
+  const core = String(sep || "").replace(/\s+/g, " ").trim();
+  if (!core) return " ";
+  if (core === ";" || core === ",") return `${core} `;
+  const punctConj = core.match(/^([;,])\s+(e|ed|and|y|o|ou|or)$/i);
+  if (punctConj) return `${punctConj[1]} ${punctConj[2]}&nbsp;`;
+  if (/^(?:e|ed|and|y|o|ou|or)$/i.test(core)) return ` ${core}&nbsp;`;
+  return ` ${core} `;
+}
 
 // Unità temporali/numeriche ed ere storiche IT/EN/ES/PT che escludono falsi positivi (es. "Giuda 17 anni", "Esodo 1513 a.E.V.", "Mateo 2 a. e. c.", "Judas 14 AEC")
 const BM_SINGLE_CH_NON_VERSE_UNIT_RE = /^\s+(?:anni|anno|mesi|mese|giorni|giorno|mila|citta|uomini|figli|tribu|re|volte|generazioni|principi|sacerdoti|profeti|secoli|secolo|cubiti|sicli|talenti|stadi|a\.?\s*e\.?\s*v\.?|e\.\s*v\.?|a\.?\s*e\.?\s*c\.?|e\.\s*c\.?|a\.\s*de\s+la\s+e\.\s*c\.?|a\.\s*c\.?|d\.\s*c\.?|b\.?\s*c\.?\s*e\.?|b\.\s*c\.?|c\.\s*e\.?|a\.\s*d\.?|years?|months?|days?|thousand|cities|men|sons|tribes?|kings?|anos?|meses|dias|mil|ciudades|hombres|hijos|tribus|reyes|cidades|homens|filhos|reis)(?=$|[^\p{L}\p{N}])/iu;
@@ -22161,9 +22338,12 @@ function applyPubAndBibleLinksToEscapedHtml(escapedHtml, defaultBookId = null, l
         .replace(/(\b(?:[Pp][Pp]?|[Pp][AaÁá][Gg][Gg]?[Ss]?|[Pp][AaÁá][Rr][Rr]?[Ss]?)\.)(\d)/g, "$1 $2")
         .replace(/\s+/g, " ")
         .trim();
-      return options.livePub
-        ? `<span class="pub-ref-badge" role="button" tabindex="0" data-bm-live-pub="${clean}" data-lang="${cleanLangHint}">📙 ${clean}</span>`
-        : `<span class="pub-ref-badge" role="button" tabindex="0" data-ref="${clean}" data-lang="${cleanLangHint}" onclick="onPubRefClick(event, this.getAttribute('data-ref'), this.getAttribute('data-lang'))">📙 ${clean}</span>`;
+      return bmPubRefSegments(clean).map((seg, segIdx) => {
+        const sepHtml = segIdx ? bmPubSepHtml(seg.sep) : "";
+        return sepHtml + (options.livePub
+          ? `<span class="pub-ref-badge" role="button" tabindex="0" data-bm-live-pub="${seg.ref}" data-lang="${cleanLangHint}">📙 ${seg.label}</span>`
+          : `<span class="pub-ref-badge" role="button" tabindex="0" data-ref="${seg.ref}" data-lang="${cleanLangHint}" onclick="onPubRefClick(event, this.getAttribute('data-ref'), this.getAttribute('data-lang'))">📙 ${seg.label}</span>`);
+      }).join("");
     });
   });
 
@@ -22251,7 +22431,7 @@ function pubRefParse(ref) {
   const r = String(ref || "").replace(/\s+/g, " ").trim();
   const max2000Year = Math.min(99, (new Date().getFullYear() % 100) + 5);
   const yearOf = (yy) => (Number(yy) <= max2000Year ? 2000 + Number(yy) : 1900 + Number(yy));
-  let m = r.match(/^(w|wp|ws|g|mwb)(\d{2})\.(\d{1,2})\b\s*(.*)$/i);
+  let m = r.match(/^(w|wp|ws|g|km|mwb)(\d{2})\.(\d{1,2})\b\s*(.*)$/i);
   if (m) return { code: m[1].toLowerCase(), fmt: "new", year: yearOf(m[2]), month: Number(m[3]), rest: m[4] };
   m = r.match(/^(w|wp|ws|g|km|mwb|yb)(\d{0,2})\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b\s*(.*)$/i);
   if (m) {
