@@ -14019,9 +14019,34 @@ function getBiblicalUnitsMatcher() {
   return bmUnitsMatcherCache;
 }
 
+// Esclusioni e varianti NT del matcher unita': fonte unica per il linker
+// nel testo e per la scheda Metrologia BM, cosi' la scheda non dichiara
+// ne' apre un'unita' che il linker nativo scarterebbe o rimapperebbe.
+function bmBiblicalUnitMatchExcluded(unitObj, normForm, unitSurface, qtyRaw, halfSuffix, bookId) {
+  const isNt = Number(bookId) >= 40;
+  if (unitObj.id === "heshvan" && normForm === "bul" && unitSurface[0] !== "B") return true;
+  if (!isNt && ((unitObj.id === "assarione" && (normForm === "asse" || normForm === "assi")) || unitObj.id === "braccio" || unitObj.id === "libbra" || unitObj.id === "modio")) return true;
+  if (unitObj.requireQty && !qtyRaw && normForm !== "homer") return true;
+  const isBareIndefArt = Boolean(qtyRaw) && /^un[oa]?$/i.test(qtyRaw.trim()) && !halfSuffix;
+  if (unitObj.id === "dito" && (isNt || isBareIndefArt)) return true;
+  if (unitObj.id === "canna" && isBareIndefArt && Number(bookId) !== 26 && Number(bookId) !== 66) return true;
+  if (unitObj.id === "braccio" && isBareIndefArt) return true;
+  return false;
+}
+function bmBiblicalUnitResolvedTarget(unitObj, qtyRaw, halfSuffix, bookId) {
+  let targetId = unitObj.id;
+  let qty = qtyRaw ? parseItalianBibleQuantity(qtyRaw) : 1;
+  if (halfSuffix) qty += 0.5;
+  if (Number(bookId) >= 40 && targetId === "talento_at") targetId = "talento_nt";
+  if (Number(bookId) >= 40 && targetId === "mina_at") targetId = "mina_nt";
+  if (Number(bookId) >= 40 && targetId === "dracma" && qty === 2 && !halfSuffix) {
+    targetId = "didracma";
+    qty = 1;
+  }
+  return { targetId, qty };
+}
 function linkBiblicalUnitsInHtml(html, bookId) {
   const { rgx, formLookup } = getBiblicalUnitsMatcher();
-  const isNt = Number(bookId) >= 40;
   return html.split(/(<[^>]*>)/).map((part, pIdx, arr) => {
     if (part.startsWith("<")) return part;
     const prevTag = pIdx > 0 ? arr[pIdx - 1] : "";
@@ -14040,41 +14065,11 @@ function linkBiblicalUnitsInHtml(html, bookId) {
       const fullSurface = part.slice(matchStart, matchEnd);
       const normForm = normalizeForSearch(unitSurface.replace(/\u00A0/g, " "));
       const unitObj = formLookup.get(normForm);
-      if (!unitObj) { rgx.lastIndex = matchEnd; continue; }
-      if (unitObj.id === "heshvan" && normForm === "bul" && unitSurface[0] !== "B") {
+      if (!unitObj || bmBiblicalUnitMatchExcluded(unitObj, normForm, unitSurface, qtyRaw, halfSuffix, bookId)) {
         rgx.lastIndex = matchEnd;
         continue;
       }
-      if (!isNt && ((unitObj.id === "assarione" && (normForm === "asse" || normForm === "assi")) || unitObj.id === "braccio" || unitObj.id === "libbra" || unitObj.id === "modio")) {
-        rgx.lastIndex = matchEnd;
-        continue;
-      }
-      if (unitObj.requireQty && !qtyRaw && normForm !== "homer") {
-        rgx.lastIndex = matchEnd;
-        continue;
-      }
-      const isBareIndefArt = Boolean(qtyRaw) && /^un[oa]?$/i.test(qtyRaw.trim()) && !halfSuffix;
-      if (unitObj.id === "dito" && (isNt || isBareIndefArt)) {
-        rgx.lastIndex = matchEnd;
-        continue;
-      }
-      if (unitObj.id === "canna" && isBareIndefArt && Number(bookId) !== 26 && Number(bookId) !== 66) {
-        rgx.lastIndex = matchEnd;
-        continue;
-      }
-      if (unitObj.id === "braccio" && isBareIndefArt) {
-        rgx.lastIndex = matchEnd;
-        continue;
-      }
-      let targetId = unitObj.id;
-      let qty = qtyRaw ? parseItalianBibleQuantity(qtyRaw) : 1;
-      if (halfSuffix) qty += 0.5;
-      if (isNt && targetId === "talento_at") targetId = "talento_nt";
-      if (isNt && targetId === "mina_at") targetId = "mina_nt";
-      if (isNt && targetId === "dracma" && qty === 2 && !halfSuffix) {
-        targetId = "didracma";
-        qty = 1;
-      }
+      const { targetId, qty } = bmBiblicalUnitResolvedTarget(unitObj, qtyRaw, halfSuffix, bookId);
       const resolvedUnit = BM_BIBLICAL_UNITS_BY_ID.get(targetId) || unitObj;
       out += part.slice(lastIdx, matchStart);
       out += `<span class="bm-unit-link" role="button" tabindex="0" title="⚖️ Tocca per convertire (${escapeHtml(resolvedUnit.name)})" onclick="event.stopPropagation(); openBiblicalUnitPeekModal('${targetId}', ${qty}, this.textContent)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();openBiblicalUnitPeekModal('${targetId}', ${qty}, this.textContent);}">${fullSurface}</span>`;
@@ -46166,7 +46161,19 @@ async function bmApplyContextChoice(view, choice, contextId, pick = "") {
     await bmContextApplyDialogue(c);
     return;
   }
-  if (choice === "preset-divergence") { try{ const dv=bmStudySession().divergences.slice(-1)[0]; if(dv&&dv.local&&dv.online){ await openBmDialogue({top:{kind:"bi12",...dv.local,text:""},bottom:{kind:"bi12",...dv.online,text:""},preserve:true,keepContextBar:true}); bmDialogueState().notice="Divergenza dichiarata: sopra ancora locale, sotto passo online, scelti da te."; renderBmDialogue(); } }catch(_e){} return; }
+  if (choice === "preset-divergence") {
+    try {
+      const dv = bmStudySession().divergences.slice(-1)[0];
+      if (dv && dv.local && dv.online) {
+        c.pending.dialogue = false;
+        c.applied.dialogue = true;
+        await openBmDialogue({ top: { kind: "bi12", ...dv.local, text: "" }, bottom: { kind: "bi12", ...dv.online, text: "" }, preserve: true, keepContextBar: true });
+        bmDialogueState().notice = "Divergenza dichiarata: sopra ancora locale, sotto passo online, scelti da te.";
+        renderBmDialogue();
+      }
+    } catch (_e) {}
+    return;
+  }
   if (choice === "preset-study") {
     c.picks.dialogue = ["r0", "s0"];
     await bmContextApplyDialogue(c);
@@ -49348,7 +49355,18 @@ function bmNativeEngineSources(query, analysis, ref) {
       ["Aramaico", typeof BM_ARAMAIC_MORPH_RAW !== "undefined" ? BM_ARAMAIC_MORPH_RAW : []]
     ];
     const morphHits = [];
-    tokens.slice(0,4).forEach(t=>{ const r=bmMorphResolveItalianWord(t); if(r&&r.code&&!morphHits.some(h=>String(h.r[2]||"").toUpperCase().includes(r.code))) morphHits.push({lang:r.langLabel||"Originale",r:[t,r.lemma||r.orig||"",r.code,r.pos||"",[],r.gloss||r.def||"",r.note||""],score:90}); });
+    // Risoluzione italiano->Strong solo se la domanda chiede le lingue
+    // originali (o cita un codice): nelle domande tematiche generiche
+    // le schede Morfologia ad alta priorita' non devono irrompere.
+    if (wants.wantsOriginalLang || codes.length) {
+      tokens.slice(0, 4).forEach(t => {
+        const r = bmMorphResolveItalianWord(t);
+        if (r && r.code && !morphHits.some(h => String(h.r[2] || "").toUpperCase().includes(r.code))) {
+          morphHits.push({ lang: r.langLabel || (/^G/i.test(String(r.code)) ? "Greco" : "Ebraico"),
+            r: [t, r.lemma || r.orig || "", r.code, r.pos || "", [], r.gloss || r.def || "", r.note || ""], score: 90 });
+        }
+      });
+    }
     for (const [lang, rows] of morphSets) {
       for (const r of rows || []) {
         if (!Array.isArray(r)) continue;
@@ -49356,7 +49374,13 @@ function bmNativeEngineSources(query, analysis, ref) {
         const glossNorm = bmAssistantNorm(r[5] || "");
         const codeHit = codes.length && codes.some(c => code.split(/[^HG0-9]+/).includes(c));
         const glossHit = wants.wantsOriginalLang && tokens.some(t => t.length >= 4 && ` ${glossNorm} `.includes(` ${t} `));
-        if (codeHit || glossHit) morphHits.push({ lang, r, score: codeHit ? 100 : 60 });
+        // Niente schede duplicate per lo stesso codice Strong: la
+        // risoluzione italiano->Strong e il glossHit possono colpire
+        // lo stesso lemma (es. agape G26) da due vie.
+        const hitCodes = code.split(/[^HG0-9]+/).filter(Boolean);
+        if ((codeHit || glossHit) && !morphHits.some(h => String(h.r[2] || "").toUpperCase().split(/[^HG0-9]+/).some(c => hitCodes.includes(c)))) {
+          morphHits.push({ lang, r, score: codeHit ? 100 : 60 });
+        }
       }
     }
     morphHits.sort((a, b) => b.score - a.score).slice(0, 3).forEach(({ lang, r }) => {
@@ -49366,7 +49390,7 @@ function bmNativeEngineSources(query, analysis, ref) {
         title: `${r[1]} (${r[2]})`,
         text: `Forma ${r[0]} · ${r[3]}${Array.isArray(r[4]) && r[4].length ? " · " + r[4].join(", ") : ""} — ${r[5]}${r[6] ? " " + r[6] : ""}`,
         score: 320, matchedTokens: tokens,
-        actions: [bmAssistantActionButton("Apri Morfologia", "open_morphology", { lang: lang === "Greco" ? "gr" : "he", surface: String(r[0] || r[1] || "") })]
+        actions: [bmAssistantActionButton("Apri Morfologia", "open_morphology", { lang: /^G/i.test(String(r[2] || "")) ? "gr" : (lang === "Greco" ? "gr" : "he"), surface: String(r[1] || r[0] || "") })]
       });
     });
   } catch (_e) {}
@@ -49428,7 +49452,33 @@ function bmNativeEngineSources(query, analysis, ref) {
   } catch (_e) {}
   try {
     try{ if(ref&&ref.bookId&&typeof findGenealogyContextForChapter==="function"){ const gc=findGenealogyContextForChapter(ref.bookId,ref.chapter); if(gc) out.push({kind:"genealogy",nativeTier:3,label:"Genealogia del capitolo · motore nativo",title:"Contesto genealogico del capitolo",text:bmGenealogyReadable(gc),score:290,matchedTokens:tokens,actions:[bmAssistantActionButton("Apri Genealogia","open_genealogy",{tab:"kings"})]}); } }catch(_e){}
-    try{ if(ref&&typeof getBiblicalUnitsMatcher==="function"&&typeof bmAssistantCurrentRefText==="function"){ const txt=bmAssistantCurrentRefText(ref); const mm=getBiblicalUnitsMatcher(); if(txt&&mm&&mm.rgx&&mm.rgx.test(txt)) out.push({kind:"metrology",nativeTier:3,label:"Metrologia nel versetto · motore nativo",title:"Unità bibliche nel passo",text:"Il passo contiene unità bibliche riconosciute dal matcher nativo: apri il convertitore per equivalenze metriche.",score:285,matchedTokens:tokens,actions:[bmAssistantActionButton("Apri Convertitore","open_unit",{unitId:"",qty:1})]}); } }catch(_e){}
+    try {
+      if (ref && typeof getBiblicalUnitsMatcher === "function" && typeof bmAssistantCurrentRefText === "function") {
+        const txt = bmAssistantCurrentRefText(ref);
+        const mm = getBiblicalUnitsMatcher();
+        if (txt && mm && mm.rgx && mm.formLookup) {
+          // rgx e' globale e condivisa col linker: senza azzerare
+          // lastIndex un test/exec precedente lascia falsi negativi.
+          mm.rgx.lastIndex = 0;
+          let m;
+          while ((m = mm.rgx.exec(txt)) !== null) {
+            const qtyRaw = m[2] || "", unitSurface = m[3] || "", halfSuffix = m[4] || "";
+            const normForm = normalizeForSearch(unitSurface.replace(/\u00A0/g, " "));
+            const unitObj = mm.formLookup.get(normForm);
+            if (!unitObj || bmBiblicalUnitMatchExcluded(unitObj, normForm, unitSurface, qtyRaw, halfSuffix, ref.bookId)) continue;
+            const resolved = bmBiblicalUnitResolvedTarget(unitObj, qtyRaw, halfSuffix, ref.bookId);
+            const resolvedUnit = BM_BIBLICAL_UNITS_BY_ID.get(resolved.targetId) || unitObj;
+            out.push({ kind: "metrology", nativeTier: 3, label: "Metrologia nel versetto · motore nativo",
+              title: `Unità bibliche nel passo · ${resolvedUnit.name}`,
+              text: `Il passo contiene «${txt.slice((m.index + (m[1] || "").length), m.index + m[0].length)}»: apri il convertitore per l'equivalenza metrica di ${resolved.qty} ${resolvedUnit.name}.`,
+              score: 285, matchedTokens: tokens,
+              actions: [bmAssistantActionButton("Apri Convertitore", "open_unit", { unitId: resolved.targetId, qty: resolved.qty })] });
+            break;
+          }
+          mm.rgx.lastIndex = 0;
+        }
+      }
+    } catch (_e) {}
     const chains = typeof getAllThematicChains === "function" ? getAllThematicChains() : [];
     chains.forEach(chain => {
       const titleNorm = bmAssistantNorm(chain.title || "");
@@ -51514,6 +51564,8 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
       // nessuna chiamata online, nessuna rigenerazione.
       const a = payload && payload.a, b = payload && payload.b;
       if (!a || !a.bookId) return null;
+      const ctxBar = typeof bmContextCurrent === "function" ? bmContextCurrent() : null;
+      if (ctxBar && ctxBar.pending && ctxBar.applied) { ctxBar.pending.dialogue = false; ctxBar.applied.dialogue = true; }
       await openBmDialogue({ top: { kind: "bi12", title: "", text: "", ...a }, ...(b && b.bookId ? { bottom: { kind: "bi12", title: "", text: "", ...b } } : {}), preserve: true, keepContextBar: true });
       bmDialogueState().notice = "Divergenza dichiarata: sopra l'ancora locale verificata" + (b && b.bookId ? ", sotto l'altra tappa locale. Confronta tu i testi." : "; sotto da scegliere tu.");
       renderBmDialogue();
@@ -51547,7 +51599,8 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
       return null;
     case "open_unit":
       closeForNative();
-      if (typeof openBiblicalUnitPeekModal === "function") openBiblicalUnitPeekModal(payload.unitId, Number(payload.qty) || 1);
+      if (payload.unitId && typeof openBiblicalUnitPeekModal === "function") openBiblicalUnitPeekModal(payload.unitId, Number(payload.qty) || 1);
+      else if (typeof openBiblicalUnitsModal === "function") openBiblicalUnitsModal(null, null, Number(payload.qty) || 1);
       return null;
     case "launch_chain":
       closeForNative();
@@ -52782,7 +52835,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
         extHits.forEach(h => sources.push({
           kind: "morphology", nativeTier: 4, label: `${h.langLabel} · solo locale`,
           title: `${h.lemma || h.surface} (${h.code})`,
-          text: `Forma ${h.surface} · ${h.pos}${h.tags && h.tags.length ? " · " + h.tags.join(", ") : ""} — ${h.gloss}${h.verseKey ? " · attestata in " + h.verseKey.replace(/_/g, " ") : ""}`,
+          text: `Forma ${h.surface} · ${h.pos}${h.tags && h.tags.length ? " · " + h.tags.join(", ") : ""} — ${h.gloss}${h.verseKey ? " · attestata in " + (() => { const kp = String(h.verseKey).split("_"); return kp.length === 3 && kp.every(x => /^\d+$/.test(x)) ? bmDiscRefLabel(Number(kp[0]), Number(kp[1]), kp[2]) : "passo del corpus importato"; })() : ""}`,
           score: 330, matchedTokens: bmAnalysis.concepts,
           actions: [bmAssistantActionButton("Apri Morfologia", "open_morphology", { lang: h.lang, surface: h.surface })] }));
       } catch (_e) {}
@@ -55247,6 +55300,9 @@ async function bmDialogueHandleClick(ev) {
     d.history = [d.history[1], d.history[0]];
     d.histIdx = [d.histIdx[1], d.histIdx[0]];
     d.scrolls = [d.scrolls[1], d.scrolls[0]];
+    // renderBmDialogue salva prima gli scroll dai vecchi contenitori:
+    // senza reset sovrascriverebbe le posizioni appena scambiate.
+    d.resetScrolls = [true, true];
     d.online = ""; d.synthesis = "";
     renderBmDialogue();
   }
@@ -55273,10 +55329,16 @@ async function bmDialogueHandleClick(ev) {
   }
   else if (act === "synopsis") {
     const [sa, sb] = d.sides;
-    if (sa && sb && sa.bookId && sb.bookId && typeof openVerseRefsInSynopsis === "function") {
+    // Sinossi affianca passi biblici: appunti personali, sezioni Tutta
+    // la Scrittura e voci Studio hanno bookId ma non sono passi bi12,
+    // e i loro titoli non sono coordinate parsabili.
+    if (sa && sb && sa.kind === "bi12" && sb.kind === "bi12" && sa.bookId && sb.bookId && sa.chapter && sb.chapter
+      && (sa.editionId || "gb:bi12") === (sb.editionId || "gb:bi12") && typeof openVerseRefsInSynopsis === "function") {
       suspendBmAssistantForNative();
-      openVerseRefsInSynopsis(sa.bookId, sa.chapter, sa.verse || 1, [{ label: sb.title }], sa.editionId || "gb:bi12", "Dialogo 🪞 · Sinossi");
-    } else { d.notice = "Sinossi disponibile con due passi biblici nei due lati."; renderBmDialogue(); }
+      openVerseRefsInSynopsis(sa.bookId, sa.chapter, sa.verse || 1,
+        [{ label: bmDiscRefLabel(sb.bookId, sb.chapter, sb.vSpec || sb.verse || 1) }],
+        sa.editionId || "gb:bi12", "Dialogo 🪞 · Sinossi");
+    } else { d.notice = "Sinossi disponibile con due passi della stessa edizione nei due lati: appunti, Perspicacia, Tutta la Scrittura, Documenti Studio, Scrittura del Giorno ed edizioni diverse restano in Dialogo."; renderBmDialogue(); }
   }
   else if (act === "save-note") {
     suspendBmAssistantForNative();
