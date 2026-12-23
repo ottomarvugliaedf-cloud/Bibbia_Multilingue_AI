@@ -13876,16 +13876,18 @@ function parseItalianBibleQuantity(rawQtyStr) {
         ? 0 : parseItalianBibleQuantity(digitTailM[3]);
     return parseFloat(digitTailM[1].replace(",", ".")) * (digitTailM[2] === "mila" ? 1000 : 1000000) + tail;
   }
-  const digitMilM = s.match(/^(\d+(?:[.,]\d+)?)\s*milion[ei](?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
+  // Scala in cifre senza coda («2 milioni», «0,5 mila»): la coda
+  // «e mezzo/cinquecento/duecento» e' gia' chiusa da zeroTailM e
+  // digitTailM qui sopra, nessun gruppo ombreggiato da ripetere.
+  const digitMilM = s.match(/^(\d+(?:[.,]\d+)?)\s*milion[ei](?:\s+(?:di|d))?$/);
   if (digitMilM) {
     const baseVal = parseFloat(digitMilM[1].replace(",", "."));
-    return Number.isFinite(baseVal) && (baseVal > 0 || digitMilM[2])
-      ? baseVal * 1000000 + (digitMilM[2] ? 500000 : 0) : 1;
+    return Number.isFinite(baseVal) && baseVal > 0 ? baseVal * 1000000 : 1;
   }
-  const digitMilaM = s.match(/^(\d+(?:[.,]\d+)?)\s*mila(?:\s+e\s+(mezz[oa]|cinquecento))?(?:\s+(?:di|d))?$/);
+  const digitMilaM = s.match(/^(\d+(?:[.,]\d+)?)\s*mila(?:\s+(?:di|d))?$/);
   if (digitMilaM) {
     const v = parseFloat(digitMilaM[1].replace(",", "."));
-    return Number.isFinite(v) && (v > 0 || digitMilaM[2]) ? v * 1000 + (digitMilaM[2] ? 500 : 0) : 1;
+    return Number.isFinite(v) && v > 0 ? v * 1000 : 1;
   }
   const digitM = s.match(/^(\d{1,3}(?:[.\s\u00A0\u202F]\d{3})+|\d+(?:[.,]\d+)?)(?:\s+(?:di|d))?$/);
   if (digitM) {
@@ -14021,6 +14023,9 @@ function parseItalianBibleQuantity(rawQtyStr) {
       lastScale = tailVal > 0 ? 0 : 1000;
       continue;
     }
+    // Coda in cifre dopo scala in lettere («due mila e 500»,
+    // «due mila e 0»): token numerico reale, zero compreso.
+    if (/^\d+(?:[.,]\d+)?$/.test(p)) { group += parseFloat(p.replace(",", ".")); continue; }
     const v = parseCompoundItalianWord(p);
     if (v <= 0) return 1;
     group += v;
@@ -14056,9 +14061,9 @@ function getBiblicalUnitsMatcher() {
   const under1000Pat = `(?:due|tre|quattro|cinque|sei|sette|otto|nove)?cent(?:o(?:${tensPat}|un[oa]?|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)?|un[oa]?|otto|ottanta|ottant(?:un[oa]?|otto|a(?:due|tre|quattro|cinque|sei|sette|nove)))`;
   const baseSmallPat = `(?:${under1000Pat}|${tensPat}|un[oa]?|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)`;
   const aposPat = "(?:&#39;|['‘’ʼ])";
-  const numWord = `(?:(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:\\d+(?:[.,]\\d+)?|mezz[oa]|zero|${baseSmallPat})\\s*milion[ei](?:\\s+e\\s+mezz[oa])?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:(?:${baseSmallPat}|zero|\\d+(?:[.,]\\d+)?)\\s*)mila(?:${baseSmallPat})?(?:\\s+(?:di|d(?=${aposPat})))?|mille(?:${baseSmallPat})?|mezz(?:[oa]|(?=${aposPat}))|zero(?:\\s+(?:di|d(?=${aposPat})))?|${baseSmallPat})`;
+  const numWord = `(?:(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:\\d+(?:[.,]\\d+)?|mezz[oa]|zero|${baseSmallPat})\\s*milion[ei](?:\\s+e\\s+mezz[oa])?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:(?:${baseSmallPat}|zero|\\d+(?:[.,]\\d+)?)\\s*)mila(?:${baseSmallPat})?(?:\\s+(?:di|d(?=${aposPat})))?|mille(?:${baseSmallPat})?|mezz(?:[oa]|(?=${aposPat}))|zero(?:\\s+(?:di|d(?=${aposPat})))?|0+(?:[.,]0+)?(?:\\s+(?:di|d(?=${aposPat})))?|${baseSmallPat})`;
   const millionDigitsPat = `(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3}){2,}|\\d{7,})(?:\\s+(?:di|d(?=${aposPat})))?`;
-  const qtyPart = `(?:((?:\\d+(?:[.,]\\d+)?\\s+o\\s+\\d+(?:[.,]\\d+)?\\s*(?:mila(?:\\s+e\\s+(?:mezz[oa]|cinquecento))?(?:\\s+(?:di|d(?=${aposPat})))?|milion[ei](?:\\s+e\\s+mezz[oa])?(?:\\s+(?:di|d(?=${aposPat})))?)|\\d+(?:[.,]\\d+)?\\s*mila(?:\\s+e\\s+(?:mezz[oa]|cinquecento))?(?:\\s+(?:di|d(?=${aposPat})))?|(?:\\d+(?:[.,]\\d+)?|${numWord})\\s+o\\s+(?:\\d+(?:[.,]\\d+)?|${numWord})(?:\\s+e\\s+(?:mezz[oa]|${numWord}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${millionDigitsPat}|\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+|\\d+(?:[.,]\\d+)?|(?:${numWord}(?:\\s+(?:e\\s+)?${numWord}){1,2}(?:\\s+(?:di|d(?=${aposPat})))?|${numWord}))(?:\\s+|${aposPat}\\s*))`;
+  const qtyPart = `(?:((?:\\d+(?:[.,]\\d+)?\\s+o\\s+\\d+(?:[.,]\\d+)?\\s*(?:mila(?:\\s+e\\s+(?:mezz[oa]|cinquecento|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?|milion[ei](?:\\s+e\\s+(?:mezz[oa]|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?)|\\d+(?:[.,]\\d+)?\\s*(?:mila|milion[ei])(?:\\s+e\\s+(?:mezz[oa]|cinquecento|\\d{1,3}|${numWord}))?(?:\\s+(?:di|d(?=${aposPat})))?|(?:\\d+(?:[.,]\\d+)?|${numWord})\\s+o\\s+(?:\\d+(?:[.,]\\d+)?|${numWord})(?:\\s+e\\s+(?:mezz[oa]|${numWord}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${millionDigitsPat}|\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+|\\d+(?:[.,]\\d+)?|(?:${numWord}(?:\\s+(?:e\\s+)?(?:${numWord}|\\d{1,3})){1,2}(?:\\s+(?:di|d(?=${aposPat})))?|${numWord}))(?:\\s+|${aposPat}\\s*))`;
   const rgx = new RegExp(`(^|[^\\p{L}\\p{N}])(?:${qtyPart})?(${unitAlt})(?:(\\s+e\\s+mezz[oa]))?(?![\\p{L}\\p{N}])`, "giu");
   bmUnitsMatcherCache = { rgx, formLookup };
   return bmUnitsMatcherCache;
@@ -14087,10 +14092,8 @@ function bmBiblicalUnitMatchExcluded(unitObj, normForm, unitSurface, qtyRaw, hal
   // Zero puro isolato («zero denari», «0 cubiti», «zero mila cubiti»)
   // non e' quantita' positiva: mai promosso a 1. Restano «0,5 mila»,
   // «0 mila e mezzo» (500), intervalli con o ed «zero cubiti e mezzo».
-  const zeroQtyPart = part => /^(?:0+(?:[.,]0+)?|zero)(?:\s*(?:mila|milion[ei]))?(?:\s+(?:di|d))?$/i.test(String(part || "").trim());
   if (!halfSuffix && String(qtyRaw || "").trim()
-    && (String(qtyRaw).split(/\s+o\s+/i).every(zeroQtyPart)
-      || /^(?:0+(?:[.,]0+)?|zero)\s*(?:mila|milion[ei])\s+e\s+(?:0+(?:[.,]0+)?|zero)(?:\s+(?:di|d))?$/i.test(String(qtyRaw).trim()))) return true;
+    && String(qtyRaw).split(/\s+o\s+/i).every(part => BM_METROLOGY_ZERO_PART_RE.test(part.trim()))) return true;
   // Domanda esplicita con articolo determinativo («quanto misura il
   // braccio nautico / il dito biblico / la canna»): intento dichiarato.
   if (named) return false;
@@ -14115,7 +14118,7 @@ function bmBiblicalUnitResolvedTarget(unitObj, qtyRaw, halfSuffix, bookId) {
   // Zero con scala attaccata («0 milioni», «2 o 0 mila») e' estremo
   // nullo su entrambi i lati; «0,5 mila» e «0 mila e mezzo» (500)
   // non sono zero e restano quantita' reali.
-  const zeroPart = part => /^(?:0+(?:[.,]0+)?|zero)(?:\s*(?:mila|milion[ei]))?(?:\s+(?:di|d))?$/i.test(String(part || "").trim());
+  const zeroPart = part => BM_METROLOGY_ZERO_PART_RE.test(String(part || "").trim());
   if (rangeParts.length > 1 && (zeroPart(rangeParts[0]) || zeroPart(rangeParts[1]))) {
     // Estremo nullo dichiarato («0 o 2 milioni», «2 o 0 mila»): resta
     // il solo estremo reale, mai un fallback 1 moltiplicato dalla
@@ -14203,6 +14206,14 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // bmAnalyzeQuery), altrimenti «nella Bibbia i farisei non muovono
 // un dito» o «un dito per il peso» accenderebbero la metrologia.
 const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|lungo|lunga|biblic[oaie]|nautico|monet[ae]|converti|conversione)\b/;
+// Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
+// filtro schede e intento wantsMetrology, mai due copie da riallineare.
+const BM_METROLOGY_GENERIC_CORE_RE = /\b(misura|misure|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
+// Confronto esplicito dichiarato fra unita': unica fonte filtro/intento.
+const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|rispetto|vs|contro)\b/;
+// Zero puro in ogni forma («zero», «0 mila», «zero e zero», «zero
+// mila e zero», «0 di»): unica fonte esclusione e mezzo dichiarato.
+const BM_METROLOGY_ZERO_PART_RE = /^(?:0+(?:[.,]0+)?|zero)(?:\s*(?:mila|milion[ei]))?(?:\s+e\s+(?:0+(?:[.,]0+)?|zero))?(?:\s+(?:di|d))?$/i;
 function bmMetrologyAmbiguousBareHit(hit, strongFrame) {
   const qtyRaw = String((hit && hit.qtyRaw) || "").trim();
   return Boolean(hit) && !strongFrame && hit.qty === 1 && hit.qtyMax == null
@@ -14235,7 +14246,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // sulla superficie, che aggancia «dito» dentro udito/bandito,
     // «asse» dentro passero, perde un'asse eliso e la ripetizione.
     let before = null;
-    if (raw != null && Number.isInteger(hit.start)) before = bmAssistantNorm(String(raw).slice(0, hit.start));
+    if (raw != null && Number.isInteger(hit.start)) before = bmAssistantNorm(String(raw).slice(0, hit.start).split(/[.?!;\n]/).pop() || "");
     else {
       const surf = bmAssistantNorm(String(hit.surface || ""));
       const words = String(norm || "").split(/\s+/).filter(Boolean);
@@ -14256,12 +14267,16 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // confronto esplicito dichiarato («differenza tra mina e denaro»)
   // conserva entrambe, cornice forte («quanto vale») pure.
   const normText = String(norm || "");
-  const genericCore = /\b(misura|misure|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/.test(normText);
+  const genericCore = BM_METROLOGY_GENERIC_CORE_RE.test(normText);
   const shortQuery = normText.split(/\s+/).filter(Boolean).length <= 3;
-  const explicitCompare = /\b(differenza|differenze|confronta|confronto|vs|contro)\b/.test(normText)
-    && list.some(h => h.unitId === "denaro") && list.some(h => h.unitId === "mina_at" || h.unitId === "mina_nt");
+  // Confronto esplicito fra almeno due unita' distinte non ambigue
+  // («differenza tra mina e denaro», «talento e denaro», «cubito e
+  // palmo»): entrambi i poli restano, requireQty o chiari che siano.
+  const explicitCompare = BM_METROLOGY_COMPARE_RE.test(normText)
+    && new Set(list.filter(h => !bmMetrologyAmbiguousBareHit(h, false)).map(h => h.unitId)).size >= 2;
   const bareDenaroFigurato = hit => hit.unitId === "denaro" && !String(hit.qtyRaw || "").trim()
     && !strongFrame && !genericCore && !shortQuery && !explicitCompare;
+  if (explicitCompare) return list.filter(hit => !bmMetrologyAmbiguousBareHit(hit, false) || isExplicitlyAsked(hit));
   if (list.some(isClearUnit)) return list.filter(hit => !bareDenaroFigurato(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit)));
   // Unita' chiara requireQty con articolo determinativo chiesta con
   // cornice forte («quanto vale il denaro / la mina, quanto e' lungo
@@ -14272,7 +14287,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «un dito nella Bibbia» (quattro) non accende la metrologia.
   const keepBare = strongFrame
     || String(norm || "").split(/\s+/).filter(Boolean).length <= 3;
-  return list.filter(hit => !bareDenaroFigurato(hit) && !bmMetrologyAmbiguousBareHit(hit, keepBare));
+  // Stessa forma ambigua ripetuta («con il dito... quanto e' lungo
+  // il dito?»): resta solo l'occorrenza chiesta, mai il doppione.
+  const explicitIds = new Set(list.filter(isExplicitlyAsked).map(h => h.unitId));
+  return list.filter(hit => !bareDenaroFigurato(hit) && !bmMetrologyAmbiguousBareHit(hit, keepBare)
+    && !(explicitIds.has(hit.unitId) && !isExplicitlyAsked(hit)));
 }
 function linkBiblicalUnitsInHtml(html, bookId) {
   return html.split(/(<[^>]*>)/).map((part, pIdx, arr) => {
@@ -49331,7 +49350,12 @@ function bmAnalyzeQuery(query, ref = null) {
         // «Denaro» nudo con solo peso/bibbia figurati («amavano il
         // denaro nella Bibbia», «peso spirituale») non e' metrologia;
         // «quanto vale il denaro» e «la mina nella Bibbia» restano.
-        const genericCore = /\b(misura|misure|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/.test(norm);
+        const genericCore = BM_METROLOGY_GENERIC_CORE_RE.test(norm);
+        // Confronto esplicito fra due unita' distinte gia' filtrate
+        // («differenza tra mina e denaro» senza bibbia/quanto vale):
+        // intento dichiarato, accende con entrambe le schede.
+        if (BM_METROLOGY_COMPARE_RE.test(norm)
+          && new Set(valid.map(h => h.unitId)).size >= 2) return true;
         return valid.some(hit => {
           const bareDenaro = hit.unitId === "denaro" && !String(hit.qtyRaw || "").trim();
           return (bareDenaro ? genericCore : generic) || hit.qtyRaw || !hit.unit.requireQty
