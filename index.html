@@ -14098,10 +14098,16 @@ function bmBiblicalUnitMatchExcluded(unitObj, normForm, unitSurface, qtyRaw, hal
     && /^(?:1|2|uno|due)$/i.test(String(qtyRaw || "").trim())
     && (unitSurface[0] === "C" || /^\s*(?:\.\s*)?\d{1,3}(?::\d{1,3})?\b/.test(after))) return true;
   if (unitObj.id === "heshvan" && normForm === "bul" && unitSurface[0] !== "B") return true;
-  // Idiomi veri, anche con articolo indeterminativo: mai metrologia.
+  // Idiomi veri, anche con articolo indeterminativo: mai metrologia,
+  // in nessuna superficie (lettore, Chat, Dialogo, Cornice). Fonte
+  // unica: il filtro confronti non duplica piu' queste locuzioni,
+  // cosi' un polo figurato non entra in lista e non ruba poleIds.
   if (unitObj.id === "dito" && /^\s+di\s+dio\b/.test(after)) return true;
   if (unitObj.id === "canna" && /^\s+(?:rotta|schiacciata|fumante|agitata)\b/.test(after)) return true;
-  if (unitObj.id === "braccio" && /^\s+(?:di\s+(?:geova|dio)|del\s+signore)\b/.test(after)) return true;
+  if (unitObj.id === "braccio"
+    && /^\s+(?:forte|steso|potente|teso|di\s+(?:geova|dio)|del\s+signore)\b/.test(after)) return true;
+  if (unitObj.id === "assarione" && (normForm === "asse" || normForm === "assi")
+    && /^\s+di\s+legno\b/.test(after)) return true;
   // Zero puro isolato o doppio («zero denari», «0 cubiti», «zero
   // mila cubiti», «0 o 0 cubiti», «zero o zero mila»): mai promosso
   // a 1. Restano «0,5 mila», «0 mila e mezzo» (500), intervalli con
@@ -14308,9 +14314,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const addPole = h => {
     if (h && !poleIds.includes(h.unitId) && poleIds.length < 2) poleIds.push(h.unitId);
   };
+  // Poli recuperati prima dell'operatore solo nella stessa clausola:
+  // «Ho letto di una mina. Che differenza c'e' tra denaro e fede?»
+  // non crea un falso confronto mina/denaro oltre il punto. Le
+  // abbreviazioni puntate (ca., c., es., ecc., pag., vv.) non sono
+  // confini, stessa regola di isExplicitlyAsked.
+  const clauseStartBefore = index => {
+    const head = rawLower.slice(0, index)
+      .replace(/\b(ca|c|es|ecc|p|pag|v|vv)\./gi, "$1 ");
+    return Math.max(head.lastIndexOf("."), head.lastIndexOf("?"),
+      head.lastIndexOf("!"), head.lastIndexOf(";"), head.lastIndexOf("\n")) + 1;
+  };
   if (infixCompare) {
-    const before = list.filter(h => Number.isInteger(h.start) && h.start < infixMatch.index);
-    const after = list.filter(h => Number.isInteger(h.start) && h.start > infixMatch.index);
+    const infixStart = clauseStartBefore(infixMatch.index);
+    const before = list.filter(h => Number.isInteger(h.start)
+      && h.start >= infixStart && h.start < infixMatch.index);
+    const after = list.filter(h => Number.isInteger(h.start)
+      && h.start >= infixMatch.index + infixMatch[0].length);
     if (before.length) {
       addPole(before[before.length - 1]);
       addPole(after.find(h => !poleIds.includes(h.unitId)));
@@ -14329,7 +14349,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // c'e'?», «mina e denaro a confronto»): poli prima del
       // sostantivo, ultimi due distinti in ordine di testo.
       const beforeIds = [];
-      list.filter(h => Number.isInteger(h.start) && h.start < prefixVerb)
+      const clauseStart = clauseStartBefore(prefixVerb);
+      list.filter(h => Number.isInteger(h.start)
+        && h.start >= clauseStart && h.start < prefixVerb)
         .forEach(h => { if (!beforeIds.includes(h.unitId)) beforeIds.push(h.unitId); });
       if (!poleIds.length && beforeIds.length >= 2) {
         beforeIds.slice(-2).forEach(id => poleIds.push(id));
@@ -14339,12 +14361,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       }
     }
   }
-  const figurativePole = hit => bmMetrologyAmbiguousBareHit(hit, false)
-    && raw != null && Number.isInteger(hit.end)
-    && /^\s+(?:forte|di\s+(?:geova|dio)|del\s+signore|schiacciata)\b/i
-      .test(String(raw).slice(hit.end));
   const comparePole = hit => {
-    if (!poleIds.includes(hit.unitId) || figurativePole(hit)) return false;
+    if (!poleIds.includes(hit.unitId)) return false;
     if (!bmMetrologyAmbiguousBareHit(hit, false)) return true;
     return list.some(h => h.unitId !== hit.unitId && poleIds.includes(h.unitId)
       && h.unit && hit.unit && h.unit.cat === hit.unit.cat);
@@ -14359,7 +14377,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     && (strongFrame || normText.split(/\s+/).filter(Boolean).length <= 9)
     && list.some((a, i) => list.some((b, j) => {
       const ok = j > i && a.unitId !== b.unitId
-        && !figurativePole(a) && !figurativePole(b)
         && ((!bmMetrologyAmbiguousBareHit(a, false) && !bmMetrologyAmbiguousBareHit(b, false))
           || (a.unit && b.unit && a.unit.cat === b.unit.cat))
         && wordsBetween(a, b) <= 4
@@ -14370,6 +14387,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const explicitCompare = (directCompare
       && new Set(list.filter(comparePole).map(h => h.unitId)).size >= 2)
     || rispettoCompare;
+  const operatorIndex = infixCompare ? infixMatch.index
+    : prefixVerb >= 0 ? prefixVerb : rawLower.search(/\brispetto\b/);
+  const operatorClauseStart = operatorIndex >= 0 ? clauseStartBefore(operatorIndex) : 0;
+  const operatorClauseEnd = (() => {
+    if (operatorIndex < 0) return Infinity;
+    const tail = rawLower.slice(operatorIndex)
+      .replace(/\b(ca|c|es|ecc|p|pag|v|vv)\./gi, "$1 ");
+    const sep = tail.search(/[.?!;\n]/);
+    return sep < 0 ? Infinity : operatorIndex + sep;
+  })();
+  const inOperatorClause = hit => operatorIndex < 0
+    || !Number.isInteger(hit.start)
+    || (hit.start >= operatorClauseStart && hit.start < operatorClauseEnd);
   // Unica verita' filtro/intento: wantsMetrology legge questo
   // flag gia' verificato, mai un secondo test grezzo su rispetto.
   const done = arr => { arr.explicitCompare = explicitCompare; return arr; };
@@ -14384,34 +14414,40 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // Poli spuri fuori, ma terza unita' chiara dichiarata resta
     // («differenza denaro/canna e cinque talenti»: solo talenti).
     return done(list.filter(hit => !poleIds.includes(hit.unitId)
-      && !figurativePole(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
+      && inOperatorClause(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
   }
-  if (explicitCompare) return done(list.filter(hit => !figurativePole(hit)
-    && ((infixCompare
-      ? poleIds.includes(hit.unitId)
-      : !bmMetrologyAmbiguousBareHit(hit, false))
-    || (directCompare && comparePole(hit))
+  if (explicitCompare) return done(list.filter(hit =>
+    (directCompare && comparePole(hit))
     || rispettoPoleIds.includes(hit.unitId) || isExplicitlyAsked(hit)
-    // Terza unita' chiara esplicita («cubito vs palmo e 5 stadi»)
-    // come nel prefisso, mai forma ambigua incidentale.
-    || isClearUnit(hit))));
-  if (list.some(isClearUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && !figurativePole(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
+    // Terza unita' chiara dichiarata («cubito vs palmo e 5 stadi»,
+    // prefisso e rispetto inclusi); terza requireQty nuda incidentale
+    // («...palmo nell'amore del denaro», «...allo stadio») mai scheda.
+    || (inOperatorClause(hit) && !bareDenaroFigurato(hit) && isClearUnit(hit))));
+  if (directCompare && !explicitCompare && poleIds.length === 1
+    && list.some(h => poleIds.includes(h.unitId) && h.unit.requireQty
+      && !String(h.qtyRaw || "").trim())) {
+    return done(list.filter(hit => !poleIds.includes(hit.unitId)
+      && inOperatorClause(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
+  }
+  if (list.some(isClearUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
   // Unita' chiara requireQty con articolo determinativo chiesta con
   // cornice forte («quanto vale il denaro / la mina, quanto e' lungo
   // lo stadio»): resta lei, cade la forma ambigua nella stessa frase.
   const isAskedUnit = hit => !bmMetrologyAmbiguousBareHit(hit, false);
-  if (strongFrame && list.some(isAskedUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && !figurativePole(hit) && (isAskedUnit(hit) || isExplicitlyAsked(hit))));
+  if (strongFrame && list.some(isAskedUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && (isAskedUnit(hit) || isExplicitlyAsked(hit))));
   // Query nominale corta («il dito», «la canna»): tre parole bastano;
   // «un dito nella Bibbia» (quattro) non accende la metrologia.
-  // Confronto dichiarato con un polo figurato («braccio forte vs
-  // canna»): resta il polo reale, come «cubito vs braccio forte»
-  // tiene il cubito; il figurato cade nel filtro sotto.
-  const keepBare = strongFrame || directCompare
+  // Mai directCompare in keepBare: «differenza tra grazia e un
+  // dito» non e' metrologia. «Braccio forte vs canna» senza cornice
+  // metrica resta spento coerente filtro/intento (idioma escluso a
+  // monte, canna nuda requireQty); «cubito vs braccio forte» tiene
+  // il cubito chiaro nel ramo sopra.
+  const keepBare = strongFrame
     || String(norm || "").split(/\s+/).filter(Boolean).length <= 3;
   // Stessa forma ambigua ripetuta («con il dito... quanto e' lungo
   // il dito?»): resta solo l'occorrenza chiesta, mai il doppione.
   const explicitIds = new Set(list.filter(isExplicitlyAsked).map(h => h.unitId));
-  return done(list.filter(hit => !bareDenaroFigurato(hit) && !figurativePole(hit) && !bmMetrologyAmbiguousBareHit(hit, keepBare)
+  return done(list.filter(hit => !bareDenaroFigurato(hit) && !bmMetrologyAmbiguousBareHit(hit, keepBare)
     && !(explicitIds.has(hit.unitId) && !isExplicitlyAsked(hit))));
 }
 function linkBiblicalUnitsInHtml(html, bookId) {
@@ -49946,16 +49982,19 @@ function bmNativeEngineSources(query, analysis, ref) {
       const seenUnits = new Set();
       const hits = [];
       for (const hit of bmMetrologyFilterHits(bmFindBiblicalUnitsInText(raw, metroCtx[0], { named: true }), norm, raw)) {
-        if (seenUnits.has(hit.unitId)) continue;
+        // Dedupe per quantita' dichiarata: «1 talento vs 5 talenti»
+        // conserva entrambi i poli, doppione identico cade.
+        const seenKey = `${hit.unitId}|${hit.qty}|${hit.qtyMax || ""}`;
+        if (seenUnits.has(seenKey)) continue;
         // Tetto esplicito: 3 schede, 4 solo per completare la coppia
         // AT+NT ambigua (mai una variante sola ne' sforamento muto).
         const needed = hit.variantAmbiguous ? 2 : 1;
         if (hits.length + needed > 4 || hits.length >= 3 && needed === 1) break;
-        seenUnits.add(hit.unitId);
+        seenUnits.add(seenKey);
         hits.push(hit);
         if (hit.variantAmbiguous) {
           const altId = hit.unitId === "talento_at" ? "talento_nt" : "mina_nt";
-          seenUnits.add(altId);
+          seenUnits.add(`${altId}|${hit.qty}|${hit.qtyMax || ""}`);
           hits.push({ ...hit, unit: BM_BIBLICAL_UNITS_BY_ID.get(altId), unitId: altId });
         }
         if (hits.length >= 4) break;
