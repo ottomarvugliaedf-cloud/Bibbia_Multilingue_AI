@@ -13857,15 +13857,18 @@ function parseItalianBibleQuantity(rawQtyStr) {
   if (/^un\s+terzo(?:\s+di|\s+d)?$/.test(s)) return 1 / 3;
   if (/^due\s+terzi(?:\s+di|\s+d)?$/.test(s)) return 2 / 3;
   if (/^(?:un\s+)?mezz[oa]$/.test(s) || s === "mezz") return 0.5;
-  const digitMilM = s.match(/^(\d+(?:[.,]\d+)?)\s+milion[ei](?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
+  const digitMilM = s.match(/^(\d+(?:[.,]\d+)?)\s*milion[ei](?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
   if (digitMilM) {
     const baseVal = parseFloat(digitMilM[1].replace(",", "."));
     if (Number.isFinite(baseVal) && baseVal > 0) {
       return baseVal * 1000000 + (digitMilM[2] ? 500000 : 0);
     }
   }
-  const digitMilaM = s.match(/^(\d+(?:[.,]\d+)?)\s*mila$/);
-  if (digitMilaM) return parseFloat(digitMilaM[1].replace(",", ".")) * 1000;
+  const digitMilaM = s.match(/^(\d+(?:[.,]\d+)?)\s*mila(?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
+  if (digitMilaM) {
+    const v = parseFloat(digitMilaM[1].replace(",", "."));
+    return Number.isFinite(v) && v > 0 ? v * 1000 + (digitMilaM[2] ? 500 : 0) : 1;
+  }
   const digitM = s.match(/^(\d{1,3}(?:[.\s\u00A0\u202F]\d{3})+|\d+(?:[.,]\d+)?)(?:\s+(?:di|d))?$/);
   if (digitM) {
     let numStr = digitM[1];
@@ -14024,9 +14027,9 @@ function getBiblicalUnitsMatcher() {
   const under1000Pat = `(?:due|tre|quattro|cinque|sei|sette|otto|nove)?cent(?:o(?:${tensPat}|un[oa]?|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)?|un[oa]?|otto|ottanta|ottant(?:un[oa]?|otto|a(?:due|tre|quattro|cinque|sei|sette|nove)))`;
   const baseSmallPat = `(?:${under1000Pat}|${tensPat}|un[oa]?|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)`;
   const aposPat = "(?:&#39;|['‘’ʼ])";
-  const numWord = `(?:(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:\\d+(?:[.,]\\d+)?|mezz[oa]|${baseSmallPat})\\s+milion[ei](?:\\s+e\\s+mezz[oa])?\\s+(?:di|d(?=${aposPat})))|(?:${baseSmallPat}\\s*)mila(?:${baseSmallPat})?|mille(?:${baseSmallPat})?|mezz(?:[oa]|(?=${aposPat}))|${baseSmallPat})`;
+  const numWord = `(?:(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:\\d+(?:[.,]\\d+)?|mezz[oa]|${baseSmallPat})\\s+milion[ei](?:\\s+e\\s+mezz[oa])?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:${baseSmallPat}\\s*)mila(?:${baseSmallPat})?(?:\\s+di)?|mille(?:${baseSmallPat})?|mezz(?:[oa]|(?=${aposPat}))|${baseSmallPat})`;
   const millionDigitsPat = `(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3}){2,}|\\d{7,})(?:\\s+(?:di|d(?=${aposPat})))?`;
-  const qtyPart = `(?:((?:\\d+(?:[.,]\\d+)?\\s+o\\s+\\d+(?:[.,]\\d+)?\\s*(?:mila|milion[ei](?:\\s+di)?)|\\d+(?:[.,]\\d+)?\\s*mila|(?:\\d+(?:[.,]\\d+)?|${numWord})\\s+o\\s+(?:\\d+(?:[.,]\\d+)?|${numWord}))|${millionDigitsPat}|\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+|\\d+(?:[.,]\\d+)?|${numWord}(?:\\s+(?:e\\s+)?${numWord}){0,2})(?:\\s+|${aposPat}\\s*))`;
+  const qtyPart = `(?:((?:\\d+(?:[.,]\\d+)?\\s+o\\s+\\d+(?:[.,]\\d+)?\\s*(?:mila(?:\\s+e\\s+(?:mezz[oa]|cinquecento))?|milion[ei](?:\\s+e\\s+mezz[oa])?(?:\\s+di)?)|\\d+(?:[.,]\\d+)?\\s*mila(?:\\s+e\\s+mezz[oa])?|(?:\\d+(?:[.,]\\d+)?|${numWord})\\s+o\\s+(?:\\d+(?:[.,]\\d+)?|${numWord})(?:\\s+e\\s+(?:mezz[oa]|${numWord}))?)|${millionDigitsPat}|\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+|\\d+(?:[.,]\\d+)?|${numWord}(?:\\s+(?:e\\s+)?${numWord}){0,2})(?:\\s+|${aposPat}\\s*))`;
   const rgx = new RegExp(`(^|[^\\p{L}\\p{N}])(?:${qtyPart})?(${unitAlt})(?:(\\s+e\\s+mezz[oa]))?(?![\\p{L}\\p{N}])`, "giu");
   bmUnitsMatcherCache = { rgx, formLookup };
   return bmUnitsMatcherCache;
@@ -14075,7 +14078,7 @@ function bmBiblicalUnitResolvedTarget(unitObj, qtyRaw, halfSuffix, bookId) {
   // finale vale per entrambi gli estremi, mai 2-3.000 per 2.000-3.000.
   if (rangeParts.length > 1 && qty < 1000 && !/mila|mille|milion/i.test(rangeParts[0])) {
     if (/milion[ei]\b/i.test(rangeParts[1])) qty *= 1000000;
-    else if (/mila(?:\b|$)/i.test(rangeParts[1])) qty *= 1000;
+    else if (/mila/i.test(rangeParts[1])) qty *= 1000;
   }
   if (qtyMax !== null && qtyMax < qty) { const swap = qty; qty = qtyMax; qtyMax = swap; }
   if (halfSuffix) { if (qtyMax !== null) qtyMax += 0.5; else qty += 0.5; }
@@ -46181,7 +46184,7 @@ function bmContextFromDialogue() {
     // suo testo ne' i riferimenti che contiene escono da Dialogo.
     const privateSide = side.kind === "personal" || side.privateLocalOnly;
     if (side.kind === "bi12" && side.bookId) {
-      const cand = bmContextCandidateRef({ bookId: side.bookId, chapter: side.chapter, verse: side.verse || bmDiscVerseNumbers(side.vSpec)[0] || 1, vSpec: side.wholeChapter ? "" : String(side.vSpec ?? side.verse ?? 1), wholeChapter: Boolean(side.wholeChapter), endChapter: Number(side.endChapter) || 0, editionId: side.editionId || "gb:bi12", title: side.title || "" }, 125, "testo in Dialogo", 0, true);
+      const cand = bmContextCandidateRef({ bookId: side.bookId, chapter: side.chapter, verse: side.verse || bmDiscVerseNumbers(side.vSpec)[0] || 1, vSpec: side.wholeChapter ? "" : String(side.vSpec ?? side.verse ?? 1), wholeChapter: Boolean(side.wholeChapter), endChapter: Number(side.endChapter) || (typeof bmDiscCrossRange === "function" ? (bmDiscCrossRange(side.vSpec) || {}).endChapter || 0 : 0), endVerse: Number(side.endVerse) || (typeof bmDiscCrossRange === "function" ? (bmDiscCrossRange(side.vSpec) || {}).endVerse || 0 : 0), editionId: side.editionId || "gb:bi12", title: side.title || "" }, 125, "testo in Dialogo", 0, true);
       if (cand) candidates.push(cand);
     } else if (side.kind === "insight") study.push({ kind: "insight", idx: Number.isInteger(side.idx) ? side.idx : null, siKind: "", bi: null, ci: null, title: side.title || "", text: side.text || "" });
     else if (side.kind === "si") study.push({ kind: "si", idx: null, siKind: side.siKind || "b", bi: Number.isInteger(side.bi) ? side.bi : null, ci: Number.isInteger(side.ci) ? side.ci : null, title: side.title || "", text: side.text || "" });
@@ -49020,7 +49023,7 @@ async function bmRetrieveBi12Phrase(query, token, options = {}) {
    cadono solo se privi di riferimenti scritturali: una frase discorsiva
    che cita un passo non viene mai scartata per una parola posizionale. */
 const BM_NONDISCURSIVE_MARKER_RE = /\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]|\b(?:didascalia|foto|crediti|fonte immagine|immagine di copertina)\s*:|\bcortesia di\b/i;
-const BM_NONDISCURSIVE_HINT_RE = /\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]|\b(?:didascalia|foto|crediti)\s*:|\bcortesia di\b|\bpagina\s+\d+\b|\bpp?\.\s*\d+\b|\b(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|nell'angolo|ricostruzione|raffigurazione|vedi anche)\b/i;
+const BM_NONDISCURSIVE_HINT_RE = /\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]|\b(?:didascalia|foto|crediti|fonte immagine|immagine di copertina)\s*:|\bcortesia di\b|\bpagina\s+\d+\b|\bpag\.\s*\d+\b|\bpp?\.\s*\d+\b|\b(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|in alto|in basso|nell'angolo|ricostruzione|raffigurazione|vedi anche)\b/i;
 function bmAssistantHasScriptureRef(text) {
   return /\b\d{1,3}:\d{1,3}\b/.test(String(text || ""));
 }
@@ -49035,7 +49038,6 @@ function bmAssistantIsNonDiscursive(text) {
   if (refs && predicate) return false;
   if (/^vedi anche\b/i.test(t)) return true;
   if (refs>=5 && t.length<260 && !predicate) return true;
-  if (bmAssistantHasScriptureRef(t) && predicate) return false;
   if (/^(?:pagina|pag\.?|pp?\.)\s*\d+(?:\s*[-–]\s*\d+)?[.\s]*$/i.test(t)) return true;
   if (/\b(?:pagina|pag\.)\s*\d+\b/i.test(t) && t.length < 220) return true;
   if (/^(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|in alto|in basso|nell'angolo|ricostruzione|raffigurazione)\b/i.test(t)) return true;
@@ -49052,13 +49054,22 @@ function bmAssistantDiscursiveText(text, preserveCitations = false) {
     // preserveCitations (Diretti Voce Studio): elenchi compatti e
     // «Vedi anche» con riferimenti scritturali veri restano citazioni,
     // cadono solo didascalie/marker illustrativi dichiarati.
-    const good = sentences.filter(sent => !bmAssistantIsNonDiscursive(sent)
-      || (preserveCitations && (bmAssistantHasScriptureRef(sent)
-        || (typeof bmDiscCitedRefs === "function" && bmDiscCitedRefs(sent).length > 0))
-        && !BM_NONDISCURSIVE_MARKER_RE.test(sent)
-        && !/^\s*(?:didascalia|foto|crediti)\s*:/i.test(sent)))
+    // Solo liste nude di riferimenti e «Vedi anche» veri: una
+    // didascalia posizionale o un rimando di pagina con un versetto
+    // resta didascalia, non diventa citazione dei Diretti.
+    const preserveOk = sent => {
+      if (!preserveCitations || BM_NONDISCURSIVE_MARKER_RE.test(sent)) return false;
+      if (/^\s*(?:didascalia|foto|crediti|fonte immagine|immagine di copertina)\s*:/i.test(sent)) return false;
+      if (/\b(?:in primo piano|sullo sfondo|a destra|a sinistra|al centro|in alto|in basso|nell'angolo|ricostruzione|raffigurazione)\b/i.test(sent)) return false;
+      if (/\b(?:pagina|pag\.|pp?\.)\s*\d+\b/i.test(sent)) return false;
+      const cited = typeof bmDiscCitedRefs === "function" ? bmDiscCitedRefs(sent).length : 0;
+      if (!cited && !bmAssistantHasScriptureRef(sent)) return false;
+      if (/^\s*vedi anche\b/i.test(sent)) return true;
+      const predicate = /\b(?:e|era|sono|fu|significa|indica|mostra|dice|parla|rappresenta|corrisponde|promette|annuncia|descrive|spiega|insegna|rivela|comanda|benedice|giura|siede|regna)\b/i.test(bmAssistantNorm(sent));
+      return cited >= 2 && !predicate;
+    };
+    const good = sentences.filter(sent => !bmAssistantIsNonDiscursive(sent) || preserveOk(sent))
       .map(sent => sent
-        .replace(/\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]/gi, " ")
         .replace(/\b(?:pagina|pag\.)\s*\d+(?:\s*[-–]\s*\d+)?\b/gi, " ")
         .replace(/\s+/g, " ").trim())
       .filter(Boolean);
@@ -49152,16 +49163,20 @@ function bmAnalyzeQuery(query, ref = null) {
     // mesi e ore inclusi, niente «coro» inesistente) piu' intento
     // generico; unita' anatomica nuda in frase lunga non basta.
     wantsMetrology: (() => { try {
-        const generic = /\b(misura|misure|peso|pesi|moneta|monete|valeva|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/.test(norm);
-        const hit = bmFindBiblicalUnitsInText(raw, ref ? ref.bookId : null, { named: true, limit: 1 })[0];
-        if (!hit) return generic;
-        const frameWords = /\b(quanto|quanta|quanti|vale|valeva|misura|misure|peso|lungo|lunga|biblic[oaie]|bibbia|nautico|moneta|converti|conversione)\b/.test(norm);
-        const strongFrame = /\b(quanto|quanta|quanti|vale|valeva|misura|misure|lungo|lunga|biblic[oaie]|nautico|moneta|converti|conversione)\b/.test(norm);
-        // Articolo nudo su unita' ambigua in frase comune («un dito»
-        // dei farisei, «un braccio forte», «un asse di legno») non e'
-        // quantita' vera e veto anche l'intento generico («pesi»).
-        if (["dito", "braccio", "canna", "assarione"].includes(hit.unitId)
-          && /^un[oa]?$/i.test(String(hit.qtyRaw || "").trim()) && !strongFrame) return false;
+        const generic = /\b(misura|misure|peso|pesi|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/.test(norm);
+        const hits = bmFindBiblicalUnitsInText(raw, ref ? ref.bookId : null, { named: true });
+        if (!hits.length) return generic;
+        const frameWords = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|peso|lungo|lunga|biblic[oaie]|bibbia|nautico|moneta|converti|conversione)\b/.test(norm);
+        const strongFrame = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|lungo|lunga|biblic[oaie]|nautico|moneta|converti|conversione)\b/.test(norm);
+        // Veto per singolo riscontro: articolo nudo su forma ambigua
+        // («un dito» dei farisei, «un asse») non oscura un'unita' vera
+        // piu' avanti; «un assarione» e «un dito e mezzo» sono veri.
+        const ambiguousBare = hit => (["dito", "braccio", "canna"].includes(hit.unitId)
+            || (hit.unitId === "assarione" && /\bass[ei]\b/i.test(String(hit.surface || ""))))
+          && hit.qty === 1 && /^un[oa]?$/i.test(String(hit.qtyRaw || "").trim()) && !strongFrame;
+        const valid = hits.filter(hit => !ambiguousBare(hit));
+        if (!valid.length) return false;
+        const hit = valid[0];
         if (generic || hit.qtyRaw || !hit.unit.requireQty) return true;
         return norm.split(/\s+/).filter(Boolean).length <= 4 || frameWords;
       } catch (_e) { return false; } })(),
@@ -50305,7 +50320,7 @@ function bmSessionSnapshot() {
   const sideRef = s => s ? { kind: s.kind || "bi12", bookId: s.bookId || 0, chapter: s.chapter || 0,
     verse: s.verse || 1, vSpec: s.vSpec || "", title: s.title || s.ref || "", idx: s.idx, siKind: s.siKind, bi: s.bi, ci: s.ci,
     id: s.id, docId: s.docId, dayKey: s.dayKey, editionId: s.editionId || "",
-    wholeChapter: Boolean(s.wholeChapter), endChapter: s.endChapter || 0, endVerse: s.endVerse || 0 } : null;
+    wholeChapter: Boolean(s.wholeChapter), endChapter: s.endChapter || (typeof bmDiscCrossRange === "function" ? (bmDiscCrossRange(s.vSpec) || {}).endChapter || 0 : 0), endVerse: s.endVerse || (typeof bmDiscCrossRange === "function" ? (bmDiscCrossRange(s.vSpec) || {}).endVerse || 0 : 0) } : null;
   return { version: 1, savedAt: new Date().toISOString(),
     query: session.query || "", topic: session.topic || session.theme || "",
     seed: disc.seed ? { type: disc.seed.type || "verse", bookId: disc.seed.bookId || 0, chapter: disc.seed.chapter || 0,
@@ -50449,7 +50464,7 @@ function bmAssistantCurrentRefText(ref) {
     && Number(last.chapter) === Number(ref.chapter)) {
     const lastVerse = Number(last.verse) || parseInt(String(last.vSpec || ""), 10) || 0;
     if (verses.length > 1) {
-      if (String(last.vSpec || "") === String(ref.vSpec || "")) return last.text;
+      if (bmDiscVerseNumbers(last.vSpec).join(",") === verses.join(",")) return last.text;
     } else if (!lastVerse || verses.includes(lastVerse)) return last.text;
   }
   return "";
@@ -50859,7 +50874,7 @@ async function bmRetrieveStudyDocs(query, token, limit = 3, intent = "") {
       if (!bodyRaw) continue;
       const titleNorm = bmAssistantNorm(d.title);
       const bodyNorm = bmAssistantNorm(bodyRaw);
-      rows.push({ id: d.id, title: d.title, body: bodyRaw, titleNorm, bodyNorm, bibleId: data.bibleId || preferredId, bookId: Number(d.bookId || d.bookNumber) || null });
+      rows.push({ id: d.id, title: d.title, body: bodyRaw, titleNorm, bodyNorm, bibleId: data.bibleId || preferredId, bookId: Number(d.bookId || d.bookNumber) || (["113", "114", "115", "118", "1"].includes(String(d.class)) && Number(d.chapter) >= 1 && Number(d.chapter) <= 66 ? Number(d.chapter) : null) });
       normTexts.push(titleNorm + " " + bodyNorm);
     }
     cached = { rows, dfStats: bmAssistantBuildDfStats(normTexts) };
@@ -50879,7 +50894,7 @@ async function bmRetrieveStudyDocs(query, token, limit = 3, intent = "") {
     }
     const r = cached.rows[i];
     if (!expandedTokens.some(t => r.titleNorm.includes(t) || r.bodyNorm.includes(t) || (bmAssistantStem(t).length >= 4 && (r.titleNorm.includes(bmAssistantStem(t).slice(0, 4)) || r.bodyNorm.includes(bmAssistantStem(t).slice(0, 4)))))) continue;
-    const channels = bmAssistantStudyChannels(r.channelCache || (r.channelCache = {}), r.body, tokens, phraseNorm, cached.dfStats, null, intent);
+    const channels = bmAssistantStudyChannels(r.channelCache || (r.channelCache = {}), r.body, tokens, phraseNorm, cached.dfStats, r.bookId || null, intent);
     const discNorm = channels.discNorm;
     const bridgeHit = bi12Bridges.length ? bmAssistantBridgeHitIn(r.titleNorm + " " + discNorm, bi12Bridges) : null;
     const matchedInfo = bmAssistantMatchedWithBridges(r.titleNorm + " " + discNorm, tokens, bi12Bridges);
@@ -51003,12 +51018,6 @@ function bmRetrieveMessianicProphecies(query, refObj = null, options = {}) {
   return sorted.filter(x => (chapterContextOk && x.nativeTier >= 4) || bmAssistantResultRelevant(x, query, bmProphecyDfStats)).slice(0, 3);
 }
 
-function bmRefListContainsVerse(refs, bookId, chapter, verse) {
-  // Contenimento a livello versetto dai segmenti canonici: stessa
-  // regola in Chat, testata Dialogo e Cornice Discernimento.
-  return (refs || []).some(raw => typeof bmDiscRefSegments === "function"
-    && bmDiscRefSegments(raw).some(seg => bmDiscRefContains(seg, { bookId, chapter, verse })));
-}
 function bmRefListContainsRef(refs, refObj) {
   // Sovrapposizione intervallo-intervallo: tutti i versetti di vSpec
   // e gli intervalli tra capitoli, stessa regola in Chat (Profezie,
@@ -51027,7 +51036,7 @@ function bmRefListContainsRef(refs, refObj) {
     return [[Number(seg.chapter) * 1000 + 1, Number(seg.chapter) * 1000 + 176]];
   };
   const mine = spansOf({ bookId: refObj.bookId, chapter: refObj.chapter,
-    vSpec: refObj.vSpec || (refObj.verse ? String(refObj.verse) : ""),
+    vSpec: refObj.wholeChapter ? "" : (refObj.vSpec || (refObj.verse ? String(refObj.verse) : "")),
     endChapter: refObj.endChapter || 0, endVerse: refObj.endVerse || 0 });
   if (!mine.length) return false;
   return (refs || []).some(raw => bmDiscRefSegments(raw).some(seg =>
@@ -51046,8 +51055,10 @@ function bmRetrieveHermeneuticsAndChiasms(query, refObj = null, options = {}) {
   if (!bmChiasmDfStats && typeof BM_BIBLICAL_CHIASMS !== "undefined" && Array.isArray(BM_BIBLICAL_CHIASMS)) {
     bmChiasmDfStats = bmAssistantBuildDfStats(BM_BIBLICAL_CHIASMS.map(c => bmAssistantNorm([c.title, c.refLabel, c.note].join(" "))));
   }
+  const refEndChapter = refObj
+    ? (Number(refObj.endChapter) || (typeof bmDiscCrossRange === "function" ? (bmDiscCrossRange(refObj.vSpec) || {}).endChapter : 0) || Number(refObj.chapter)) : 0;
   const refChapters = refObj && refObj.bookId
-    ? Array.from({ length: Math.max(1, (Number(refObj.endChapter) || Number(refObj.chapter)) - Number(refObj.chapter) + 1) },
+    ? Array.from({ length: Math.max(1, refEndChapter - Number(refObj.chapter) + 1) },
         (_x, i) => Number(refObj.chapter) + i) : [];
   if (typeof BM_HERMENEUTIC_TYPES !== "undefined" && Array.isArray(BM_HERMENEUTIC_TYPES)) {
     const chMatches = (refObj && refObj.bookId && typeof findHermeneuticTypesForChapter === "function")
@@ -53885,7 +53896,7 @@ async function bmDialogueResolveSide(side) {
     const note = (out.id !== undefined && out.id !== null ? notes.find(n => Number(n.id) === Number(out.id)) : null)
       || notes.find(n => bmAssistantNorm(n.ref || "") === wanted)
       || (scoredNotes[0] && scoredNotes[0].n)
-      || notes.find(n => wanted && bmAssistantNorm(`${n.ref || ""} ${n.text || ""}`).includes(wanted));
+      || notes.find(n => wanted && ` ${bmAssistantNorm(`${n.ref || ""} ${n.text || ""}`)} `.includes(` ${wanted} `));
     if (!note) { out.text = ""; out.missing = "Nessun appunto personale con questo titolo sul telefono."; return out; }
     out.id = note.id; out.title = note.ref || "Appunto personale";
     out.text = String(note.text || note.verseText || "");
@@ -53924,7 +53935,7 @@ async function bmDialogueResolveSide(side) {
           bmDialogueQueryScore(bmAssistantNorm(e.dateTitle||""),e.dateTitle||"",out.title||"",wanted))}))
           .filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
         hit=(scoredDays[0]&&[scoredDays[0].k,scoredDays[0].e])
-          ||days.find(([,e])=>bmAssistantNorm(`${e.theme||""} ${e.dateTitle||""}`).includes(wanted));
+          ||days.find(([,e])=>` ${bmAssistantNorm(`${e.theme||""} ${e.dateTitle||""}`)} `.includes(` ${wanted} `));
       }
       if(!hit){out.text="";out.missing=wanted?"Nessun giorno della Scrittura del Giorno con questa data o tema sul telefono. Esempio: oggi, 22 dicembre, o una parola del tema.":"Scrivi una data o un tema della Scrittura del Giorno, o tocca un suggerimento.";return out;}
       out.dayKey=hit[0]; out.title=hit[1].theme||hit[1].dateTitle||"Scrittura del Giorno"; out.label=`Scrittura del Giorno · ${hit[1].dateTitle||hit[0]}`; out.text=String(hit[1].comment||""); delete out.missing; return out;
@@ -54027,7 +54038,7 @@ async function bmDialogueResolveSide(side) {
         if (!(startCh >= 1 && endCh >= startCh && (isBi12Side ? endCh <= getBook(Number(ref.bookId)).ch : endCh - startCh <= 10)
           && startV >= 1 && startV <= 176 && endV >= 1 && endV <= 176
           && (endCh > startCh || endV >= startV))) {
-          Object.assign(out, ref, { wholeChapter: false });
+          Object.assign(out, ref, { wholeChapter: false, endChapter: 0, endVerse: 0 });
           out.text = "";
           out.missing = `«${bookName} ${startCh}:${passageSpec}» non esiste: controlla capitolo e versetti e riprova.`;
           return out;
@@ -54066,6 +54077,7 @@ async function bmDialogueResolveSide(side) {
           Object.assign(out, {
             kind: "bi12", bookId: Number(ref.bookId), chapter: startCh,
             verse: startV, vSpec: crossSpec, wholeChapter: false,
+            endChapter: endCh > startCh ? endCh : 0, endVerse: endCh > startCh ? endV : 0,
             title: `${bookName} ${startCh}:${crossSpec}`,
             label: `${edBadge} · passo${!isBi12Side && !crossComplete ? " · numerazione propria" : ""}`,
             text: rows.map(r => `${r.chNum}:${r.n} ${r.text}`).join("\n")
@@ -54073,7 +54085,7 @@ async function bmDialogueResolveSide(side) {
           delete out.missing;
           return out;
         }
-        Object.assign(out, ref, { vSpec: crossSpec, wholeChapter: false });
+        Object.assign(out, ref, { vSpec: crossSpec, wholeChapter: false, endChapter: endCh > startCh ? endCh : 0, endVerse: endCh > startCh ? endV : 0 });
         out.text = "";
         out.missing = crossComplete && !rows.length
           ? "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare."
@@ -54116,7 +54128,7 @@ async function bmDialogueResolveSide(side) {
           Object.assign(out, {
             kind: "bi12", bookId: Number(ref.bookId), chapter: Number(ref.chapter),
             verse: bmAssistantBibleNumber(picked[0], ["verse", "v", "number", "id"]) || 1,
-            vSpec: wholeChapter ? "" : passageSpec, wholeChapter,
+            vSpec: wholeChapter ? "" : passageSpec, wholeChapter, endChapter: 0, endVerse: 0,
             title: wholeChapter ? `${bookName} ${ref.chapter} · capitolo intero` : `${bookName} ${ref.chapter}:${passageSpec}`,
             label: `${wholeChapter ? `${edBadge} · capitolo intero` : `${edBadge} · passo`}${acceptExtra && !complete ? " · numerazione propria" : ""}`,
             text: picked.map(v => `${bmAssistantBibleNumber(v, ["verse", "v", "number", "id"])} ${bmAssistantBiblePlainText(v, 4000)}`).join("\n")
@@ -54124,7 +54136,7 @@ async function bmDialogueResolveSide(side) {
           delete out.missing;
           return out;
         }
-        Object.assign(out, ref, { wholeChapter });
+        Object.assign(out, ref, { wholeChapter, endChapter: 0, endVerse: 0 });
         out.text = "";
         out.missing = picked.length ? `${edBadge} parziale su questo passo: non lo presento come completo.`
           : (wanted && wanted.size > 0 && [...wanted].every(n => omittedVerses.has(n)) ? "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare." : `${edBadge} assente o parziale su questo telefono: nessuna citazione inventata, nessun ripiego su altra edizione.`);
@@ -54132,14 +54144,14 @@ async function bmDialogueResolveSide(side) {
       }
       const singleV = Number(passageSpec);
       if (/^\d+$/.test(passageSpec) && omittedVerses.has(singleV)) {
-        Object.assign(out, ref, { wholeChapter: false });
+        Object.assign(out, ref, { wholeChapter: false, endChapter: 0, endVerse: 0 });
         out.text = "";
         out.missing = "Versetto omesso nella TNM 1987 (bi12): nessun testo da mostrare.";
         return out;
       }
       const fetched = await bmRetrieveRefVerseText(ref, { onlyEdition: edId }).catch(() => null);
       if (fetched && fetched.text && !/^[-–—]+$/.test(String(fetched.text).trim())) {
-        Object.assign(out, fetched, { kind: "bi12", editionId: edId, title: fetched.ref, label: edBadge, wholeChapter: false });
+        Object.assign(out, fetched, { kind: "bi12", editionId: edId, title: fetched.ref, label: edBadge, wholeChapter: false, endChapter: Number(fetched.endChapter) || 0, endVerse: Number(fetched.endVerse) || 0 });
         delete out.missing;
       } else {
         Object.assign(out, ref, { editionId: edId });
@@ -54440,7 +54452,7 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
     <div class="bm-dialogue-side-head">
       <div class="bm-dialogue-side-heading">
         <span class="bm-dialogue-side-title">${escapeHtml(side.title)}</span>
-        <span class="bm-dialogue-side-label">${escapeHtml(side.label || bmDialogueKindLabel(side.kind))}${side.kind==="bi12"&&side.bookId&&typeof findChiasmsForChapter==="function"&&Array.from({length:Math.max(1,(Number(side.endChapter)||Number(side.chapter))-Number(side.chapter)+1)},(_x,i)=>Number(side.chapter)+i).flatMap(ch=>findChiasmsForChapter(side.bookId,ch)).some(ch=>bmRefListContainsRef((ch.steps||[]).map(st=>st.ref),side))?" · Chiasmo":""}${side.kind==="bi12"&&isItalianBible(side.editionId||"gb:bi12")&&side.bookId&&bmFindBiblicalUnitsInText(side.text||"",side.bookId,{limit:1}).length?" · Metrologia":""}</span>
+        <span class="bm-dialogue-side-label">${escapeHtml(side.label || bmDialogueKindLabel(side.kind))}${side.kind==="bi12"&&side.bookId&&typeof findChiasmsForChapter==="function"&&Array.from({length:Math.max(1,(Number(side.endChapter)||(typeof bmDiscCrossRange==="function"?(bmDiscCrossRange(side.vSpec)||{}).endChapter:0)||Number(side.chapter))-Number(side.chapter)+1)},(_x,i)=>Number(side.chapter)+i).flatMap(ch=>findChiasmsForChapter(side.bookId,ch)).some(ch=>bmRefListContainsRef((ch.steps||[]).map(st=>st.ref),side))?" · Chiasmo":""}${side.kind==="bi12"&&isItalianBible(side.editionId||"gb:bi12")&&side.bookId&&bmFindBiblicalUnitsInText(side.text||"",side.bookId,{limit:1}).length?" · Metrologia":""}</span>
       </div>
       <div class="bm-dialogue-actions">
         ${canBack ? `<button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="history-back" data-side="${idx}" aria-label="Torna al testo precedente" title="Testo precedente">↩</button>` : ""}
@@ -54791,7 +54803,7 @@ function bmDialogueQueryScore(normTitle, title, q, nq) {
   if (bmDialogueTitleMatches(title, q)) return 92;
   if (normTitle.startsWith(nq)) return 84;
   if (qWords.every(w => words.some(t => t.startsWith(w)))) return 76;
-  if (normTitle.includes(nq)) return 64;
+  if (` ${normTitle} `.includes(` ${nq} `)) return 64;
   if (qWords.some(w => w.length >= 3 && words.some(t => t.startsWith(w)))) return 42;
   return -1;
 }
@@ -54809,7 +54821,7 @@ async function bmDialogueSuggestions(kind, query) {
       .filter(x => x.score > 0).sort((a, b) => b.score - a.score) : [];
     const notes = (nq
       ? (scoredNotes.length ? scoredNotes.map(x => x.n)
-        : allNotes.filter(n => bmAssistantNorm(`${n.ref || ""} ${n.text || ""}`).includes(nq)))
+        : allNotes.filter(n => ` ${bmAssistantNorm(`${n.ref || ""} ${n.text || ""}`)} `.includes(` ${nq} `)))
       : allNotes).slice(0, 4);
     return {
       items: notes.map(n => ({ label: `📝 ${n.ref || "Appunto"} · solo locale`, side: { kind: "personal", id: n.id, title: n.ref || "Appunto", text: "", privateLocalOnly: true } })),
@@ -56455,14 +56467,21 @@ function bmDiscDirectResults(data, seed) {
     const otSegs = bmDiscRefSegments(h.otRef), ntSegs = bmDiscRefSegments(h.ntRef);
     const proofSegs = h.proofRef ? bmDiscRefSegments(h.proofRef) : [];
     const why = `tipo/antitipo ermeneutico «${h.title}»${h.proofRef ? " · prova " + h.proofRef : ""}`;
-    if (otSegs.some(seg => bmDiscRefContains(seg, seed))) {
-      for (const seg of ntSegs) bmDiscMergeCard(map, bmDiscCardFromRef(data, seg, why, 90, "Ermeneutica"));
-    }
-    if (ntSegs.some(seg => bmDiscRefContains(seg, seed))) {
-      for (const seg of otSegs) bmDiscMergeCard(map, bmDiscCardFromRef(data, seg, why, 90, "Ermeneutica"));
-    }
-    if (proofSegs.some(seg => bmDiscRefContains(seg, seed))) {
-      for (const seg of [...otSegs, ...ntSegs]) bmDiscMergeCard(map, bmDiscCardFromRef(data, seg, why, 90, "Ermeneutica"));
+    const inOt = otSegs.some(seg => bmDiscRefContains(seg, seed));
+    const inNt = ntSegs.some(seg => bmDiscRefContains(seg, seed));
+    const inProof = proofSegs.some(seg => bmDiscRefContains(seg, seed));
+    if (inOt || inNt || inProof) {
+      const targets = [];
+      const seenSeg = new Set();
+      const addSegs = segs => { for (const seg of segs) {
+        if (bmDiscRefContains(seg, seed)) continue;
+        const key = `${seg.bookId}|${seg.chapter}|${seg.vSpec || ""}|${seg.endChapter || 0}|${seg.endVerse || 0}`;
+        if (!seenSeg.has(key)) { seenSeg.add(key); targets.push(seg); }
+      } };
+      if (!inOt) addSegs(otSegs);
+      if (!inNt) addSegs(ntSegs);
+      if (!inProof) addSegs(proofSegs);
+      for (const seg of targets) bmDiscMergeCard(map, bmDiscCardFromRef(data, seg, why, 90, "Ermeneutica"));
     }
   }
   if (data.docsData && typeof findBookStudyDocs === "function") {
@@ -57445,7 +57464,7 @@ async function bmDiscFrameResults(data, seed) {
       const convMax = hit.qtyMax ? formatUnitMetricValue(u, hit.qtyMax) : null;
       frame.push({
         kind: "frame", key: `frame_unit_${hit.unitId}`,
-        title: `Metrologia · ${hit.qtyMax ? hit.qty + "–" + hit.qtyMax + " " : ""}${u.name} (${u.orig})`,
+        title: `Metrologia · ${hit.qtyMax ? hit.qty + "–" + hit.qtyMax + " " : (hit.qty !== 1 ? hit.qty + " " : "")}${u.name} (${u.orig})`,
         text: `${conv.primary}${convMax ? " – " + convMax.primary + " (intervallo)" : ""}${conv.secondary ? " · " + conv.secondary : ""}. ${u.eq}. ${u.desc}`,
         why: framePericope.length
           ? `unita' metrologica nativa «${hit.surface}» nel testo bi12 della pericope seme, quantita' e variante del linker`
