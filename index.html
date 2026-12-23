@@ -12272,7 +12272,7 @@ async function removeOfflineBible(id) {
   }
   const deleted = await idbDeleteBatch(keysToDelete);
   if (!deleted) return false;
-  if (isStudy) safeRemoveStorage("bm_docs_ts");
+  if (isStudy) safeSaveStorage("bm_docs_ts", String(Date.now()));
   bumpBibleDataVersion(id);
   memoryBibleCache.delete(id);
   bmSearchNormCache.delete(id);
@@ -12283,6 +12283,7 @@ async function removeOfflineBible(id) {
   }
   if (isStudy) resetStudyBibleCaches();
   clearAllSearchViewCaches();
+  if (typeof bmDiscInvalidate === "function") bmDiscInvalidate();
   return true;
 }
 function fetchWithTimeout(url, ms = 3500) {
@@ -14014,11 +14015,14 @@ function getBiblicalUnitsMatcher() {
     .replace(/[èé]/gi, "[eèé]")
     .replace(/[òó]/gi, "[oòó]");
   const unitAlt = allForms.map(escForm).join("|");
-  const tensPat = "(?:vent|trent|quarant|cinquant|sessant|settant|ottant|novant)(?:un|[ai](?:uno|due|tre|quattro|cinque|sei|sette|otto|nove)?)?";
-  const under1000Pat = `(?:due|tre|quattro|cinque|sei|sette|otto|nove)?cent(?:o(?:${tensPat}|uno|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)?|un|otto|ottant[ai]?(?:uno|due|tre|quattro|cinque|sei|sette|otto|nove)?)`;
+  // Decine italiane complete ed elise insieme: ventuno/ventuna/
+  // ventotto/ventun e trentuno/trentotto/trentun, mai tronchi nudi
+  // (vent/trent) ne' forme errate (ventadue per ventidue).
+  const tensPat = "(?:vent(?:un[oa]?|otto|i(?:due|tre|quattro|cinque|sei|sette|nove)?)|(?:trent|quarant|cinquant|sessant|settant|ottant|novant)(?:un[oa]?|otto|a(?:due|tre|quattro|cinque|sei|sette|nove)?))";
+  const under1000Pat = `(?:due|tre|quattro|cinque|sei|sette|otto|nove)?cent(?:o(?:${tensPat}|un[oa]?|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)?|un[oa]?|otto|ottanta|ottant(?:un[oa]?|otto|a(?:due|tre|quattro|cinque|sei|sette|nove)))`;
   const baseSmallPat = `(?:${under1000Pat}|${tensPat}|un[oa]?|due|tre|quattro|cinque|sei|sette|otto|nove|dieci|undici|dodici|tredici|quattordici|quindici|sedici|diciassette|diciotto|diciannove)`;
   const aposPat = "(?:&#39;|['‘’ʼ])";
-  const numWord = `(?:(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:\\d+(?:[.,]\\d+)?|mezz[oa]|${baseSmallPat})\\s+milion[ei](?:\\s+e\\s+mezz[oa])?\\s+(?:di|d(?=${aposPat})))|(?:${baseSmallPat})?mila(?:${baseSmallPat})?|mille(?:${baseSmallPat})?|mezz(?:[oa]|(?=${aposPat}))|${baseSmallPat})`;
+  const numWord = `(?:(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:\\d+(?:[.,]\\d+)?|mezz[oa]|${baseSmallPat})\\s+milion[ei](?:\\s+e\\s+mezz[oa])?\\s+(?:di|d(?=${aposPat})))|(?:${baseSmallPat}\\s*)?mila(?:${baseSmallPat})?|mille(?:${baseSmallPat})?|mezz(?:[oa]|(?=${aposPat}))|${baseSmallPat})`;
   const millionDigitsPat = `(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3}){2,}|\\d{7,})(?:\\s+(?:di|d(?=${aposPat})))?`;
   const qtyPart = `(?:((?:\\d+(?:[.,]\\d+)?|${numWord})\\s+o\\s+(?:\\d+(?:[.,]\\d+)?|${numWord})|${millionDigitsPat}|\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+|\\d+(?:[.,]\\d+)?|${numWord}(?:\\s+(?:e\\s+)?${numWord}){0,2})(?:\\s+|${aposPat}\\s*))`;
   const rgx = new RegExp(`(^|[^\\p{L}\\p{N}])(?:${qtyPart})?(${unitAlt})(?:(\\s+e\\s+mezz[oa]))?(?![\\p{L}\\p{N}])`, "giu");
@@ -14038,13 +14042,18 @@ function bmBiblicalUnitMatchExcluded(unitObj, normForm, unitSurface, qtyRaw, hal
   // bi12 e' minuscola: «1 cor» resta misura vera); Bul mese solo con
   // maiuscola; idiomi anatomici senza quantita' vera (dito di Dio,
   // canna schiacciata, braccio di Geova) non sono metrologia.
-  if (unitObj.id === "cor" && normForm === "cor" && unitSurface[0] === "C"
-    && /^(?:1|2|uno|due)$/i.test(String(qtyRaw || "").trim())) return true;
+  if (unitObj.id === "cor" && normForm === "cor"
+    && /^(?:1|2|uno|due)$/i.test(String(qtyRaw || "").trim())
+    && (unitSurface[0] === "C" || /^\s*(?:\.\s*)?\d{1,3}(?::\d{1,3})?\b/.test(after))) return true;
   if (unitObj.id === "heshvan" && normForm === "bul" && unitSurface[0] !== "B") return true;
-  if (unitObj.id === "dito" && (!qtyRaw || /^\s+di\s+dio\b/.test(after))) return true;
-  if (unitObj.id === "canna" && (!qtyRaw || /^\s+(?:schiacciata|fumante)\b/.test(after))) return true;
-  if (unitObj.id === "braccio" && !qtyRaw) return true;
+  // Idiomi veri, anche con articolo indeterminativo: mai metrologia.
+  if (unitObj.id === "dito" && /^\s+di\s+dio\b/.test(after)) return true;
+  if (unitObj.id === "canna" && /^\s+(?:rotta|schiacciata|fumante|agitata)\b/.test(after)) return true;
+  if (unitObj.id === "braccio" && /^\s+(?:di\s+(?:geova|dio)|del\s+signore)\b/.test(after)) return true;
+  // Domanda esplicita con articolo determinativo («quanto misura il
+  // braccio nautico / il dito biblico / la canna»): intento dichiarato.
   if (named) return false;
+  if ((unitObj.id === "dito" || unitObj.id === "canna" || unitObj.id === "braccio") && !qtyRaw) return true;
   if (!isNt && ((unitObj.id === "assarione" && (normForm === "asse" || normForm === "assi")) || unitObj.id === "braccio" || unitObj.id === "libbra" || unitObj.id === "modio")) return true;
   if (unitObj.requireQty && !qtyRaw && normForm !== "homer") return true;
   const isBareIndefArt = Boolean(qtyRaw) && /^un[oa]?$/i.test(qtyRaw.trim()) && !halfSuffix;
@@ -14223,7 +14232,7 @@ function openBiblicalUnitPeekModal(unitId, qty = 1, matchedText = "", qtyMax = n
     <div class="bm-unit-peek-hero">
       <div class="bm-unit-peek-kicker">${catLabels[unitObj.cat]}${matchedText ? ` · «${escapeHtml(matchedText)}»` : ""}</div>
       <div id="bmUnitPeekMainVal" class="bm-unit-peek-main">${qtyDisplay} ${escapeHtml(unitObj.name)} ≈ ${escapeHtml(res.primary)}${resMax ? " – " + escapeHtml(resMax.primary) + " (intervallo dichiarato nel testo)" : ""}</div>
-      <div id="bmUnitPeekSubVal" class="bm-unit-peek-sub">${escapeHtml(res.secondary || unitObj.eq || "")}</div>
+      <div id="bmUnitPeekSubVal" class="bm-unit-peek-sub">${escapeHtml(resMax && resMax.secondary && resMax.secondary !== res.secondary ? `${res.secondary || unitObj.eq || ""} – ${resMax.secondary} (intervallo)` : (res.secondary || unitObj.eq || ""))}</div>
     </div>
     <div class="bm-unit-calc-row">
       <label for="bmUnitPeekQty" style="font-size:12.5px; font-weight:800; color:var(--text-muted); white-space:nowrap;">Ricalcola:</label>
@@ -17886,6 +17895,7 @@ async function importExternalMorphCorpus(event, lang) {
       };
       await idbPut(dbKey, payload);
       safeSaveStorage("bm_morph_ts", String(Date.now()));
+      safeSaveStorage(lang === "he" ? "bm_morph_he_ts" : "bm_morph_gr_ts", String(Date.now()));
       if (typeof bmDiscInvalidate === "function") bmDiscInvalidate();
       bmCachedOfflineBibleKeys.add(dbKey);
       bmMorphExternalCache[lang] = payload;
@@ -31487,7 +31497,7 @@ async function importMapsArchive(event) {
     }
     const meta = { updated: Date.now(), title: parsed.title, counts: parsed.counts, places: parsed.places, maps: metaMaps };
     await idbPut(BP_DB_META, meta);
-    safeSaveStorage("bm_docs_ts", String(Date.now()));
+    safeSaveStorage("bm_maps_ts", String(Date.now()));
     if (typeof bmDiscInvalidate === "function") bmDiscInvalidate();
     const activeMapImgKeys = new Set(metaMaps.map(m => BP_DB_IMG + m.id));
     const existingKeys = await idbGetAllKeys();
@@ -33268,22 +33278,27 @@ async function deleteSingleLibraryModule(modId, modKeys, modTitle) {
     } else {
       deletedOk = await idbDeleteBatch(modKeys);
       if (deletedOk) {
-        if (typeof bmDiscInvalidate === "function") bmDiscInvalidate();
-        if (modId === "bm:xrefs_ext") safeRemoveStorage("bm_xrefs_ext_ts");
-        if (modId.startsWith("bm:nwtsty_xrefs:") || modId.startsWith("bm:nwtsty_docs:")) safeRemoveStorage("bm_nwtsty_xrefs_ts");
-        if (modId === "bm:daily_text") safeRemoveStorage("bm_daily_ts");
-        if (modId === "bm:morph_gr" || modId === "bm:morph_he") safeRemoveStorage("bm_morph_ts");
-        if (modId === "bm:strong_ext") safeRemoveStorage("bm_strong_ts");
-        if (modId.startsWith("bm:nwtsty_docs:") || modId === "bm:maps_bundle") safeRemoveStorage("bm_docs_ts");
+        // Timestamp monotoni anche in eliminazione: due eliminazioni
+        // successive (morph gr/he, docs/maps) restano distinguibili
+        // da bmDiscVersionKey, mai "" -> "".
+        const deletedTs = String(Date.now());
+        if (modId === "bm:xrefs_ext") safeSaveStorage("bm_xrefs_ext_ts", deletedTs);
+        if (modId.startsWith("bm:nwtsty_xrefs:") || modId.startsWith("bm:nwtsty_docs:")) safeSaveStorage("bm_nwtsty_xrefs_ts", deletedTs);
+        if (modId === "bm:daily_text") safeSaveStorage("bm_daily_ts", deletedTs);
+        if (modId === "bm:morph_gr") { safeSaveStorage("bm_morph_ts", deletedTs); safeSaveStorage("bm_morph_gr_ts", deletedTs); }
+        if (modId === "bm:morph_he") { safeSaveStorage("bm_morph_ts", deletedTs); safeSaveStorage("bm_morph_he_ts", deletedTs); }
+        if (modId === "bm:strong_ext") safeSaveStorage("bm_strong_ts", deletedTs);
+        if (modId.startsWith("bm:nwtsty_docs:")) safeSaveStorage("bm_docs_ts", deletedTs);
+        if (modId === "bm:maps_bundle") safeSaveStorage("bm_maps_ts", deletedTs);
         if (modId === "bm:insight_it") {
           insightMemCache = null;
           insightTitleIndexMap = null;
           resetInsightLookupCaches();
-          safeRemoveStorage("bm_insight_ts");
+          safeSaveStorage("bm_insight_ts", deletedTs);
           await invalidateMessianicEnrichmentCache(true);
         } else if (modId === "bm:si_it") {
           siMemCache = null;
-          safeRemoveStorage("bm_si_ts");
+          safeSaveStorage("bm_si_ts", deletedTs);
           await invalidateMessianicEnrichmentCache(true);
         } else if (modId === "bm:daily_text") {
           memoryBibleCache.delete("bm:daily_text");
@@ -33311,6 +33326,8 @@ async function deleteSingleLibraryModule(modId, modKeys, modTitle) {
           await recomputeAllStudyBibleStatuses();
         }
         clearAllSearchViewCaches();
+        // Invalidazione per ultima, dopo timestamp e cache RAM azzerate.
+        if (typeof bmDiscInvalidate === "function") bmDiscInvalidate();
       }
     }
     if (!deletedOk) {
@@ -33537,9 +33554,11 @@ async function importLibraryMigrationFiles(event) {
             if (k === "bm:xrefs_ext") safeSaveStorage("bm_xrefs_ext_ts", String(Date.now()));
             if (k.startsWith("bm:nwtsty_xrefs:") || k.startsWith("bm:nwtsty_docs:")) safeSaveStorage("bm_nwtsty_xrefs_ts", String(Date.now()));
             if (k === "bm:daily_text") safeSaveStorage("bm_daily_ts", String(Date.now()));
-            if (k === "bm:morph_gr" || k === "bm:morph_he") safeSaveStorage("bm_morph_ts", String(Date.now()));
+            if (k === "bm:morph_gr") { safeSaveStorage("bm_morph_ts", String(Date.now())); safeSaveStorage("bm_morph_gr_ts", String(Date.now())); }
+            if (k === "bm:morph_he") { safeSaveStorage("bm_morph_ts", String(Date.now())); safeSaveStorage("bm_morph_he_ts", String(Date.now())); }
             if (k === "bm:strong_ext") safeSaveStorage("bm_strong_ts", String(Date.now()));
-            if (k.startsWith("bm:nwtsty_docs:") || k === "bm:maps_gl" || k.startsWith("bm:maps_gl_img:")) safeSaveStorage("bm_docs_ts", String(Date.now()));
+            if (k.startsWith("bm:nwtsty_docs:")) safeSaveStorage("bm_docs_ts", String(Date.now()));
+            if (k === "bm:maps_gl" || k.startsWith("bm:maps_gl_img:")) safeSaveStorage("bm_maps_ts", String(Date.now()));
             importedBlocks++;
             if (k.startsWith("gb:") || k.startsWith("epub:") || k.startsWith("helloao:")) {
               importedBibleIds.push(k);
@@ -46060,9 +46079,18 @@ async function bmContextApplyDiscPick(c, pick) {
   } else if (pick[0] === "r") {
     const idx = Number(pick.slice(1)), r = c.refs[idx];
     if (!r) return;
-    seed = bmDiscSeedFromRef(r, c.originLabel);
-    detail = `tappa ${idx + 1} di ${c.refs.length} del percorso (${bmContextRefLabel(r)})`;
-    if (r.wholeChapter || r.endChapter || /[-,]/.test(String(r.vSpec || ""))) detail += `; il seme è un versetto, parto dal primo (${bmContextRefLabel({ ...r, vSpec: String(r.verse), displayVSpec: "", wholeChapter: false, endChapter: 0, endVerse: 0 })})`;
+    const pickNums = (!r.wholeChapter && !r.endChapter) ? bmDiscVerseNumbers(r.vSpec) : [];
+    if (pickNums.length >= 2 && pickNums.length <= 5) {
+      // Pericope 2-5 versetti stesso capitolo: ripristinata intera,
+      // come da Cambia, mai ridotta in silenzio al primo versetto.
+      seed = { ...bmDiscSeedFromRef({ ...r, verse: pickNums[0] }, c.originLabel),
+        vSpec: String(r.vSpec), pericopeVerses: pickNums };
+      detail = `tappa ${idx + 1} di ${c.refs.length} del percorso (${bmContextRefLabel(r)}), pericope di ${pickNums.length} versetti ripristinata`;
+    } else {
+      seed = bmDiscSeedFromRef(r, c.originLabel);
+      detail = `tappa ${idx + 1} di ${c.refs.length} del percorso (${bmContextRefLabel(r)})`;
+      if (r.wholeChapter || r.endChapter || /[-,]/.test(String(r.vSpec || ""))) detail += `; il seme è un versetto, parto dal primo (${bmContextRefLabel({ ...r, vSpec: String(r.verse), displayVSpec: "", wholeChapter: false, endChapter: 0, endVerse: 0 })})`;
+    }
     if (r.editionId && r.editionId !== "gb:bi12") detail += `; la scheda era ${getShortBibleBadge(r.editionId)}, Discernimento parte dalla bi12 italiana come hai scelto`;
   } else if (pick[0] === "s") {
     const s = c.study[Number(pick.slice(1))];
@@ -49003,13 +49031,19 @@ function bmAssistantIsNonDiscursive(text) {
   if (/\b(?:in primo piano|sullo sfondo)\b/i.test(t) && /\b(?:a destra|a sinistra|al centro|ricostruzione|raffigurazione)\b/i.test(t)) return true;
   return false;
 }
-function bmAssistantDiscursiveText(text) {
+function bmAssistantDiscursiveText(text, preserveCitations = false) {
   const raw = String(text || "");
   if (!BM_NONDISCURSIVE_HINT_RE.test(raw)) return raw;
   const kept = [];
   for (const para of raw.split(/\n\s*\n/)) {
     const sentences = bmAssistantSentenceParts(para.replace(/\s+/g, " "));
-    const good = sentences.filter(sent => !bmAssistantIsNonDiscursive(sent))
+    // preserveCitations (Diretti Voce Studio): elenchi compatti e
+    // «Vedi anche» con riferimenti scritturali veri restano citazioni,
+    // cadono solo didascalie/marker illustrativi dichiarati.
+    const good = sentences.filter(sent => !bmAssistantIsNonDiscursive(sent)
+      || (preserveCitations && bmAssistantHasScriptureRef(sent)
+        && !BM_NONDISCURSIVE_MARKER_RE.test(sent)
+        && !/^\s*(?:didascalia|foto|crediti)\s*:/i.test(sent)))
       .map(sent => sent
         .replace(/\[\s*(?:immagine|illustrazione|cartina|riquadro|tabella|diagramma|grafico|foto|figura)\s*\]/gi, " ")
         .replace(/\b(?:pagina|pag\.)\s*\d+(?:\s*[-–]\s*\d+)?\b/gi, " ")
@@ -49112,7 +49146,7 @@ function bmAnalyzeQuery(query, ref = null) {
         return norm.split(/\s+/).filter(Boolean).length <= 4
           || /\b(quanto|quanta|quanti|vale|valeva|misura|peso|biblic[oaie])\b/.test(norm);
       } catch (_e) { return false; } })(),
-    wantsGenealogy: /\b(genealogia|genealogie|lignaggio|discendenza|dinastia|tribu|re di giuda|re d israele|profeti sotto|profeti ai tempi|chi erano i re)\b/.test(norm),
+    wantsGenealogy: /\b(genealogia|genealogie|lignaggio|discendenza|dinastia|tribu|re di giuda|re d israele|profeti sotto|profeti ai tempi|ai tempi di|chi erano i re|chi era il re|chi fu il re)\b/.test(norm),
     wantsChronology: /\b(quando visse|quando nacque|quando mori|in che anno|cronologia|datazione|epoca|contemporanei)\b/.test(norm) || /\b\d{3,4}\b/.test(norm),
     wantsGeography: /\b(dove si trov|dove era|cartina|cartine|mappa|mappe|geografia)\b/.test(norm)
   };
@@ -49442,7 +49476,7 @@ function bmNativeEngineSources(query, analysis, ref) {
     if (wants.wantsOriginalLang || codes.length) {
       tokens.slice(0, 4).forEach(t => {
         const r = bmMorphResolveItalianWord(t);
-        if (r && r.code && !morphHits.some(h => String(h.r[2] || "").toUpperCase().includes(r.code))) {
+        if (r && r.code && !morphHits.some(h => String(h.r[2] || "").toUpperCase().split(/[^HG0-9]+/).includes(String(r.code).toUpperCase()))) {
           morphHits.push({ lang: r.langLabel || (/^G/i.test(String(r.code)) ? "Greco" : "Ebraico"),
             r: [t, r.lemma || r.orig || "", r.code, r.pos || "", [], r.gloss || r.def || "", r.note || ""], score: 90 });
         }
@@ -49486,6 +49520,10 @@ function bmNativeEngineSources(query, analysis, ref) {
       };
       const kingAliases = k => {
         const aliases = [k.ins || k.name, k.name];
+        // Geroboamo I/II anche senza numerale romano («chi era il re
+        // Geroboamo?»): alias breve dichiarato, confini di parola veri.
+        const bareKing = String(k.name || "").replace(/\s*\([^)]*\)/g, "").replace(/\s+[IVX]+$/i, "").trim();
+        if (bareKing && bareKing !== k.name) aliases.push(bareKing);
         const paren = String(k.name).match(/\(([^)]+)\)/);
         if (paren && !/^(?:di\b|d'|usurpatrice$|re$)/i.test(paren[1].trim())) aliases.push(paren[1].trim());
         return aliases;
@@ -49535,28 +49573,42 @@ function bmNativeEngineSources(query, analysis, ref) {
       const bookCtx = typeof bmAssistantExtractBookContext === "function"
         ? bmAssistantExtractBookContext(raw) : { bookId: 0 };
       const bounds = (analysis && analysis.bookBounds) || [1, 66];
-      const boundsBook = bounds[0] >= 40 ? bounds[0] : (bounds[1] <= 39 && bounds[0] > 1 ? bounds[0] : 0);
-      const ntHint = /\b(nuovo testamento|vangeli|vangelo|parabola|gesu|cristo|apostoli|greco)\b/.test(norm);
-      const atHint = /\b(antico testamento|scritture ebraiche|ebraico)\b/.test(norm);
-      const metroCtx = (ref && ref.bookId) ? [ref.bookId, "riferimento in lettura"]
+      const boundsBook = bounds[0] >= 40 ? bounds[0]
+        : (bounds[1] <= 39 && !(bounds[0] === 1 && bounds[1] === 66) ? bounds[0] : 0);
+      const ntHint = /\b(nt|nuovo testamento|scritture greche|greco|vangeli|vangelo|parabola|gesu|cristo|apostoli)\b/.test(norm);
+      const atHint = /\b(at|antico testamento|scritture ebraiche|ebraico)\b/.test(norm);
+      // Libro in lettura solo se la domanda richiama il passo corrente
+      // e la vista e' davvero la Bibbia: una domanda generica o un seme
+      // Entita' non ereditano il capitolo rimasto sullo sfondo, cosi'
+      // talento/mina senza contesto dichiarano entrambe le varianti.
+      const asksCurrentPassage = /\b(qui|questo passo|questo versetto|questo capitolo|questo libro|passo corrente|versetto corrente|capitolo corrente)\b/.test(norm)
+        && typeof currentViewContext !== "undefined" && currentViewContext && currentViewContext.type === "bible";
+      const refIsRequested = Boolean(ref && ref.bookId && explicitRef
+        && Number(explicitRef.bookId) === Number(ref.bookId));
+      const metroCtx = (ref && ref.bookId) ? [ref.bookId, refIsRequested ? "riferimento richiesto" : "riferimento in lettura"]
         : explicitRef ? [explicitRef.bookId, "riferimento citato nella domanda"]
         : bookCtx.bookId ? [bookCtx.bookId, "libro nominato nella domanda"]
         : boundsBook ? [boundsBook, "arco canonico della domanda"]
         : ntHint && !atHint ? [40, "indizio NT nella domanda"]
         : atHint && !ntHint ? [1, "indizio AT nella domanda"]
-        : (typeof state !== "undefined" && state.bookId) ? [state.bookId, "libro in lettura"]
+        : (asksCurrentPassage && typeof state !== "undefined" && state.bookId) ? [state.bookId, "libro in lettura"]
         : [null, ""];
       const seenUnits = new Set();
       const hits = [];
       for (const hit of bmFindBiblicalUnitsInText(raw, metroCtx[0], { named: true })) {
         if (seenUnits.has(hit.unitId)) continue;
+        // Tetto esplicito: 3 schede, 4 solo per completare la coppia
+        // AT+NT ambigua (mai una variante sola ne' sforamento muto).
+        const needed = hit.variantAmbiguous ? 2 : 1;
+        if (hits.length + needed > 4 || hits.length >= 3 && needed === 1) break;
         seenUnits.add(hit.unitId);
         hits.push(hit);
         if (hit.variantAmbiguous) {
           const altId = hit.unitId === "talento_at" ? "talento_nt" : "mina_nt";
+          seenUnits.add(altId);
           hits.push({ ...hit, unit: BM_BIBLICAL_UNITS_BY_ID.get(altId), unitId: altId });
         }
-        if (hits.length >= 3) break;
+        if (hits.length >= 4) break;
       }
       hits.forEach(hit => {
         const u = hit.unit, qty = hit.qty;
@@ -49565,8 +49617,10 @@ function bmNativeEngineSources(query, analysis, ref) {
         const qtyLabel = hit.qtyMax ? `${qty}–${hit.qtyMax}` : `${qty}`;
         const variantNote = hit.variantAmbiguous
           ? " Variante dichiarata: senza libro di contesto mostro sia AT sia NT, nessuna scelta silenziosa."
-          : (metroCtx[1] && (u.id === "talento_at" || u.id === "talento_nt" || u.id === "mina_at" || u.id === "mina_nt" || u.id === "didracma")
-            ? ` Variante ${u.id.endsWith("_nt") || u.id === "didracma" ? "NT" : "AT"} dal ${metroCtx[1]}.` : "");
+          : u.id === "didracma"
+            ? " Moneta solo NT: 2 dracme = 1 didracma."
+            : (metroCtx[1] && (u.id === "talento_at" || u.id === "talento_nt" || u.id === "mina_at" || u.id === "mina_nt")
+              ? ` Variante ${u.id.endsWith("_nt") ? "NT" : "AT"} dal ${metroCtx[1]}.` : "");
         out.push({
           kind: "metrology", nativeTier: 4, label: "Metrologia biblica locale · motore nativo",
           title: `${qtyLabel} ${u.name} (${u.orig})`,
@@ -49610,7 +49664,7 @@ function bmNativeEngineSources(query, analysis, ref) {
         kind: "chain", nativeTier: 3, label: "Catena Tematica locale · motore nativo",
         title: chain.title,
         text: `${chain.desc || ""} Anelli: ${(chain.links || []).map(l => l.ref).join(" → ")}.${chainIdx >= 0 ? ` Il passo in lettura e' l'anello ${chainIdx + 1} (${chain.links[chainIdx].ref}).` : ""}`,
-        score: hit ? 300 : 260, matchedTokens: tokens,
+        score: hit ? 300 : 260, matchedTokens: tokens, chainId: chain.id, chainIdx: Math.max(0, chainIdx),
         actions: [bmAssistantActionButton("Avvia Catena nel lettore", "launch_chain", { chainId: chain.id, chainIdx: Math.max(0, chainIdx) })]
       });
     });
@@ -50355,20 +50409,26 @@ async function bmReopenSessionTable(noteId) {
 }
 
 function bmAssistantCurrentRefText(ref) {
-  // Testo bi12 del riferimento corrente dagli indici locali (prima
-  // questa funzione era chiamata ma inesistente).
+  // Testo bi12 del riferimento corrente dagli indici locali: un
+  // intervallo porta fino a 5 versetti (Matteo 25:14-15: l'unita'
+  // nel versetto 15 non si perde), mai il solo primo versetto.
+  const refVerses = ref ? bmDiscVerseNumbers(ref.vSpec).slice(0, 5) : [];
+  const verses = refVerses.length ? refVerses
+    : [Number(ref && ref.verse) || parseInt(String((ref && ref.vSpec) || "1"), 10) || 1];
   try {
     if (ref && typeof bmDiscData !== "undefined" && bmDiscData && bmDiscData.byKey) {
-      const row = bmDiscData.byKey.get(bmDiscKey(ref.bookId, ref.chapter, ref.verse || parseInt(String(ref.vSpec || "1"), 10) || 1));
-      if (row) return row.text || "";
+      const texts = verses.map(v => {
+        const row = bmDiscData.byKey.get(bmDiscKey(ref.bookId, ref.chapter, v));
+        return row ? row.text || "" : "";
+      }).filter(Boolean);
+      if (texts.length) return texts.join(" ");
     }
   } catch (_e) {}
   const last = bmAssistantState.lastRef;
   if (last && last.text && ref && Number(last.bookId) === Number(ref.bookId)
     && Number(last.chapter) === Number(ref.chapter)) {
-    const refVerse = Number(ref.verse) || parseInt(String(ref.vSpec || ""), 10) || 0;
     const lastVerse = Number(last.verse) || parseInt(String(last.vSpec || ""), 10) || 0;
-    if (!refVerse || !lastVerse || refVerse === lastVerse) return last.text;
+    if (!lastVerse || verses.includes(lastVerse)) return last.text;
   }
   return "";
 }
@@ -50926,6 +50986,12 @@ function bmRetrieveMessianicProphecies(query, refObj = null, options = {}) {
   return sorted.filter(x => (chapterContextOk && x.nativeTier >= 4) || bmAssistantResultRelevant(x, query, bmProphecyDfStats)).slice(0, 3);
 }
 
+function bmRefListContainsVerse(refs, bookId, chapter, verse) {
+  // Contenimento a livello versetto dai segmenti canonici: stessa
+  // regola in Chat, testata Dialogo e Cornice Discernimento.
+  return (refs || []).some(raw => typeof bmDiscRefSegments === "function"
+    && bmDiscRefSegments(raw).some(seg => bmDiscRefContains(seg, { bookId, chapter, verse })));
+}
 let bmHermDfStats = null;
 let bmChiasmDfStats = null;
 function bmRetrieveHermeneuticsAndChiasms(query, refObj = null, options = {}) {
@@ -50940,8 +51006,11 @@ function bmRetrieveHermeneuticsAndChiasms(query, refObj = null, options = {}) {
     bmChiasmDfStats = bmAssistantBuildDfStats(BM_BIBLICAL_CHIASMS.map(c => bmAssistantNorm([c.title, c.refLabel, c.note].join(" "))));
   }
   if (typeof BM_HERMENEUTIC_TYPES !== "undefined" && Array.isArray(BM_HERMENEUTIC_TYPES)) {
+    const refVerseH = refObj ? (Number(refObj.verse) || parseInt(String(refObj.vSpec || ""), 10) || 0) : 0;
     const chMatches = (refObj && refObj.bookId && typeof findHermeneuticTypesForChapter === "function")
-      ? new Set(findHermeneuticTypesForChapter(refObj.bookId, refObj.chapter).map(h => h.id))
+      ? new Set(findHermeneuticTypesForChapter(refObj.bookId, refObj.chapter)
+          .filter(h => !refVerseH || bmRefListContainsVerse([h.otRef, h.ntRef, h.proofRef], refObj.bookId, refObj.chapter, refVerseH))
+          .map(h => h.id))
       : new Set();
     for (const h of BM_HERMENEUTIC_TYPES) {
       const normAll = bmAssistantNorm([h.title, h.otRef, h.ntRef, h.proofRef, h.shadow, h.reality, (h.points || []).join(" ")].join(" "));
@@ -50962,8 +51031,11 @@ function bmRetrieveHermeneuticsAndChiasms(query, refObj = null, options = {}) {
     }
   }
   if (typeof BM_BIBLICAL_CHIASMS !== "undefined" && Array.isArray(BM_BIBLICAL_CHIASMS)) {
+    const refVerseC = refObj ? (Number(refObj.verse) || parseInt(String(refObj.vSpec || ""), 10) || 0) : 0;
     const chMatches = (refObj && refObj.bookId && typeof findChiasmsForChapter === "function")
-      ? new Set(findChiasmsForChapter(refObj.bookId, refObj.chapter).map(c => c.id))
+      ? new Set(findChiasmsForChapter(refObj.bookId, refObj.chapter)
+          .filter(c => !refVerseC || bmRefListContainsVerse((c.steps || []).map(st => st.ref), refObj.bookId, refObj.chapter, refVerseC))
+          .map(c => c.id))
       : new Set();
     for (const c of BM_BIBLICAL_CHIASMS) {
       const pivot = (c.steps || []).find(st => st.pivot) || (c.steps || [])[0];
@@ -51005,12 +51077,15 @@ function bmExtractTopCitedRefsFromSources(sources, maxRefs = 3) {
   for (const src of (sources || [])) {
     if (!src || !src.text || !allowedKinds.has(bmAssistantSourceKindOf(src)) || src.isMissingModule || src.isEmptyModule) continue;
     const seenInSource = new Set();
-    const cited = typeof bmDiscCitedRefs === "function" ? bmDiscCitedRefs(src.text) : [];
+    const defaultBookId = Number(src.bookId || src.bookNumber) || null;
+    const cited = typeof bmDiscCitedRefs === "function" ? bmDiscCitedRefs(src.text, defaultBookId) : [];
     const segments = cited.length
-      ? cited.flatMap(raw => bmDiscRefSegments(raw))
-      : bmDiscRefSegments(src.text);
+      ? cited.flatMap(raw => bmDiscRefSegments(raw, defaultBookId))
+      : bmDiscRefSegments(src.text, defaultBookId);
     for (const seg of segments) {
       if (!seg || !seg.bookId || !seg.chapter) continue;
+      // Capitolo intero citato: mai promosso in silenzio a versetto 1.
+      if (!String(seg.vSpec || "").trim() && !seg.endChapter) continue;
       const firstV = bmDiscVerseNumbers(seg.vSpec)[0] || 1;
       const key = `${seg.bookId}:${seg.chapter}:${firstV}`;
       if (seenInSource.has(key)) continue;
@@ -51780,7 +51855,6 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
       const refs = bmExportRefs();
       if (!refs.length) return bmAssistantSay("Non ho versetti chiave verificati da aggiungere alla Palestra SM-2.", [], { system: true });
       const deck = typeof getMemoryDeck === "function" ? getMemoryDeck() : [];
-      const seen = new Set(deck.map(c => c.id));
       let added = 0, repaired = 0, skippedNoText = 0;
       // carte SM-2 col testo bi12 reale recuperato in locale,
       // mai text vuoto (una carta senza testo non si puo' ripassare).
@@ -51796,14 +51870,14 @@ async function executeBmAction(actionId, payload = {}, btn = null) {
         }
         if (!verseText) { skippedNoText++; continue; } // senza testo verificato, nessuna carta vuota
         if (existing) { existing.text = verseText; repaired++; continue; } // ripara carta vuota
-        seen.add(id); added++;
+        added++;
         deck.unshift({ id, bookId: r.bookId, chapter: r.chapter, vSpec, ref: bmExportRefLabel(r).replace(/ · .*$/, ""), text: verseText, source: "bm", rep: 0, interval: 0, ef: 2.5, due: "", lastReview: "", lapses: 0 });
       }
       if (typeof saveMemoryDeck === "function") saveMemoryDeck(deck);
       closeForNative();
       if (typeof openMemoryGymModal === "function") openMemoryGymModal("review");
       return { message: added || repaired
-        ? `Palestra SM-2: ${added} versetti aggiunti${repaired ? `, ${repaired} carte vuote riparate col testo bi12` : ""}.`
+        ? `Palestra SM-2:${added ? ` ${added} versetti aggiunti` : ""}${added && repaired ? "," : ""}${repaired ? ` ${repaired} carte vuote riparate col testo bi12` : ""}.`
         : skippedNoText ? "Nessuna carta aggiunta: testo bi12 non recuperato in locale per queste tappe."
         : "Versetti gia' presenti nella Palestra SM-2." };
     }
@@ -52702,7 +52776,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   const studyNotesArr = Array.isArray(settled.studyNotes) ? settled.studyNotes : [];
   studyNotesArr.forEach(sn => {
     sources.push({
-      kind: "study_note", nativeTier: 5, score: 550, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
+      kind: "study_note", bookId: sn.bookId, nativeTier: 5, score: 550, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
       actions: [bmAssistantActionButton("Apri Note Studio", "open_study_note", { bookId: sn.bookId, chapter: sn.chapter, verse: sn.verse, bibleId: sn.bibleId })]
     });
   });
@@ -52743,7 +52817,8 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
 
   const exactPhraseSources = sources.filter(x => x.kind === "bi12" && (x.nativeTier || 0) >= 4 && /^Frase esatta/.test(x.label || ""));
   const bareExactPhrase = exactPhraseSources.length > 0 && bmAssistantTokens(thematicQuery).length >= 2 && bmAssistantTokens(thematicQuery).length <= 3
-    && !(bmAnalysis.facets && bmAnalysis.facets.wantsMetrology)
+    && !(bmAnalysis.facets && (bmAnalysis.facets.wantsMetrology || bmAnalysis.facets.wantsGenealogy
+      || bmAnalysis.facets.wantsOriginalLang || bmAnalysis.facets.wantsChronology))
     && !["lexical_strong", "prophecy_typology", "geography", "edition_compare", "verse_exegesis"].includes(intent);
   // 5. Perspicacia (riferimenti da versetto + BM25+)
   const insight = settled.insight;
@@ -52779,7 +52854,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   suppressedWeak += siRelevant.suppressed + ((si && si.diag && si.diag.suppressed) || 0);
   if (si && si.available && siRelevant.kept.length) {
     siRelevant.kept.slice(0, wantsInsight && !wantsSi ? 3 : 5).forEach(r => sources.push({
-      kind: "si", siKind: r.kind, bi: r.bi, ci: r.ci, nativeTier: r.nativeTier || 0, score: r.score || 0, why: r.why || "", label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
+      kind: "si", siKind: r.kind, bi: r.bi, ci: r.ci, bookId: Number(r.bookNumber) || null, nativeTier: r.nativeTier || 0, score: r.score || 0, why: r.why || "", label: "Estratto · Tutta la Scrittura locale", title: `${r.label}${r.title && r.title !== r.label ? " — " + r.title : ""}${r.page ? " · p. " + r.page : ""}`, text: r.text,
       actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", r.kind === "b" ? "open_si" : "open_si_reader", r)]
     }));
   } else if (si && !si.available) missing.push("Tutta la Scrittura");
@@ -52808,7 +52883,9 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
   // 8. Profezie Messianiche, Chiavi Ermeneutiche & Chiasmi (100% offline nativi)
   if (!options.source && !bareExactPhrase) {
     const pillarTokens = bmAssistantTokens(thematicQuery);
-    const pillarOk = title => intent === "prophecy_typology" || !!ref || pillarTokens.length >= 2 || pillarTokens.some(t => bmAssistantNorm(title).includes(bmAssistantStem(t)));
+    const pillarOk = title => intent === "prophecy_typology" || !!ref || pillarTokens.length >= 2
+      || pillarTokens.some(t => bmAssistantNorm(title).split(/\s+/).filter(Boolean)
+          .some(w => w === t || bmAssistantStem(w) === bmAssistantStem(t)));
     const prophHits = bmRetrieveMessianicProphecies(thematicQuery, ref, { explicitTopic: intent === "prophecy_typology" }).filter(x => pillarOk(x.title));
     prophHits.forEach(p => sources.push({
       kind: "prophecy", idx: p.idx, nativeTier: p.nativeTier || 2, score: p.score || 0, label: "Profezia Messianica · Catalogo locale", title: p.title, text: p.text,
@@ -52860,7 +52937,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
           const noteMatched = bmAssistantMatchedWithBridges(bmAssistantNorm(sn.title + " " + sn.text), thematicTokens, bi12Bridges);
           if (!bmAssistantResultRelevant({ matchedTokens: noteMatched.matched, title: sn.title, text: sn.text }, thematicQuery || cleanQuery)) return;
           citedSources.push({
-            kind: "study_note", nativeTier: 3, score: 330, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
+            kind: "study_note", bookId: sn.bookId, nativeTier: 3, score: 330, label: "Nota di Studio · TNM Studio locale", title: sn.title, text: sn.text,
             actions: [bmAssistantActionButton("Apri Note Studio", "open_study_note", { bookId: sn.bookId, chapter: sn.chapter, verse: sn.verse, bibleId: sn.bibleId })]
           });
         });
@@ -52944,7 +53021,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
           title: r.title, text: r.text, score: 300, matchedTokens: bmAssistantTokens(r.branch),
           why: branchWhy, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: r.idx })] });
         else if (kind === "si") sources.push({
-          kind: "si", siKind: r.siKind, bi: r.bi, ci: r.ci, branch: r.branch, nativeTier: 3,
+          kind: "si", siKind: r.siKind, bi: r.bi, ci: r.ci, bookId: Number(r.bookId || r.bookNumber) || null, branch: r.branch, nativeTier: 3,
           label: `Ramo del confronto «${r.branch}» · Tutta la Scrittura locale`,
           title: r.title, text: r.text, score: 300, matchedTokens: bmAssistantTokens(r.branch),
           why: branchWhy, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", r.siKind === "b" ? "open_si" : "open_si_reader", r.raw || r)] });
@@ -53059,7 +53136,7 @@ async function bmAssistantStudyAnswer(query, token, options = {}) {
         if (!sources.some(x => x.kind === "insight" && x.title === hit.title)) sources.push({ kind: "insight", idx: hit.idx, nativeTier: 3, score: 330, label: `Candidato ${orientProviderLabel} · voce verificata in Perspicacia locale`, title: hit.title, text: hit.text, actions: [bmAssistantActionButton("Apri in Perspicacia", "open_insight", { idx: hit.idx })] });
       } else {
         const siTitle = `${hit.label}${hit.title && hit.title !== hit.label ? " — " + hit.title : ""}${hit.page ? " · p. " + hit.page : ""}`;
-        if (!sources.some(x => x.kind === "si" && x.title === siTitle)) sources.push({ kind: "si", siKind: hit.kind, bi: hit.bi, ci: hit.ci, nativeTier: 3, score: 330, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: siTitle, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
+        if (!sources.some(x => x.kind === "si" && x.title === siTitle)) sources.push({ kind: "si", siKind: hit.kind, bi: hit.bi, ci: hit.ci, bookId: Number(hit.bookNumber) || null, nativeTier: 3, score: 330, label: `Candidato ${orientProviderLabel} · voce verificata in Tutta la Scrittura locale`, title: siTitle, text: hit.text, actions: [bmAssistantActionButton("Apri in Tutta la Scrittura", hit.kind === "b" ? "open_si" : "open_si_reader", hit)] });
       }
     };
     const verifiedTermRefs = [];
@@ -53778,8 +53855,11 @@ async function bmDialogueResolveSide(side) {
       const wanted=bmAssistantNorm(out.title||"");
       let doc=(out.docId!==undefined&&out.docId!==null)?docs.find(d=>Number(d.id)===Number(out.docId)):null;
       if(!doc&&wanted.length>=3){
-        doc=docs.find(d=>bmAssistantNorm(d.title||"")===wanted)
-          ||docs.find(d=>bmAssistantNorm(d.title||"").startsWith(wanted))
+        // Token/punteggio a confini di parola prima del ripiego
+        // sottostringa: un titolo breve non aggancia per caso.
+        const scored=docs.map(d=>({d,score:bmDialogueQueryScore(bmAssistantNorm(d.title||""),d.title||"",out.title||"",wanted)}))
+          .filter(x=>x.score>0).sort((a,b)=>b.score-a.score);
+        doc=(scored[0]&&scored[0].d)
           ||docs.find(d=>{const t=bmAssistantNorm(d.title||"");return t.length>=3&&(t.includes(wanted)||wanted.includes(t));});
       }
       if(!doc){out.text="";out.missing=wanted?"Nessun Documento Studio con questo titolo sul telefono. Tocca un suggerimento o prova una parola del titolo.":"Scrivi il titolo di un Documento Studio o tocca un suggerimento.";return out;}
@@ -54307,7 +54387,7 @@ function bmDialogueSideHtml(side, idx, other, analysis) {
     <div class="bm-dialogue-side-head">
       <div class="bm-dialogue-side-heading">
         <span class="bm-dialogue-side-title">${escapeHtml(side.title)}</span>
-        <span class="bm-dialogue-side-label">${escapeHtml(side.label || bmDialogueKindLabel(side.kind))}${side.kind==="bi12"&&isItalianBible(side.editionId||"gb:bi12")&&side.bookId&&typeof findChiasmsForChapter==="function"&&findChiasmsForChapter(side.bookId,side.chapter).length?" · Chiasmo":""}${side.kind==="bi12"&&isItalianBible(side.editionId||"gb:bi12")&&side.bookId&&bmFindBiblicalUnitsInText(side.text||"",side.bookId,{limit:1}).length?" · Metrologia":""}</span>
+        <span class="bm-dialogue-side-label">${escapeHtml(side.label || bmDialogueKindLabel(side.kind))}${side.kind==="bi12"&&side.bookId&&typeof findChiasmsForChapter==="function"&&findChiasmsForChapter(side.bookId,side.chapter).some(ch=>side.wholeChapter||bmRefListContainsVerse((ch.steps||[]).map(st=>st.ref),side.bookId,side.chapter,Number(side.verse)||parseInt(String(side.vSpec||""),10)||0)||(bmDiscVerseNumbers(side.vSpec).length>1&&bmDiscVerseNumbers(side.vSpec).some(v=>bmRefListContainsVerse((ch.steps||[]).map(st=>st.ref),side.bookId,side.chapter,v))))?" · Chiasmo":""}${side.kind==="bi12"&&isItalianBible(side.editionId||"gb:bi12")&&side.bookId&&bmFindBiblicalUnitsInText(side.text||"",side.bookId,{limit:1}).length?" · Metrologia":""}</span>
       </div>
       <div class="bm-dialogue-actions">
         ${canBack ? `<button type="button" class="bm-assistant-action bm-dialogue-nav" data-dialogue-act="history-back" data-side="${idx}" aria-label="Torna al testo precedente" title="Testo precedente">↩</button>` : ""}
@@ -54999,7 +55079,7 @@ function bmDialogueCutSide(side, other) {
   // tabelle e riferimenti a pagina non viaggiano come contenuto.
   const rawText = String(side.text || "");
   const text = ["insight", "si", "study_doc"].includes(side.kind)
-    ? bmAssistantDiscursiveText(rawText) : rawText;
+    ? (bmAssistantDiscursiveText(rawText) || rawText) : rawText;
   if (text.length <= 2400) return text;
   const common = bmDialogueAnalysis(side, other).common.map(x => x.word);
   return text.slice(0, 900) + "\n[estratto mirato]\n" + bmAssistantExcerptAround(text, common, 1500);
@@ -55478,25 +55558,20 @@ async function bmDialogueHandleClick(ev) {
     // la Scrittura e voci Studio hanno bookId ma non sono passi bi12,
     // e i loro titoli non sono coordinate parsabili.
     if (sa && sb && sa.kind === "bi12" && sb.kind === "bi12" && sa.bookId && sb.bookId && sa.chapter && sb.chapter
-      && (sa.editionId || "gb:bi12") === (sb.editionId || "gb:bi12") && typeof openVerseRefsInSynopsis === "function") {
+      && (sa.editionId || "gb:bi12") === (sb.editionId || "gb:bi12") && typeof openSynopsisView === "function") {
       suspendBmAssistantForNative();
-      if (sa.wholeChapter || sb.wholeChapter || !String(sa.vSpec || "").trim() || !String(sb.vSpec || "").trim()) {
-        // Capitolo intero: riferimento di capitolo dichiarato in
-        // Sinossi, mai tronco silenzioso ancorato al versetto 1.
-        const colRef = side => bmDiscRefLabel(side.bookId, side.chapter,
-          (side.wholeChapter || !String(side.vSpec || "").trim()) ? "" : String(side.vSpec || side.verse || 1));
-        openSynopsisView(null, false, {
-          presetId: "", title: "Dialogo 🪞 · Sinossi",
-          note: `Sinossi da Dialogo 🪞: ${colRef(sa)} | ${colRef(sb)} (capitolo intero dichiarato dove presente, nessun ancoraggio silenzioso al versetto 1)`,
-          colCount: 2, diff: false,
-          cols: [{ ref: colRef(sa), transId: sa.editionId || "gb:bi12" },
-                 { ref: colRef(sb), transId: sb.editionId || "gb:bi12" }]
-        });
-      } else {
-        openVerseRefsInSynopsis(sa.bookId, sa.chapter, sa.verse || 1,
-          [{ label: bmDiscRefLabel(sb.bookId, sb.chapter, sb.vSpec || sb.verse || 1) }],
-          sa.editionId || "gb:bi12", "Dialogo 🪞 · Sinossi");
-      }
+      // Unico percorso Sinossi: vSpec di entrambe le colonne
+      // preservato (intervallo sopra incluso), capitolo intero
+      // dichiarato, mai tronco silenzioso al versetto 1.
+      const colRef = side => bmDiscRefLabel(side.bookId, side.chapter,
+        (side.wholeChapter || !String(side.vSpec || "").trim()) ? "" : String(side.vSpec || side.verse || 1));
+      openSynopsisView(null, false, {
+        presetId: "", title: "Dialogo 🪞 · Sinossi",
+        note: `Sinossi da Dialogo 🪞: ${colRef(sa)} | ${colRef(sb)} (intervalli e capitolo intero dichiarati dove presenti, nessun ancoraggio silenzioso al versetto 1)`,
+        colCount: 2, diff: false,
+        cols: [{ ref: colRef(sa), transId: sa.editionId || "gb:bi12" },
+               { ref: colRef(sb), transId: sb.editionId || "gb:bi12" }]
+      });
     } else { d.notice = "Sinossi disponibile con due passi della stessa edizione nei due lati: appunti, Perspicacia, Tutta la Scrittura, Documenti Studio, Scrittura del Giorno ed edizioni diverse restano in Dialogo."; renderBmDialogue(); }
   }
   else if (act === "save-note") {
@@ -55587,7 +55662,7 @@ let bmDiscDataGen = 0;
 const bmDiscExtraNoMarginals = new Set(); // edizioni verificate senza marginali: niente ri-scansione a ogni seme
 function bmDiscClearExtraCaches() { bmDiscExtraCacheGen++; bmDiscExtraIndexCache.clear(); bmDiscExtraIncomingCache.clear(); bmDiscExtraNoMarginals.clear(); }
 function bmDiscInvalidate() { bmDiscDataGen++; bmDiscData = null; bmDiscDataPromise = null; bmDiscStudyPromise = null; bmDiscClearExtraCaches(); if (typeof bmDiscResultsLru !== "undefined") bmDiscResultsLru.clear(); if (bmAssistantState.discernimento) bmAssistantState.discernimento.installedEditions = null; try { if (typeof bmContextClear === "function") bmContextClear(); } catch (_e) {} }
-function bmDiscVersionKey() { return [[...bmBibleDataVersion.entries()].sort().map(([id, v]) => `${id}:${v}`).join(","), safeGetStorage("bm_insight_ts") || "", safeGetStorage("bm_si_ts") || "", safeGetStorage("bm_xrefs_ext_ts") || "", safeGetStorage("bm_nwtsty_xrefs_ts") || "", safeGetStorage("bm_daily_ts") || "", safeGetStorage("bm_morph_ts") || "", safeGetStorage("bm_strong_ts") || "", safeGetStorage("bm_docs_ts") || "", safeGetStorage("bm_chains_ts") || "", String((typeof state!=="undefined"&&state.notes&&state.notes.length)||0)].join("|"); }
+function bmDiscVersionKey() { return [[...bmBibleDataVersion.entries()].sort().map(([id, v]) => `${id}:${v}`).join(","), safeGetStorage("bm_insight_ts") || "", safeGetStorage("bm_si_ts") || "", safeGetStorage("bm_xrefs_ext_ts") || "", safeGetStorage("bm_nwtsty_xrefs_ts") || "", safeGetStorage("bm_daily_ts") || "", safeGetStorage("bm_morph_ts") || "", safeGetStorage("bm_strong_ts") || "", safeGetStorage("bm_docs_ts") || "", safeGetStorage("bm_maps_ts") || "", safeGetStorage("bm_morph_gr_ts") || "", safeGetStorage("bm_morph_he_ts") || "", safeGetStorage("bm_chains_ts") || "", safeGetStorage("bm_last_studio_edit_ts_v1") || "", String((typeof state!=="undefined"&&state.notes&&state.notes.length)||0)].join("|"); }
 const bmDiscYield = () => new Promise(r => setTimeout(r, 0));
 function bmDiscKey(bookId, chapter, verse) { return `${Number(bookId)}_${Number(chapter)}_${Number(verse)}`; }
 function bmDiscRefLabel(bookId, chapter, vSpec) {
@@ -56111,7 +56186,7 @@ async function bmDiscResolveNativeSeed(seed) {
     } else if (src.kind === "chain") {
       const chain = (typeof getAllThematicChains === "function" ? getAllThematicChains() : [])
         .find(c => c.title === src.title);
-      card.frameAction = "chain"; card.chainId = chain ? chain.id : null; card.chainIdx = 0;
+      card.frameAction = "chain"; card.chainId = src.chainId || (chain ? chain.id : null); card.chainIdx = Number(src.chainIdx) || 0;
     } else if (src.kind === "metrology") {
       card.frameAction = "unit"; card.unitId = src.unitId || ""; card.unitQty = src.unitQty || 1; card.unitQtyMax = src.unitQtyMax || null;
     } else if (src.kind === "morphology") {
@@ -56211,7 +56286,7 @@ function bmDiscDirectResults(data, seed) {
       defaultBookId = sec ? sec.bookId || null : null;
     }
     if (!body) return [];
-    body = bmAssistantDiscursiveText(body);
+    body = bmAssistantDiscursiveText(body, true);
     const seen = new Set();
     for (const raw of bmDiscCitedRefs(body, defaultBookId)) {
       for (const seg of bmDiscRefSegments(raw, defaultBookId)) {
@@ -57513,7 +57588,7 @@ async function bmDiscResolveSeed(seed) {
         seed.bookId = sec.bookId || null; seed.source = "Tutta la Scrittura";
         seed.title = sec.display || sec.title || wanted;
         seed.ref = `Tutta la Scrittura — «${seed.title}»`;
-        seed.text = bmAssistantDiscursiveText(String(sec.content || "")).replace(/\[[a-z]{1,2}\]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 700);
+        seed.text = (bmAssistantDiscursiveText(String(sec.content || "")) || String(sec.content || "")).replace(/\[[a-z]{1,2}\]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 700);
         return seed;
       }
       seed.title = wanted; seed.ref = `«${wanted}»`;
@@ -57549,7 +57624,7 @@ async function bmDiscResolveSeed(seed) {
       seed.kind = "insight"; seed.idx = idx; seed.source = "Perspicacia";
       seed.title = entry.title || wanted;
       seed.ref = `Perspicacia — «${seed.title}»${redirectFrom ? ` · rinvio da ${redirectFrom}` : ""}`;
-      seed.text = bmAssistantDiscursiveText(String(entry.body || "")).replace(/\s+/g, " ").trim().slice(0, 700);
+      seed.text = (bmAssistantDiscursiveText(String(entry.body || "")) || String(entry.body || "")).replace(/\s+/g, " ").trim().slice(0, 700);
       if (!seed.seedSource && data.siData && bmDialogueSiCatalog(data.siData).some(x =>
         bmAssistantNorm(x.title) === bmAssistantNorm(wanted) || bmAssistantNorm(x.display) === bmAssistantNorm(wanted))) {
         seed.ref += " · anche sezione Tutta omonima in Studio";
@@ -57575,7 +57650,7 @@ async function bmDiscResolveSeed(seed) {
         seed.bookId = sec.bookId || null; seed.source = "Tutta la Scrittura";
         seed.title = sec.display || sec.title || wanted;
         seed.ref = `Tutta la Scrittura — «${seed.title}»`;
-        seed.text = bmAssistantDiscursiveText(String(sec.content || "")).replace(/\[[a-z]{1,2}\]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 700);
+        seed.text = (bmAssistantDiscursiveText(String(sec.content || "")) || String(sec.content || "")).replace(/\[[a-z]{1,2}\]/gi, " ").replace(/\s+/g, " ").trim().slice(0, 700);
         return seed;
       }
     }
@@ -58238,7 +58313,7 @@ async function bmDiscHandleClick(ev) {
       suspendBmAssistantForNative();
       await openVerseConstellationModal(seedRef.bookId, seedRef.chapter, seedRef.verse || 1, "gb:bi12");
     } else if (act === "path-memory") {
-      const deck = getMemoryDeck(); const seen = new Set(deck.map(c => c.id));
+      const deck = getMemoryDeck();
       let added = 0, empty = 0, repaired = 0;
       uniqueRefs.slice(0, 6).forEach(r => {
         const id = `${r.bookId}_${r.chapter}_${r.verse || 1}`;
@@ -58248,12 +58323,12 @@ async function bmDiscHandleClick(ev) {
         // dichiara solo carte SM-2 davvero inserite o riparate.
         if (!String(r.text || "").trim()) { empty++; return; }
         if (existing) { existing.text = r.text; repaired++; return; }
-        seen.add(id); added++;
+        added++;
         deck.unshift({ id, bookId: r.bookId, chapter: r.chapter, vSpec: String(r.verse || 1), ref: r.title || bmDiscRefLabel(r.bookId, r.chapter, String(r.verse || 1)), text: r.text, source: "discernimento", rep: 0, interval: 0, ef: 2.5, due: "", lastReview: "", lapses: 0 });
       });
       saveMemoryDeck(deck);
       s.notice = (added || repaired)
-        ? `Aggiunti ${added} versetti del percorso alla Palestra SM-2.${repaired ? ` ${repaired} carte vuote riparate col testo bi12.` : ""}${empty ? ` ${empty} senza testo bi12 non aggiunti (mai carte vuote).` : ""}`
+        ? `${added ? `Aggiunti ${added} versetti del percorso alla Palestra SM-2.` : ""}${repaired ? `${added ? " " : ""}${repaired} carte vuote riparate col testo bi12.` : ""}${empty ? ` ${empty} senza testo bi12 non aggiunti (mai carte vuote).` : ""}`
         : empty
           ? `Nessun versetto aggiunto alla Palestra SM-2: ${empty} senza testo bi12 (mai carte vuote).`
           : "Versetti del percorso gia' nella Palestra SM-2.";
