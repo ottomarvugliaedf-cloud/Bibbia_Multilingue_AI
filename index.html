@@ -13857,8 +13857,10 @@ function parseItalianBibleQuantity(rawQtyStr) {
   if (/^un\s+terzo(?:\s+di|\s+d)?$/.test(s)) return 1 / 3;
   if (/^due\s+terzi(?:\s+di|\s+d)?$/.test(s)) return 2 / 3;
   if (/^(?:un\s+)?mezz[oa]$/.test(s) || s === "mezz") return 0.5;
-  const zeroWordM = s.match(/^zero(?:\s*(?:mila(?:\s+e\s+(mezz[oa]|cinquecento))?|milion[ei](?:\s+e\s+(mezz[oa]))?)(?:\s+(?:di|d))?)?$/);
-  if (zeroWordM) return (zeroWordM[1] || zeroWordM[2]) ? (zeroWordM[2] ? 500000 : 500) : 1;
+  // Zero senza coda («zero», «zero mila», «zero di»): sentinella
+  // 1 da escludere a monte; ogni coda («e mezzo», «cinquecento»,
+  // «duecento», «zero») e' chiusa da zeroTailM/parseScaleTail sotto.
+  if (/^zero(?:\s*(?:mila|milion[ei]))?(?:\s+(?:di|d))?$/.test(s)) return 1;
   // «zero mila e duecento»: lo zero iniziale non crea mille, resta
   // la coda reale; «due mila e zero» chiude a 2.000 nel ciclo sotto.
   // Coda dopo scala («e mezzo», «e zero», «e duecento», anche
@@ -14100,11 +14102,13 @@ function bmBiblicalUnitMatchExcluded(unitObj, normForm, unitSurface, qtyRaw, hal
   if (unitObj.id === "dito" && /^\s+di\s+dio\b/.test(after)) return true;
   if (unitObj.id === "canna" && /^\s+(?:rotta|schiacciata|fumante|agitata)\b/.test(after)) return true;
   if (unitObj.id === "braccio" && /^\s+(?:di\s+(?:geova|dio)|del\s+signore)\b/.test(after)) return true;
-  // Zero puro isolato («zero denari», «0 cubiti», «zero mila cubiti»)
-  // non e' quantita' positiva: mai promosso a 1. Restano «0,5 mila»,
-  // «0 mila e mezzo» (500), intervalli con o ed «zero cubiti e mezzo».
+  // Zero puro isolato o doppio («zero denari», «0 cubiti», «zero
+  // mila cubiti», «0 o 0 cubiti», «zero o zero mila»): mai promosso
+  // a 1. Restano «0,5 mila», «0 mila e mezzo» (500), intervalli con
+  // un estremo reale ed «zero cubiti e mezzo» (0,5).
+  const qtyParts = String(qtyRaw || "").split(/\s+o\s+/i);
   if (!halfSuffix && String(qtyRaw || "").trim()
-    && String(qtyRaw).split(/\s+o\s+/i).every(part => BM_METROLOGY_ZERO_PART_RE.test(part.trim()))) return true;
+    && qtyParts.every(part => BM_METROLOGY_ZERO_PART_RE.test(part.trim()))) return true;
   // Domanda esplicita con articolo determinativo («quanto misura il
   // braccio nautico / il dito biblico / la canna»): intento dichiarato.
   if (named) return false;
@@ -14301,21 +14305,44 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const directCompare = BM_METROLOGY_COMPARE_RE.test(normText)
     || /\bin\s+confronto\b/.test(normText);
   const poleIds = [];
+  const addPole = h => {
+    if (h && !poleIds.includes(h.unitId) && poleIds.length < 2) poleIds.push(h.unitId);
+  };
   if (infixCompare) {
     const before = list.filter(h => Number.isInteger(h.start) && h.start < infixMatch.index);
     const after = list.filter(h => Number.isInteger(h.start) && h.start > infixMatch.index);
-    if (before.length) poleIds.push(before[before.length - 1].unitId);
-    const second = after.find(h => !poleIds.includes(h.unitId));
-    if (second) poleIds.push(second.unitId);
+    if (before.length) {
+      addPole(before[before.length - 1]);
+      addPole(after.find(h => !poleIds.includes(h.unitId)));
+    } else {
+      // «In confronto tra cubito e palmo»: operatore a inizio
+      // frase, entrambi i poli stanno dopo, come col prefisso.
+      after.forEach(addPole);
+    }
   } else {
     list.forEach(h => {
       if (prefixVerb >= 0 && Number.isInteger(h.start) && h.start < prefixVerb) return;
-      if (!poleIds.includes(h.unitId) && poleIds.length < 2) poleIds.push(h.unitId);
+      addPole(h);
     });
+    if (prefixVerb >= 0 && poleIds.length < 2) {
+      // Confronto posposto («tra mina e denaro che differenza
+      // c'e'?», «mina e denaro a confronto»): poli prima del
+      // sostantivo, ultimi due distinti in ordine di testo.
+      const beforeIds = [];
+      list.filter(h => Number.isInteger(h.start) && h.start < prefixVerb)
+        .forEach(h => { if (!beforeIds.includes(h.unitId)) beforeIds.push(h.unitId); });
+      if (!poleIds.length && beforeIds.length >= 2) {
+        beforeIds.slice(-2).forEach(id => poleIds.push(id));
+      } else if (poleIds.length === 1) {
+        const nearest = beforeIds.filter(id => !poleIds.includes(id)).pop();
+        if (nearest) poleIds.push(nearest);
+      }
+    }
   }
   const figurativePole = hit => bmMetrologyAmbiguousBareHit(hit, false)
     && raw != null && Number.isInteger(hit.end)
-    && /^\s+forte\b/i.test(String(raw).slice(hit.end));
+    && /^\s+(?:forte|di\s+(?:geova|dio)|del\s+signore|schiacciata)\b/i
+      .test(String(raw).slice(hit.end));
   const comparePole = hit => {
     if (!poleIds.includes(hit.unitId) || figurativePole(hit)) return false;
     if (!bmMetrologyAmbiguousBareHit(hit, false)) return true;
@@ -14353,26 +14380,38 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // vuota coerente con wantsMetrology spento, mai denaro residuo.
   if (directCompare && !explicitCompare && poleIds.includes("denaro")
     && list.some(h => poleIds.includes(h.unitId) && h.unitId !== "denaro"
-      && bmMetrologyAmbiguousBareHit(h, false))) return done([]);
-  if (explicitCompare) return done(list.filter(hit => (infixCompare
+      && bmMetrologyAmbiguousBareHit(h, false))) {
+    // Poli spuri fuori, ma terza unita' chiara dichiarata resta
+    // («differenza denaro/canna e cinque talenti»: solo talenti).
+    return done(list.filter(hit => !poleIds.includes(hit.unitId)
+      && !figurativePole(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
+  }
+  if (explicitCompare) return done(list.filter(hit => !figurativePole(hit)
+    && ((infixCompare
       ? poleIds.includes(hit.unitId)
       : !bmMetrologyAmbiguousBareHit(hit, false))
     || (directCompare && comparePole(hit))
-    || rispettoPoleIds.includes(hit.unitId) || isExplicitlyAsked(hit)));
-  if (list.some(isClearUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
+    || rispettoPoleIds.includes(hit.unitId) || isExplicitlyAsked(hit)
+    // Terza unita' chiara esplicita («cubito vs palmo e 5 stadi»)
+    // come nel prefisso, mai forma ambigua incidentale.
+    || isClearUnit(hit))));
+  if (list.some(isClearUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && !figurativePole(hit) && (isClearUnit(hit) || isExplicitlyAsked(hit))));
   // Unita' chiara requireQty con articolo determinativo chiesta con
   // cornice forte («quanto vale il denaro / la mina, quanto e' lungo
   // lo stadio»): resta lei, cade la forma ambigua nella stessa frase.
   const isAskedUnit = hit => !bmMetrologyAmbiguousBareHit(hit, false);
-  if (strongFrame && list.some(isAskedUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && (isAskedUnit(hit) || isExplicitlyAsked(hit))));
+  if (strongFrame && list.some(isAskedUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit) && !figurativePole(hit) && (isAskedUnit(hit) || isExplicitlyAsked(hit))));
   // Query nominale corta («il dito», «la canna»): tre parole bastano;
   // «un dito nella Bibbia» (quattro) non accende la metrologia.
-  const keepBare = strongFrame
+  // Confronto dichiarato con un polo figurato («braccio forte vs
+  // canna»): resta il polo reale, come «cubito vs braccio forte»
+  // tiene il cubito; il figurato cade nel filtro sotto.
+  const keepBare = strongFrame || directCompare
     || String(norm || "").split(/\s+/).filter(Boolean).length <= 3;
   // Stessa forma ambigua ripetuta («con il dito... quanto e' lungo
   // il dito?»): resta solo l'occorrenza chiesta, mai il doppione.
   const explicitIds = new Set(list.filter(isExplicitlyAsked).map(h => h.unitId));
-  return done(list.filter(hit => !bareDenaroFigurato(hit) && !bmMetrologyAmbiguousBareHit(hit, keepBare)
+  return done(list.filter(hit => !bareDenaroFigurato(hit) && !figurativePole(hit) && !bmMetrologyAmbiguousBareHit(hit, keepBare)
     && !(explicitIds.has(hit.unitId) && !isExplicitlyAsked(hit))));
 }
 function linkBiblicalUnitsInHtml(html, bookId) {
@@ -49443,6 +49482,7 @@ function bmAnalyzeQuery(query, ref = null) {
         // non accende unita' requireQty nude (mina/stadio/palmo);
         // talento requireQty:false resta riconosciuto per catalogo.
         if (/\brispetto\b/.test(norm) && !genericCore
+          && !/\b(quanto|quanta|quanti|pesa|pesano|nautico)\b/.test(norm)
           && norm.split(/\s+/).filter(Boolean).length > 9
           && valid.every(h => !String(h.qtyRaw || "").trim() && h.unit.requireQty)) return false;
         return valid.some(hit => {
