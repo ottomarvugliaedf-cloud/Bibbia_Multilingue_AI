@@ -14399,6 +14399,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     weight: ["euro", "chilogrammo", "chilogrammi", "grammo", "grammi"],
     volume: ["litro", "litri"]
   };
+  // Categoria di un'unita' moderna, unica fonte per ogni
+  // dichiarazione di conversione (complemento proprio, legame
+  // ellittico, predicato e veto di categoria).
+  const modernCatOf = w => Object.keys(modernWordsByCat)
+    .find(cat => modernWordsByCat[cat]
+      .includes(String(w || "").toLowerCase())) || null;
   const modernByCat = {
     length: new RegExp("\\b(" + modernWordsByCat.length.join("|") + ")\\b"),
     weight: new RegExp("\\b(" + modernWordsByCat.weight.join("|") + ")\\b"
@@ -14428,8 +14434,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «...e invece il cubito quanto misura?»), anche ellittico con
   // conversione in testa («...quanto valgono, e in grammi la
   // mina?»), mai contenuto.
+  const clauseConnSrc = "ed?|ma|mentre|invece|inoltre";
+  const clauseBoundRe = new RegExp(
+    "[,;:]|\\b(?:" + clauseConnSrc + ")\\b", "gi");
   const linkOnlyRe = new RegExp(
-    "^\\s*(?:[,;:]\\s*)?(?:(?:ed?|ma|mentre|invece|inoltre)\\s+)*"
+    "^\\s*(?:[,;:]\\s*)?(?:(?:" + clauseConnSrc + ")\\s+)*"
     + "(?:(?:in|a)\\s+(?:" + modernUnitSrc + ")"
     + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\s+)?"
     + "(?:(?:" + determinantSrc + ")|" + articulatedSrc + ")?$", "i");
@@ -14439,7 +14448,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // valgono, e in grammi la mina?», «...ed in metri lo
   // stadio?»), mai ricompilata a ogni riscontro.
   const linkConvRe = new RegExp(
-    "^\\s*(?:[,;:]\\s*)?(?:(?:ed?|ma|mentre|invece|inoltre)\\s+)*"
+    "^\\s*(?:[,;:]\\s*)?(?:(?:" + clauseConnSrc + ")\\s+)*"
     + "(?:in|a)\\s+(" + modernUnitSrc + ")\\b", "i");
   // Coordinazione fra due riscontri, unica fonte per predicato
   // dopo il soggetto, verbo condiviso e lista nominale: il
@@ -14538,8 +14547,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       ? rawLower.slice(b.end, last ? last.start : undefined) : "";
     const ownConv = ownRest.match(coordConvRe);
     const ownDeclares = Boolean(b.unit && ((ownConv
-        && (modernWordsByCat[b.unit.cat] || [])
-          .includes(ownConv[1].toLowerCase()))
+        && modernCatOf(ownConv[1]) === b.unit.cat)
       || (b.unit.cat === "length"
         && !bmMetrologyAmbiguousBareHit(b, false)
         && /^\s*lung(?:o|a|hi|he)\b/i.test(ownRest))));
@@ -14706,12 +14714,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     || modernUnitRe.test(w);
   const segClean = seg => bmAssistantNorm(seg)
     .split(/\s+/).filter(Boolean).every(segWordClean);
-  // Predicato metrico proprio a testa di segmento, unica
-  // fonte per inciso narrativo, doppia proposizione e
-  // confine del segmento predicativo della catena: costrutto
-  // dopo sole parole pulite («quanto misura», «e' una
-  // misura», «e' lungo quanto?»), mai dopo soggetto proprio
-  // («la fede vale», «e' una parabola» restano inciso).
   const hasOwnPredicate = seg => {
     const toks = bmAssistantNorm(seg).split(/\s+/).filter(Boolean);
     return toks.some((w, i) =>
@@ -14746,7 +14748,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const seg = String(raw).slice(prev.end, hit.start);
     let cut = -1;
     for (const m of maskDots(seg)
-      .matchAll(/[,;:]|\b(?:ed?|ma|mentre|invece|inoltre)\b/gi)) {
+      .matchAll(clauseBoundRe)) {
       if (hasOwnPredicate(seg.slice(0, m.index))
         && linkOnlyRe.test(seg.slice(m.index))) cut = m.index;
     }
@@ -14757,8 +14759,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // mai fino a fine clausola: anello intermedio di ellissi
     // a tre unita' («la mina quanto pesa, e la libbra e il
     // denaro?») o seguito da terza proposizione («...e la
-    // mina in grammi, e il talento quanto vale?») resta,
-    // come in r252. Confine prima dell'unita' seguente non
+    // mina in grammi, e il talento quanto vale?») resta.
+    // Confine prima dell'unita' seguente non
     // coordinata: primo legame pulito o prefisso verbale che
     // la governa, con coda pulita prima del confine; coda
     // narrativa («nella parabola e il talento...») non
@@ -14792,7 +14794,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       tailEnd = afterLast.start;
       const segAfter = rawLower.slice(last.end, afterLast.start);
       for (const m of maskDots(segAfter)
-        .matchAll(/[,;:]|\b(?:ed?|ma|mentre|invece|inoltre)\b/gi)) {
+        .matchAll(clauseBoundRe)) {
         const restAfter = segAfter.slice(m.index);
         if (cleanMetricTail(segAfter.slice(0, m.index), last)
           && (linkOnlyRe.test(restAfter)
@@ -14807,8 +14809,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const convCatOf = text => {
       const m = String(text).match(coordConvRe)
         || String(text).match(linkConvRe);
-      return m ? Object.keys(modernWordsByCat).find(cat =>
-        modernWordsByCat[cat].includes(m[1].toLowerCase())) : null;
+      return m ? modernCatOf(m[1]) : null;
     };
     const ownCat = convCatOf(rest) || convCatOf(tail);
     const ownDeclares = Boolean(hit.unit && ownCat
@@ -14823,9 +14824,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const convIdx = beforeWords.findIndex((w, i) =>
       (w === "in" || w === "a") && modernUnitRe.test(beforeWords[i + 1] || ""));
     const predConvCat = convIdx >= 0
-      ? Object.keys(modernWordsByCat).find(cat =>
-          modernWordsByCat[cat].includes(beforeWords[convIdx + 1]))
-      : null;
+      ? modernCatOf(beforeWords[convIdx + 1]) : null;
     if (predConvCat && hit.unit && predConvCat !== hit.unit.cat
       && isFragileHit(hit)) return rest;
     if (bmMetrologyAmbiguousBareHit(hit, false) && prev.unit && hit.unit
@@ -14932,8 +14931,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       const convIdx = words.findIndex((w, i) =>
         (w === "in" || w === "a") && modernUnitRe.test(words[i + 1] || ""));
       if (convIdx >= 0) {
-        const convCat = Object.keys(modernWordsByCat).find(cat =>
-          modernWordsByCat[cat].includes(words[convIdx + 1]));
+        const convCat = modernCatOf(words[convIdx + 1]);
         if (!convCat || convCat === hit.unit.cat) return false;
         // Forma ambigua nuda («un dito», «una canna», «un
         // asse») sotto conversione di altra categoria cade
@@ -14985,7 +14983,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // connettivo; mai duplicato nei due rami.
     const doubleClauseCut = (seg, predicateStart, minIdx) => {
       const bounds = [...maskDots(seg)
-        .matchAll(/[,;:]|\b(?:ed?|ma|mentre|invece|inoltre)\b/gi)]
+        .matchAll(clauseBoundRe)]
         .map(m => m.index).filter(idx => idx > minIdx);
       for (const idx of bounds) {
         const rest = seg.slice(idx);
