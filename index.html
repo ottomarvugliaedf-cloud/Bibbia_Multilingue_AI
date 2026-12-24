@@ -14338,8 +14338,22 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // lungo lo stadio?»): forma ambigua con verbo metrico adiacente
   // nelle ultime parole prima della superficie resta chiesta, non
   // incidentale; «con un dito» dopo un'altra unita' resta fuori.
+  // Qualificatore metrico adiacente, unica fonte («braccio
+  // nautico», «dito biblico», «canna biblica», anche prima:
+  // «biblico dito»): dichiara l'unita' in ogni ramo, accanto a
+  // un'altra misura come da sola. Mai oltre un confine di frase
+  // ne' con punteggiatura fra qualificatore e superficie.
+  const qualifiedMetric = hit => {
+    if (raw == null || !Number.isInteger(hit.start)
+      || !Number.isInteger(hit.end)) return false;
+    const rawText = String(raw).toLowerCase();
+    const beforeSeg = rawText.slice(0, hit.start).split(/[.?!;\n]/).pop() || "";
+    return /(?:^|[\s-])(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he))[\s-]+$/.test(beforeSeg)
+      || /^[\s-]+(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he))\b/.test(rawText.slice(hit.end));
+  };
   const isExplicitlyAsked = hit => {
     if (!bmMetrologyAmbiguousBareHit(hit, false)) return false;
+    if (qualifiedMetric(hit)) return true;
     // Posizione reale del riscontro nel testo grezzo: mai indexOf
     // sulla superficie, che aggancia «dito» dentro udito/bandito,
     // «asse» dentro passero, perde un'asse eliso e la ripetizione.
@@ -14561,7 +14575,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // narrativa incidentale, non domanda metrica sulla mina.
   // Verbi metrici senza lungo/lunga, unica fonte per cornice
   // governante e keepBare («racconto lungo» non e' domanda).
-  const metricVerbRe = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|valore|moneta|monete|converti|conversione|pesa|pesano|nautico)\b/;
+  const metricVerbRe = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|valore|moneta|monete|converti|conversione|pesa|pesano)\b/;
   const strongGoverns = hit => {
     if (!Number.isInteger(hit.start)) return false;
     const clauseStart = clauseStartBefore(hit.start);
@@ -14572,7 +14586,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     if (wider.some(w => /^(quanto|quanta|quanti)$/.test(w))
       && near.some(w => /^(lungo|lunga)$/.test(w))) return true;
     const adjacent = prefix[prefix.length - 1] || "";
-    if (/^(biblico|biblica|biblici|bibliche)$/.test(adjacent)) return true;
+    if (qualifiedMetric(hit)) return true;
     // «Un lungo dito» e' anatomia, non cornice metrica: lungo/
     // lunga adiacente governa solo unita' non ambigue («stadio
     // lungo», «lungo stadio»); biblico/nautico restano validi.
@@ -14582,7 +14596,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       .split(/\s+/).filter(Boolean)[0] || "";
     if (/^(lungo|lunga)$/.test(after) && hit.unit.cat === "length"
       && !bmMetrologyAmbiguousBareHit(hit, false)) return true;
-    return /^(biblico|biblica|biblici|bibliche|nautico)$/.test(after);
+    return false;
   };
   // Cornice forte per singolo riscontro, unica fonte: parola
   // forte globale non-lungo, oppure cornice che governa davvero
@@ -14594,7 +14608,20 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // promosso da un altro riscontro. Mai il solo lungo/lunga
   // narrativo globale.
   const hitStrong = hit => strongFrameWords || strongGoverns(hit);
-  const strongFrame = strongFrameWords || list.some(strongGoverns);
+  // Coppia biblica valida, unica fonte per polo governato, terza
+  // unita' dopo il confronto e rispetto parallelo: stessa unita'
+  // solo non ambigua ai due poli, governata o in clausola breve;
+  // unita' distinte solo non ambigue o stessa categoria.
+  // «Denaro e canna», «un dito e un asse» non sono coppie.
+  const pairValid = (a, b) => a !== b && (a.unitId === b.unitId
+    ? !bmMetrologyAmbiguousBareHit(a, false)
+      || !bmMetrologyAmbiguousBareHit(b, false)
+      || strongGoverns(a) || strongGoverns(b)
+      || sameUnitShort(clauseStartBefore(Math.min(a.start, b.start)),
+        Math.max(a.end, b.end))
+    : (!bmMetrologyAmbiguousBareHit(a, false)
+        && !bmMetrologyAmbiguousBareHit(b, false))
+      || (a.unit && b.unit && a.unit.cat === b.unit.cat));
   // Unita' chiara con quantita' esplicita o chiesta con verbo
   // metrico: sopravvive anche in un'altra frase della stessa
   // domanda («differenza tra denaro e canna. E cinque talenti?»);
@@ -14746,10 +14773,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const directOp = clauseRaw.match(/\bvs\b|\bin\s+confronto\b/)
       || clauseRaw.match(/\b(differenza|differenze|confronta|confronto)\b/);
     const rispettoOp = clauseRaw.match(/\brispetto\b/);
-    if (!directOp && !rispettoOp) return !ambiguous
-      && (strongGoverns(hit)
+    if (!directOp && !rispettoOp) return qualifiedMetric(hit)
+      || (!ambiguous && (strongGoverns(hit)
         || BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
-        || BM_METROLOGY_GENERIC_CORE_RE.test(clauseNorm));
+        || BM_METROLOGY_GENERIC_CORE_RE.test(clauseNorm)));
     // Cornice forte che governa davvero questa unita' («quanto
     // vale la mina rispetto...», domanda metrica nella stessa
     // clausola) resta chiesta; parola forte narrativa incidentale
@@ -14783,19 +14810,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && conjunctionLinkRe.test(String(raw || "").slice(hit.end, next.start))
         && modernHitRispettoOk(next, modernEnt, clauseWords)) return true;
     }
-    // Coppia biblica valida, unica fonte per polo governato e
-    // per la terza unita' dopo il confronto: stessa unita' solo
-    // non ambigua ai due poli, governata o in clausola breve;
-    // unita' distinte solo non ambigue o stessa categoria.
-    // «Denaro e canna», «un dito e un asse» non sono coppie.
-    const pairValid = (a, b) => a !== b && (a.unitId === b.unitId
-      ? !bmMetrologyAmbiguousBareHit(a, false)
-        || !bmMetrologyAmbiguousBareHit(b, false)
-        || strongGoverns(a) || strongGoverns(b)
-        || sameUnitShort(start, Math.max(a.end, b.end))
-      : (!bmMetrologyAmbiguousBareHit(a, false)
-          && !bmMetrologyAmbiguousBareHit(b, false))
-        || (a.unit && b.unit && a.unit.cat === b.unit.cat));
     const partnerOk = other => pairValid(hit, other);
     if (!directOp) {
       // Moderno nella clausola: polo incompatibile cade se un
@@ -14962,18 +14976,38 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // non ripescare un'unita' prima della virgola; se invece il
   // primo polo e' governato («cubito vs palmo rispetto
   // all'efa») la terza unita' di riferimento resta dichiarata.
+  // Confronto governato davvero valido, unica fonte per il
+  // rispetto parallelo: coppia biblica pairValid (stessa unita'
+  // con due occorrenze inclusa) oppure polo biblico compatibile
+  // con il moderno governato. Confronto prefisso invalido
+  // («differenza tra denaro e canna rispetto al cubito») non
+  // promuove mai una coppia rispetto scavalcando un polo.
+  const governedHits = list.filter(h => poleIds.includes(h.unitId)
+    && inOperatorClause(h));
+  const governedDirectValid = governedHits.some((a, i) =>
+      governedHits.some((b, j) => j > i && pairValid(a, b)))
+    || Boolean(modernGovernedPrimary && governedHits.some(h =>
+      h.unit.cat === modernGovernedPrimary.cat || strongGoverns(h)));
   const rispettoCompare = /\brispetto\b/.test(normText)
     && (list.some(strongGoverns) || normText.split(/\s+/).filter(Boolean).length <= 9)
     && list.some((a, i) => list.some((b, j) => {
       const ok = j > i && a.unitId !== b.unitId
         && (!chosenOperator || chosenOperator.kind === "rispetto"
-          || (poleIds.includes(a.unitId) && inOperatorClause(a)))
+          || (poleIds.includes(a.unitId) && inOperatorClause(a)
+            && j === i + 1 && governedDirectValid))
         && (!modernGovernedPrimary
-          || (poleIds.includes(a.unitId) && poleIds.includes(b.unitId)))
+          || (poleIds.includes(a.unitId)
+            && (poleIds.includes(b.unitId) || governedDirectValid)))
         && ((!bmMetrologyAmbiguousBareHit(a, false) && !bmMetrologyAmbiguousBareHit(b, false))
           || (a.unit && b.unit && a.unit.cat === b.unit.cat))
         && wordsBetween(a, b) <= 4
-        && /\brispetto\b/i.test(String(raw || "").slice(a.end, b.start))
+        // Rispetto governa direttamente b: dopo l'ultimo
+        // «rispetto» solo parole-funzione fino a b, mai contenuto
+        // o locativo interposto («rispetto al metro nello
+        // stadio»: stadio incidentale, non polo rispetto).
+        && (() => { const between = String(raw || "").slice(a.end, b.start);
+          const idx = between.toLowerCase().lastIndexOf("rispetto");
+          return idx >= 0 && governedAfterLinkRe.test(between.slice(idx)); })()
         && !/[.?!;\n]/.test(maskDots(String(raw || "").slice(a.end, b.start)));
       if (ok) rispettoPoleIds = [a.unitId, b.unitId];
       return ok;
@@ -15090,7 +15124,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   }
   if (explicitCompare) return done(list.filter(hit =>
     ((directCompare || modernCompare || sameUnitCompare) && comparePole(hit))
-    || (rispettoPoleIds.includes(hit.unitId) && inOperatorClause(hit) && modernPoleOk(hit)) || isExplicitlyAsked(hit)
+    || (rispettoPoleIds.includes(hit.unitId) && inOperatorClause(hit)
+      && (!poleIds.includes(hit.unitId) || modernPoleOk(hit))) || isExplicitlyAsked(hit)
     // Terza unita' chiara dichiarata («cubito vs palmo e 5 stadi»,
     // prefisso e rispetto inclusi); terza requireQty nuda incidentale
     // («...palmo nell'amore del denaro», «...allo stadio») mai scheda.
@@ -15176,7 +15211,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // cornice forte («quanto vale il denaro / la mina, quanto e' lungo
   // lo stadio»): resta lei, cade la forma ambigua nella stessa frase.
   const isAskedUnit = hit => !bmMetrologyAmbiguousBareHit(hit, false);
-  if (strongFrame && list.some(h => isAskedUnit(h) && hitStrong(h)))
+  if (list.some(h => isAskedUnit(h) && hitStrong(h)))
     return done(list.filter(hit => !bareDenaroFigurato(hit)
       && ((isAskedUnit(hit) && hitStrong(hit)) || isExplicitlyAsked(hit))));
   // Query nominale corta («il dito», «la canna»): tre parole bastano;
@@ -15190,13 +15225,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const keepBareHit = hit => (shortNorm
       && !/\b(?:lungo|lunga)\b/.test(normText))
     || isExplicitlyAsked(hit)
-    || strongGoverns(hit)
-    // Cornice forte vera oltre lungo/lunga («dito biblico»,
-    // «quanto misura un dito»); «un lungo dito» da solo no.
-    // Ogni parola della cornice e' gia' verbo metrico o
-    // biblico/nautico: basta strongFrameWords, niente secondo
-    // test ridondante su normText.
-    || strongFrameWords;
+    || strongGoverns(hit);
+  // Mai cornice globale su forma ambigua: «dito biblico» resta
+  // per qualifiedMetric, «quanto misura un dito» per verbo che
+  // governa; il qualificatore di un'unita' non trascina l'altra
+  // ambigua accanto («dito biblico e la canna»: solo dito).
   // Stessa forma ambigua ripetuta («con il dito... quanto e' lungo
   // il dito?»): resta solo l'occorrenza chiesta, mai il doppione.
   const explicitIds = new Set(list.filter(isExplicitlyAsked).map(h => h.unitId));
