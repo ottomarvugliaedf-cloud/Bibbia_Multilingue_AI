@@ -15056,10 +15056,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       .sort((a, b) => a.start - b.start);
     const idx = sorted.indexOf(hit);
     if (idx < 0) return false;
-    const headWords = bmAssistantNorm(rawLower.slice(clauseStart,
-      sorted[0].start)).split(/\s+/).filter(Boolean);
-    if (!headWords.every((w, i) => (i === 0 && /^(?:ed?|od?)$/.test(w))
-      || /^(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche)$/.test(w))) return false;
+    // Testa della lista sul prefisso grezzo con la stessa fonte
+    // unica dei determinanti: articolo/dimostrativo pieno o eliso
+    // («l'assarione», «quest'assarione», «quell'assarione») come
+    // «lo stadio», congiunzione di ripresa E/Ed/O/Od inclusa.
+    // Contenuto prima del primo tema («amavano la mina») non e'
+    // lista nominale.
+    if (!new RegExp("^\\s*(?:(?:ed?|od?)\\s+)?(?:"
+      + determinantSrc + ")?$", "i")
+      .test(rawLower.slice(clauseStart, sorted[0].start))) return false;
     // Qualificatore adiacente dopo la superficie («braccio
     // nautico e lo stadio») appartiene al primo tema, non rompe
     // la coordinazione: ordine invertito come ordine diretto.
@@ -15348,10 +15353,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   if (/\brispetto\b/.test(normText) && !explicitCompare
     && ((!strongFrameWords && !genericCore)
       // Cornice lontana in rispetto lungo («lettera lunga...
-      // rispetto allo stadio e poi al chilometro»): stessa
-      // guardia di wantsMetrology, nessuna scheda residua.
+      // rispetto allo stadio e poi al chilometro»): nessuna
+      // scheda residua. Governo per-riscontro, non lista di
+      // parole: qualificato/governato («braccia nautiche»,
+      // «dito biblico», «stadio lungo», «mina pesava») resta
+      // coerente con wantsMetrology.
       || (!genericCore && normText.split(/\s+/).filter(Boolean).length > 9
-        && !/\b(quanto|quanta|quanti|pesa|pesano|nautico)\b/.test(normText)))
+        && !list.some(strongGoverns)))
     && !shortQuery
     && list.filter(inOperatorClause).every(hit => !String(hit.qtyRaw || "").trim()
       && (hit.unit.requireQty || bmMetrologyAmbiguousBareHit(hit, false)))) {
@@ -50477,8 +50485,7 @@ function bmAnalyzeQuery(query, ref = null) {
         // verificato: cornice lontana («lunga parabola», «biblica»)
         // non accende unita' requireQty nude (mina/stadio/palmo);
         // talento requireQty:false resta riconosciuto per catalogo.
-        if (/\brispetto\b/.test(norm) && !genericCore
-          && !/\b(quanto|quanta|quanti|pesa|pesano|nautico)\b/.test(norm)
+        if (/\brispetto\b/.test(norm) && !genericCore && !governedFrame
           && norm.split(/\s+/).filter(Boolean).length > 9
           && valid.every(h => !String(h.qtyRaw || "").trim() && h.unit.requireQty)) return false;
         return valid.some(hit => {
