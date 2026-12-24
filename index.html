@@ -14353,6 +14353,27 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const coordLinkRe = new RegExp(
     "^\\s*(?:,\\s*(?:(?:ed?|od?)\\s+)?(?:" + determinantSrc + ")?"
     + "|(?:ed?|od?)\\s+(?:" + determinantSrc + ")?)$", "i");
+  // Aggettivo lungo, unica fonte morfologica singolare/plurale
+  // per predicato, cornice governante e query corta anatomica:
+  // «dita lunghe» come «un lungo dito», «stadi lunghi» come
+  // «stadio lungo», mai asimmetria di numero.
+  const longAdjRe = /^(?:lungo|lunga|lunghi|lunghe)$/;
+  // Coordinazione fra due riscontri, unica fonte per predicato
+  // dopo il soggetto, verbo condiviso e lista nominale: il
+  // qualificatore adiacente del primo tema («dito biblico e la
+  // canna», «braccia nautiche e le canne», «dito lungo e la
+  // canna») appartiene al primo tema e non rompe il legame,
+  // in qualunque ordine e in ogni ramo.
+  const coordBetween = between => {
+    let rest = String(between || "");
+    let prev;
+    do {
+      prev = rest;
+      rest = rest.replace(
+        /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|lung(?:o|a|hi|he))\b/i, "");
+    } while (rest !== prev);
+    return coordLinkRe.test(rest);
+  };
   // Verbi metrici senza lungo/lunga, unica fonte per predicato
   // dopo il soggetto, verbo prima della forma e cornice
   // governante («racconto lungo» non e' domanda): singolare e
@@ -14419,7 +14440,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       .sort((a, b) => a.start - b.start)[0];
     if (next) {
       const between = rawText.slice(hit.end, next.start);
-      if (coordLinkRe.test(between)
+      if (coordBetween(between)
         && metricPredicateAfter(next)) return true;
       end = next.start;
     }
@@ -14436,16 +14457,16 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && !words.slice(0, i).some(w => /^(ma|pero|tuttavia)$/.test(w))
         && !(i > 0 && /[:;]/.test(rawText.slice(hit.end, end)
           .split(/\s+/).slice(0, i + 1).join(" ")))
-        && (verb(words[i + 1]) || /^(lungo|lunga|lunghi|lunghe)$/.test(words[i + 1] || "")
+        && (verb(words[i + 1]) || longAdjRe.test(words[i + 1] || "")
           || (copulaRe.test(words[i + 1] || "")
-            && /^(lungo|lunga|lunghi|lunghe)$/.test(words[i + 2] || "")))) return true;
+            && longAdjRe.test(words[i + 2] || "")))) return true;
       if (copulaRe.test(words[i])) {
         const rest = words.slice(i + 1, i + 5);
         if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) return true;
         const noun = rest.findIndex(w => /^(misura|misure|moneta|monete|unita)$/.test(w));
         if (noun >= 0 && noun <= 1
           && rest.slice(0, noun).every(w => /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(w))) return true;
-        if (/^(lungo|lunga|lunghi|lunghe)$/.test(rest[0] || "")
+        if (longAdjRe.test(rest[0] || "")
           && /^(quanto|quanta|quanti)$/.test(rest[1] || "")) return true;
       }
     }
@@ -14481,7 +14502,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // lungo/lunga conta solo governato da quanto/quanta/quanti.
     return beforeWords.some(w => metricVerbBeforeRe.test(w))
       || (allBeforeWords.slice(-5).some(w => /^(quanto|quanta|quanti)$/.test(w))
-        && beforeWords.some(w => /^(lungo|lunga|lunghi|lunghe)$/.test(w)));
+        && beforeWords.some(w => longAdjRe.test(w)));
   };
   const sharedVerbExplicit = hit => {
     if (metricVerbBefore(hit)) return true;
@@ -14492,7 +14513,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       .sort((a, b) => b.end - a.end)[0];
     if (!prev) return false;
     const between = String(raw).slice(prev.end, hit.start);
-    return coordLinkRe.test(between) && sharedVerbExplicit(prev);
+    return coordBetween(between) && sharedVerbExplicit(prev);
   };
   const isExplicitlyAsked = hit => bmMetrologyAmbiguousBareHit(hit, false)
     && (qualifiedMetric(hit) || metricPredicateAfter(hit)
@@ -14686,17 +14707,17 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const near = prefix.slice(-3), wider = prefix.slice(-4);
     if (near.some(w => metricVerbRe.test(w))) return true;
     if (wider.some(w => /^(quanto|quanta|quanti)$/.test(w))
-      && near.some(w => /^(lungo|lunga)$/.test(w))) return true;
+      && near.some(w => longAdjRe.test(w))) return true;
     const adjacent = prefix[prefix.length - 1] || "";
     if (qualifiedMetric(hit)) return true;
     // «Un lungo dito» e' anatomia, non cornice metrica: lungo/
     // lunga adiacente governa solo unita' non ambigue («stadio
     // lungo», «lungo stadio»); biblico/nautico restano validi.
-    if (/^(lungo|lunga)$/.test(adjacent) && hit.unit.cat === "length"
+    if (longAdjRe.test(adjacent) && hit.unit.cat === "length"
       && !bmMetrologyAmbiguousBareHit(hit, false)) return true;
     const after = bmAssistantNorm(rawLower.slice(hit.end, hit.end + 24))
       .split(/\s+/).filter(Boolean)[0] || "";
-    if (/^(lungo|lunga)$/.test(after) && hit.unit.cat === "length"
+    if (longAdjRe.test(after) && hit.unit.cat === "length"
       && !bmMetrologyAmbiguousBareHit(hit, false)) return true;
     // Soggetto prima del predicato («la mina quanto vale?»,
     // «il dito e' una misura biblica») e verbo condiviso dai
@@ -15037,12 +15058,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     if (idx < 0) return false;
     const headWords = bmAssistantNorm(rawLower.slice(clauseStart,
       sorted[0].start)).split(/\s+/).filter(Boolean);
-    if (!headWords.every(w => /^(il|lo|la|i|gli|le|un|uno|una|questo|questa|quel|quella)$/.test(w))) return false;
+    if (!headWords.every((w, i) => (i === 0 && /^(?:ed?|od?)$/.test(w))
+      || /^(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche)$/.test(w))) return false;
     // Qualificatore adiacente dopo la superficie («braccio
     // nautico e lo stadio») appartiene al primo tema, non rompe
     // la coordinazione: ordine invertito come ordine diretto.
-    const link = (a, b) => coordLinkRe.test(rawLower.slice(a.end, b.start)
-      .replace(/^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he))\b/i, ""));
+    const link = (a, b) => coordBetween(rawLower.slice(a.end, b.start));
     const chain = [sorted[0]];
     for (let i = 1; i < sorted.length; i++) {
       if (!link(sorted[i - 1], sorted[i])) break;
@@ -15373,7 +15394,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // il cubito chiaro nel ramo sopra.
   const shortNorm = String(norm || "").split(/\s+/).filter(Boolean).length <= 3;
   const keepBareHit = hit => (shortNorm
-      && !/\b(?:lungo|lunga)\b/.test(normText))
+      && !normText.split(/\s+/).some(w => longAdjRe.test(w)))
     || isExplicitlyAsked(hit)
     || strongGoverns(hit);
   // Mai cornice globale su forma ambigua: «dito biblico» resta
