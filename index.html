@@ -14475,6 +14475,59 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     return /\brispetto\b/.test(between) && gapWords <= 4
       && (clauseWords <= 9 || gapWords <= 2 || strongGoverns(hit));
   };
+  // Congiunzione fra poli / terza in congiunzione, unica fonte
+  // per selectGovernedEntities e seconda clausola («a confronto
+  // e la canna», «cubito ed il palmo rispetto al metro»):
+  // congiunzione anche eufonica + articolo pieno o eliso.
+  const conjunctionLinkRe = /^\s*,?\s*(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?$/i;
+  // Stopword sameUnit, unica fonte per seconda clausola e
+  // clausola primaria: congiunzioni anche eufoniche («un asse
+  // ed un asse» come «un dito e un dito»).
+  const sameUnitStopRe = /^(che|rispetto|tra|fra|c|ed?|od?|a)$/;
+  // Coppia stessa unita' breve: parole non-stopword contate
+  // solo fino alla fine del secondo polo, soglia fissa senza
+  // bonus terza unita' («un dito vs un dito e il denaro» conta
+  // 4, «non muove un dito rispetto al dito per il talento»
+  // resta oltre soglia). Unica fonte pairValid/sameUnitClose.
+  const sameUnitShort = (fromIdx, toIdx) =>
+    bmAssistantNorm(rawLower.slice(fromIdx, toIdx)).split(/\s+/)
+      .filter(w => w && !BM_METROLOGY_COMPARE_RE.test(w)
+        && !sameUnitStopRe.test(w)).length <= 4;
+  // Principio unico di governo dopo operatore prefisso: le
+  // unita' seguenti sono poli solo se fra operatore e prima
+  // unita' ci sono soltanto parole-funzione ancorate all'intero
+  // intervallo: punteggiatura, avverbio discorsivo, esistenziale
+  // («c'e'», «vi e'», «esiste»), determinante (articolo pieno o
+  // eliso, dimostrativo, «ogni») oppure preposizione comparativa
+  // con o senza articolo/contrazione («tra il», «di», «del»,
+  // «d'», «con», «col», «colla», «a», «allo», «all'», «da»,
+  // «dal», «contro», «verso», «rispetto a/al»). Qualunque parola
+  // di contenuto o locativo («nello stadio», «nel racconto del
+  // denaro», «nella parabola», «sul denaro», «c'e' nello») rompe
+  // il governo: i poli restano la coppia prima dell'operatore e
+  // il contesto seguente e' incidentale. Stessa regola in
+  // clausola primaria e seconda clausola, via
+  // selectGovernedEntities: «mina e denaro, confronta il cubito
+  // e il palmo» e «differenza di cubito e palmo» governano dopo,
+  // «mina e denaro a confronto nello stadio» governa prima.
+  const governedAfterLinkRe = new RegExp(
+    "^\\s*[,;:]?\\s*"
+    + "(?:(?:ora|adesso|invece|poi|anche|pure|dunque|quindi|allora|"
+    + "per\\s+(?:favore|piacere))\\s+[,;:]?\\s*)?"
+    + "(?:(?:c['‘’ʼ][eè]|vi\\s+[eè]|c['‘’ʼ]era|vi\\s+era|esiste|sussiste)\\s+)?"
+    + "(?:"
+    + "(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|questi|queste|"
+    + "quel|quello|quella|quelli|quelle|ogni|ciascun[oa]?|qualche)\\s+"
+    + "|(?:l|un)['‘’ʼ]\\s*"
+    + "|(?:di|a|da|con|tra|fra|contro|verso)\\s+"
+    + "(?:(?:il|lo|la|i|gli|le|un|uno|una)\\s+|(?:l|un)['‘’ʼ]\\s*)?"
+    + "|(?:del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|"
+    + "dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle)\\s+"
+    + "|(?:d|all|coll)['‘’ʼ]\\s*"
+    + "|rispetto\\s+(?:(?:a|al|allo|alla|ai|agli|alle)\\s+"
+    + "(?:(?:il|lo|la|i|gli|le|un|uno|una)\\s+|(?:l|un)['‘’ʼ]\\s*)?"
+    + "|all['‘’ʼ]\\s*)?"
+    + ")?$");
   // Token moderni nella clausola dell'operatore, ogni categoria:
   // occupano il loro posto sintattico fra i poli governati, cosi'
   // una terza unita' biblica incidentale non diventa polo solo
@@ -14577,8 +14630,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // fra operatore e unita' solo congiunzione e articolo
     // («a confronto e la canna», «a confronto ed efa»).
     const conjunctionThird = after.length
-      && /^\s*,?\s*(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?$/
-        .test(rawLower.slice(opAt + opLen, after[0].start));
+      && conjunctionLinkRe.test(rawLower.slice(opAt + opLen, after[0].start));
     if (kind === "infix") {
       if (!before.length) return after.slice(0, 2);
       if (after.length && after[0].modern && beforeBiblical.length >= 2) {
@@ -14589,23 +14641,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         : beforePair();
     }
     if (kind === "prefix") {
-      // Posposto con contesto dopo l'operatore («mina e denaro a
-      // confronto nello stadio», «tra mina e denaro che
-      // differenza c'e' nello stadio?»): senza preposizione
-      // comparativa fra operatore e prima unita' seguente, i
-      // poli restano la coppia biblica prima dell'operatore
-      // (biblicalPair, stessa unita' inclusa) e il locativo e'
-      // incidentale, mai secondo polo. Con comparativa vera
-      // («a confronto col talento», «differenza tra cubito e
-      // palmo») i poli sono dopo l'operatore, come prima.
+      // Governo dopo operatore prefisso, principio unico
+      // governedAfterLinkRe: solo parole-funzione fra operatore
+      // e prima unita' seguente (articolo, determinante,
+      // preposizione comparativa, esistenziale) rendono poli le
+      // unita' dopo («confronta il cubito», «differenza di
+      // cubito», «c'e' tra cubito»); locativo o contenuto
+      // («a confronto nello stadio», «c'e' nello stadio», «nel
+      // racconto del denaro») lascia i poli nella coppia prima
+      // dell'operatore (biblicalPair, stessa unita' inclusa).
       const afterGap = after.length
         ? rawLower.slice(opAt + opLen, after[0].start) : "";
-      // Gap vuoto: unita' oggetto diretto dell'operatore
-      // («mina e denaro, confronta cubito e palmo»), polo vero.
       const afterComparative = after.length
-        && (!afterGap.trim()
-          || /\b(?:con|col|collo|colla|tra|fra|a|al|allo|alla|rispetto)\b/
-            .test(afterGap));
+        && governedAfterLinkRe.test(afterGap);
       if (after.length >= 2) {
         return beforeBiblical.length >= 2
           && (conjunctionThird || !afterComparative)
@@ -14650,10 +14698,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         clauseEnd === Infinity ? undefined : clauseEnd)));
   const conjunctionDeclared = hit => inOperatorClause(hit)
     && conjunctionDeclaredIn(hit, operatorClauseStart, operatorClauseEnd);
-  // Stopword sameUnit, unica fonte per seconda clausola e
-  // clausola primaria: congiunzioni anche eufoniche («un asse
-  // ed un asse» come «un dito e un dito»).
-  const sameUnitStopRe = /^(che|rispetto|tra|fra|c|ed?|od?|a)$/;
   const askedInOwnClause = hit => {
     if (!Number.isInteger(hit.start)) return false;
     const start = clauseStartBefore(hit.start);
@@ -14709,8 +14753,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       const next = clauseHits[hitIdx + 1];
       if (next && next.unit.cat === hit.unit.cat
         && next.start < modernEnt.start
-        && /^\s*,?\s*(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?$/i
-          .test(String(raw || "").slice(hit.end, next.start))
+        && conjunctionLinkRe.test(String(raw || "").slice(hit.end, next.start))
         && modernHitRispettoOk(next, modernEnt, clauseWords)) return true;
     }
     // Coppia biblica valida, unica fonte per polo governato e
@@ -14722,14 +14765,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       ? !bmMetrologyAmbiguousBareHit(a, false)
         || !bmMetrologyAmbiguousBareHit(b, false)
         || strongGoverns(a) || strongGoverns(b)
-        // Conteggio fino alla fine del secondo polo, soglia
-        // fissa: terza unita' con articolo dopo la coppia
-        // («un dito vs un dito e il denaro») non spegne la
-        // coppia breve; idioma lungo resta oltre soglia.
-        || bmAssistantNorm(rawLower.slice(start,
-            Math.max(a.end, b.end))).split(/\s+/).filter(w => w
-          && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !sameUnitStopRe.test(w)).length <= 4
+        || sameUnitShort(start, Math.max(a.end, b.end))
       : (!bmMetrologyAmbiguousBareHit(a, false)
           && !bmMetrologyAmbiguousBareHit(b, false))
         || (a.unit && b.unit && a.unit.cat === b.unit.cat));
@@ -14825,12 +14861,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     }
     return governed.some(partnerOk);
   };
+  const hasExplicitQty = hit => {
+    const qtyRaw = String(hit.qtyRaw || "").trim();
+    return Boolean(qtyRaw)
+      && (!/^un[oa]?$/i.test(qtyRaw) || !hit.unit.requireQty);
+  };
   const clearSurvives = hit => isExplicitlyAsked(hit)
     || (!bmMetrologyAmbiguousBareHit(hit, false) && strongGoverns(hit))
-    || (isClearUnit(hit) && (inOperatorClause(hit)
-      || (String(hit.qtyRaw || "").trim()
-        && (!/^un[oa]?$/i.test(String(hit.qtyRaw || "").trim())
-          || !hit.unit.requireQty))))
+    || (isClearUnit(hit) && (inOperatorClause(hit) || hasExplicitQty(hit)))
     || (!inOperatorClause(hit) && askedInOwnClause(hit));
   // Terza unita' nella clausola esplicita: dichiarata da quantita',
   // cornice governante o congiunzione/lista (conjunctionDeclared,
@@ -14841,7 +14879,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // narrativa fuori anche per bare da catalogo come talento).
   const thirdDeclared = hit => !inOperatorClause(hit)
     || poleIds.includes(hit.unitId)
-    || Boolean(String(hit.qtyRaw || "").trim()) || strongGoverns(hit)
+    || hasExplicitQty(hit) || strongGoverns(hit)
     || conjunctionDeclared(hit);
   // Poli della clausola primaria dagli stessi poli governati
   // della seconda clausola (selectGovernedEntities, token
@@ -14965,14 +15003,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     && (!sameUnitHits.every(h => bmMetrologyAmbiguousBareHit(h, false))
       || sameUnitHits.some(strongGoverns)
       || (wordsBetween(sameUnitHits[0], sameUnitHits[1]) <= 2
-        // Conteggio fino alla fine del secondo polo, soglia
-        // fissa senza bonus terza unita': «un dito vs un dito e
-        // il denaro» conta 4, «non muove un dito rispetto al
-        // dito per il talento» resta oltre soglia.
-        && bmAssistantNorm(rawLower.slice(operatorClauseStart,
-            sameUnitHits[1].end)).split(/\s+/).filter(w => w
-          && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !sameUnitStopRe.test(w)).length <= 4));
+        && sameUnitShort(operatorClauseStart, sameUnitHits[1].end)));
   const sameUnitCompare = (directCompare || /\brispetto\b/.test(normText))
     && sameUnitClose;
   const explicitCompare = (directCompare
