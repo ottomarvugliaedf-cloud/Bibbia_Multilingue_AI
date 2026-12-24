@@ -14696,8 +14696,16 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // predicato lontano non vetoa il primo neutro.
     const verb = w => metricVerbWordRe.test(w || "");
     const predicateKind = words => {
-      const kindOf = w => /^(?:pes(?:a|ano|ava|avano)|val(?:e|eva|evano|gono)|moneta|monete|valore)$/.test(w || "")
-        ? "weight" : longAdjRe.test(w || "")
+      // «Vale» e' neutro («a quanto corrisponde?») su ogni
+      // categoria («lo stadio / il cor quanto vale?»): la
+      // categoria la dichiara solo il contesto, conversione
+      // moderna nelle parole o soggetto coordinato chiaro di
+      // altra categoria per forma ambigua («la mina e un
+      // dito: quanto valgono?» solo mina). Peso/valuta
+      // intrinseci restano pes* e moneta/valore.
+      const kindOf = w => /^(?:pes(?:a|ano|ava|avano)|moneta|monete|valore)$/.test(w || "")
+        ? "weight" : /^val(?:e|eva|evano|gono)$/.test(w || "") ? "vale"
+        : longAdjRe.test(w || "")
           || /^lunghezz[ae]$/.test(w || "") ? "length" : null;
       if (verb(words[0]) || /^(moneta|monete)$/.test(words[0] || "")) {
         return kindOf(words[0]);
@@ -14730,7 +14738,67 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       if (ignoreCategoryVeto || !hit.unit || !isFragileHit(hit)
         || qualifiedMetric(hit)) return false;
       const kind = predicateKind(words);
-      return Boolean(kind && kind !== hit.unit.cat);
+      if (!kind) return false;
+      if (kind !== "vale") return kind !== hit.unit.cat;
+      const convIdx = words.findIndex((w, i) =>
+        (w === "in" || w === "a") && modernUnitRe.test(words[i + 1] || ""));
+      if (convIdx >= 0) {
+        const convCat = Object.keys(modernWordsByCat).find(cat =>
+          modernWordsByCat[cat].includes(words[convIdx + 1]));
+        if (!convCat || convCat === hit.unit.cat) return false;
+        // Conversione che dichiara un soggetto coordinato
+        // compatibile («mina e stadio: quanto valgono in
+        // metri?») appartiene a lui, non vetoa l'altro tema
+        // chiaro chiesto nella stessa domanda.
+        const clauseStart = clauseStartBefore(hit.start);
+        const chain = list.filter(h => Number.isInteger(h.start)
+          && h.start >= clauseStart && h.start < clauseEndAfter(hit.start))
+          .sort((x, y) => x.start - y.start);
+        let lo = chain.indexOf(hit), hi = lo;
+        if (lo < 0) return true;
+        while (lo > 0 && coordBetween(
+          rawText.slice(chain[lo - 1].end, chain[lo].start))) lo--;
+        while (hi < chain.length - 1 && coordBetween(
+          rawText.slice(chain[hi].end, chain[hi + 1].start))) hi++;
+        return !chain.slice(lo, hi + 1).some(h => h !== hit && h.unit
+          && h.unit.cat === convCat);
+      }
+      if (!bmMetrologyAmbiguousBareHit(hit, false)) return false;
+      const clauseStart = clauseStartBefore(hit.start);
+      const chain = list.filter(h => Number.isInteger(h.start)
+        && h.start >= clauseStart && h.start < clauseEndAfter(hit.start))
+        .sort((x, y) => x.start - y.start);
+      let lo = chain.indexOf(hit), hi = lo;
+      if (lo < 0) return false;
+      while (lo > 0 && coordBetween(
+        rawText.slice(chain[lo - 1].end, chain[lo].start))) lo--;
+      while (hi < chain.length - 1 && coordBetween(
+        rawText.slice(chain[hi].end, chain[hi + 1].start))) hi++;
+      return chain.slice(lo, hi + 1).some(h => h !== hit && h.unit
+        && h.unit.cat !== hit.unit.cat
+        && !bmMetrologyAmbiguousBareHit(h, false));
+    };
+    const segWordClean = w =>
+      /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|in|a|di|nella|nel|nello|nelle|nei|negli|oggi|attualmente|adesso|ora|circa|incirca|davvero|per|esempio|ad|pratica|effetti|insomma|dunque|allora|invece|poi|anche|modern[oi]|odiern[oi]|attual[ei]|biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|bibbia|totale|insieme)$/.test(w)
+      || modernUnitRe.test(w);
+    const segClean = seg => bmAssistantNorm(seg)
+      .split(/\s+/).filter(Boolean).every(segWordClean);
+    // Testa pulita della catena coordinata che termina in hit,
+    // unica fonte con e senza unita' seguente: primo anello,
+    // mai contenuto narrativo prima («nel racconto il dito e
+    // la canna: ...» resta confine in ogni ramo).
+    const cleanChainHead = () => {
+      const clauseStart = clauseStartBefore(hit.start);
+      const chain = list.filter(h => Number.isInteger(h.start)
+        && h.start >= clauseStart && h.start <= hit.start)
+        .sort((x, y) => x.start - y.start);
+      let chainHead = hit;
+      for (let i = chain.indexOf(hit); i > 0; i--) {
+        if (!coordBetween(rawText.slice(chain[i - 1].end,
+          chain[i].start))) break;
+        chainHead = chain[i - 1];
+      }
+      return cleanHeadRe.test(rawLower.slice(clauseStart, chainHead.start));
     };
     const sep = maskDots(rawText.slice(hit.end)).search(/[.?!;\n]/);
     let end = sep < 0 ? rawText.length : hit.end + sep;
@@ -14769,7 +14837,50 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // Senza next, tema e predicato restano («il dito, quanto
       // misura?», «il dito: quanto misura?»).
       const punct = maskDots(between).search(/[,;:]/);
-      if (punct >= 0) end = hit.end + punct;
+      if (punct >= 0) {
+        end = hit.end + punct;
+        // Doppia proposizione: tema pulito con predicato
+        // proprio dopo virgola/due punti, isolato da un
+        // secondo confine prima dell'unita' seguente («il
+        // dito: quanto misura, e il cubito quanto misura?»,
+        // «la mina e il denaro: quanto pesano, e il cubito
+        // quanto e' lungo?»): il primo tema resta, come senza
+        // punteggiatura. Testa narrativa («non muove un
+        // dito: quanto vale un talento?»), inciso narrativo o
+        // predicato che governa direttamente next restano
+        // confine al primo segno.
+        if (cleanChainHead() && segClean(between.slice(0, punct))) {
+          const hasOwnPredicate = seg => {
+            const toks = bmAssistantNorm(seg).split(/\s+/).filter(Boolean);
+            return toks.some((w, i) =>
+              toks.slice(0, i).every(segWordClean)
+              && (metricVerbWordRe.test(w) || /^(moneta|monete)$/.test(w)
+              || (/^(quanto|quanta|quanti)$/.test(w)
+                && (metricVerbWordRe.test(toks[i + 1] || "")
+                  || longAdjRe.test(toks[i + 1] || "")
+                  || (copulaRe.test(toks[i + 1] || "")
+                    && longAdjRe.test(toks[i + 2] || ""))))
+              || (copulaRe.test(w)
+                && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita)$/.test(toks[i + 1] || "")
+                  || (/^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(toks[i + 1] || "")
+                    && /^(misura|misure|moneta|monete|unita)$/.test(toks[i + 2] || ""))
+                  || (longAdjRe.test(toks[i + 1] || "")
+                    && /^(quanto|quanta|quanti)$/.test(toks[i + 2] || ""))))));
+          };
+          const linkOnly = new RegExp(
+            "^\\s*(?:[,;:]\\s*)?(?:(?:ed?|ma)\\s+)?(?:(?:"
+            + determinantSrc + ")|" + articulatedSrc + ")?$", "i");
+          const bounds = [...maskDots(between).matchAll(/[,;:]|\b(?:ed?|ma)\b/gi)]
+            .map(m => m.index).filter(idx => idx > punct);
+          for (const idx of bounds) {
+            if (hasOwnPredicate(between.slice(punct + 1, idx))
+              && linkOnly.test(between.slice(idx))) {
+              end = hit.end + idx;
+              break;
+            }
+          }
+        }
+      }
     } else {
       // Senza unita' seguente, virgola/due punti sono confine di
       // clausola quando il tema e' preceduto da contenuto
@@ -14787,28 +14898,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         // primo anello coordinato, non del riscontro ultimo;
         // testa narrativa prima della catena («nel racconto il
         // dito e la canna: ...») resta confine.
-        const clauseStart = clauseStartBefore(hit.start);
-        const chain = list.filter(h => Number.isInteger(h.start)
-          && h.start >= clauseStart && h.start <= hit.start)
-          .sort((x, y) => x.start - y.start);
-        let chainHead = hit;
-        for (let i = chain.indexOf(hit); i > 0; i--) {
-          if (!coordBetween(rawText.slice(chain[i - 1].end,
-            chain[i].start))) break;
-          chainHead = chain[i - 1];
-        }
-        const head = rawLower.slice(clauseStart, chainHead.start);
-        const cleanHead = cleanHeadRe.test(head);
+        const cleanHead = cleanChainHead();
         // Predicato narrativo gia' presente prima della
         // punteggiatura («il denaro non basta: ...») chiude il
         // tema come contenuto prima del tema; segmento vuoto o
         // solo qualificatore/conversione («il dito biblico, ...»,
         // «la mina in grammi, ...») resta tema in attesa.
-        const segWordClean = w =>
-          /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|in|a|di|nella|nel|nello|nelle|nei|negli|oggi|attualmente|adesso|ora|circa|incirca|davvero|per|esempio|ad|pratica|effetti|insomma|dunque|allora|invece|poi|anche|modern[oi]|odiern[oi]|attual[ei]|biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|bibbia|totale|insieme)$/.test(w)
-          || modernUnitRe.test(w);
-        const segClean = seg => bmAssistantNorm(seg)
-          .split(/\s+/).filter(Boolean).every(segWordClean);
         const narrativeBefore = !segClean(
           rawText.slice(hit.end, hit.end + punct));
         // Inciso narrativo fra due segni prima del predicato
