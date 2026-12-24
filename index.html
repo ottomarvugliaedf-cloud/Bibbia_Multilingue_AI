@@ -14309,6 +14309,10 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // qualifiedMetric, predicato), in prima come in seconda clausola.
 // Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
 // filtro schede e intento wantsMetrology, mai due copie da riallineare.
+// «Corrisponde/equivale» fuori dal nucleo, come le lunghezze:
+// formule esegetiche («a cosa corrisponde la bestia?», «Sceol
+// equivale ad Ades?») non sono metrologia senza unita' biblica;
+// con unita' governano metricVerbCoreSrc e il predicato.
 // Cornice calendario, unica fonte per nucleo generico e
 // seconda clausola: mesi, vigilie e ore bibliche governano
 // solo unita' calendar, mai cornice globale su altre categorie.
@@ -14317,7 +14321,6 @@ const BM_METROLOGY_CALENDAR_FRAME_SRC =
 const BM_METROLOGY_GENERIC_CORE_RE = new RegExp(
   "\\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|"
   + "valgono|quanto vale|vale|valore|converti|conversione|"
-  + "corrispond(?:e|ono|eva|evano)|equival(?:e|gono|eva|evano)|"
   + BM_METROLOGY_CALENDAR_FRAME_SRC + "|unita di misura)\\b");
 // Confronto esplicito dichiarato fra unita': unica fonte filtro/intento.
 const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|vs)\b/;
@@ -14655,6 +14658,22 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // interposto («quanto vale la fede in euro e il denaro»,
   // «quanto e' lungo il viaggio e lo stadio») rompe il governo.
   const governingBeforeWords = words => {
+    // «Quanto fa» con complemento di contenuto non governa il
+    // tema seguente («quanto fa male un dito?»), come nel
+    // predicato dopo il soggetto: governa solo senza
+    // complemento, con conversione, qualificatore di
+    // quantita' o soggetto subito dopo («quanto fa la mina?»,
+    // «quanto fa in grammi / circa la mina?»).
+    for (let i = 0; i + 1 < words.length; i++) {
+      if (!/^(quanto|quanta|quanti)$/.test(words[i])
+        || !/^(fa|fanno)$/.test(words[i + 1])) continue;
+      const n = words[i + 2] || "";
+      if (n && !modernUnitRe.test(n)
+        && !/^(circa|esattamente|approssimativamente|complessivamente|oggi|ora|adesso|piu|il|lo|la|i|gli|le|un|uno|una|l|questo|questa|questi|queste)$/.test(n)
+        && !((n === "in" || n === "a")
+          && (modernUnitRe.test(words[i + 3] || "")
+            || /^(totale|tutto)$/.test(words[i + 3] || "")))) return false;
+    }
     if (words.slice(-3).some(w => metricVerbBeforeRe.test(w))) return true;
     // Congiunzione eufonica e avversativa fra verbo e tema
     // ellittico («ed in grammi la mina», «ma la libbra»)
@@ -14757,17 +14776,25 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // qualificatore / nome metrico / lungo+quanto, conversione
   // in testa («la mina in chili», «lo stadio in metri») e
   // «fa» solo con quanto+moderno o moderno («il bat fa
-  // quanti litri?»), mai «fa paura». «Vale / corrisponde /
-  // equivale» neutri: categoria solo da conversione o
-  // soggetto coordinato chiaro. Restituisce {kind, convCat}
-  // o null; kind null = predicato neutro dichiarato.
+  // quanti litri?»), mai «fa paura». «Quanto fa» solo senza
+  // complemento, con conversione moderna o qualificatore di
+  // quantita' («circa», «in totale», «oggi»), mai complemento
+  // di contenuto («quanto fa male / bene / impressione»).
+  // «A (che) cosa» + verbo neutro dopo il soggetto («la mina
+  // a cosa corrisponde / equivale / vale?») come l'ordine
+  // inverso. «Vale / corrisponde / equivale» neutri:
+  // categoria solo da conversione o soggetto coordinato
+  // chiaro. Restituisce {kind} o null; kind null =
+  // predicato neutro dichiarato.
   const matchMetricPredicate = (words, opts) => {
     const o = opts || {};
     const verb = w => metricVerbWordRe.test(w || "");
     const quantoRe = /^(quanto|quanta|quanti)$/;
     const faRe = /^(fa|fanno)$/;
+    const neutralVerbRe =
+      /^(?:val(?:e|eva|evano|gono)|corrispond(?:e|ono|eva|evano)|equival(?:e|gono|eva|evano))$/;
     const kindOf = w => weightKindRe.test(w || "") ? "weight"
-      : /^(?:val(?:e|eva|evano|gono)|corrispond(?:e|ono|eva|evano)|equival(?:e|gono|eva|evano)|fa|fanno)$/.test(w || "") ? "vale"
+      : neutralVerbRe.test(w || "") || faRe.test(w || "") ? "vale"
       : longAdjRe.test(w || "")
         || /^lunghezz[ae]$/.test(w || "") ? "length" : null;
     const limit = o.headOnly ? words.length
@@ -14778,55 +14805,63 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       if (i === 0 || o.headOnly) {
         if ((verb(w) && !(o.figurativePes && i === 0))
           || /^(moneta|monete)$/.test(w)) {
-          return { kind: kindOf(w), convCat: null };
+          return { kind: kindOf(w) };
         }
         if (faRe.test(w) && (modernUnitRe.test(words[i + 1] || "")
           || (quantoRe.test(words[i + 1] || "")
             && modernUnitRe.test(words[i + 2] || "")))) {
-          const convCat = modernCatOf(modernUnitRe.test(words[i + 1] || "")
+          const cat = modernCatOf(modernUnitRe.test(words[i + 1] || "")
             ? words[i + 1] : words[i + 2]);
-          return { kind: convCat, convCat };
+          return { kind: cat };
         }
         if ((w === "in" || w === "a")
           && modernUnitRe.test(words[i + 1] || "")) {
-          const convCat = modernCatOf(words[i + 1]);
-          return { kind: convCat, convCat };
+          return { kind: modernCatOf(words[i + 1]) };
         }
+      }
+      if (w === "a" && ((words[i + 1] === "cosa"
+          && neutralVerbRe.test(words[i + 2] || ""))
+        || (words[i + 1] === "che" && words[i + 2] === "cosa"
+          && neutralVerbRe.test(words[i + 3] || "")))) {
+        return { kind: "vale" };
       }
       if (quantoRe.test(w)
         && !words.slice(0, i).some(x => /^(ma|pero|tuttavia)$/.test(x))) {
         const n1 = words[i + 1] || "", n2 = words[i + 2] || "";
         if (modernUnitRe.test(n1)
           && (!n2 || copulaRe.test(n2) || verb(n2) || faRe.test(n2))) {
-          const convCat = modernCatOf(n1);
-          return { kind: convCat, convCat };
+          return { kind: modernCatOf(n1) };
         }
-        if (verb(n1) || faRe.test(n1) || longAdjRe.test(n1)) {
-          return { kind: kindOf(n1), convCat: null };
+        if (verb(n1) || longAdjRe.test(n1)
+          || (faRe.test(n1) && (!n2 || modernUnitRe.test(n2)
+            || /^(circa|esattamente|approssimativamente|complessivamente|oggi|ora|adesso|piu)$/.test(n2)
+            || ((n2 === "in" || n2 === "a")
+              && (modernUnitRe.test(words[i + 3] || "")
+                || /^(totale|tutto)$/.test(words[i + 3] || "")))))) {
+          return { kind: kindOf(n1) };
         }
         if (copulaRe.test(n1) && longAdjRe.test(n2)) {
-          return { kind: "length", convCat: null };
+          return { kind: "length" };
         }
       }
       if (copulaRe.test(w)) {
         const rest = words.slice(i + 1, i + 5);
         if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) {
-          return { kind: null, convCat: null };
+          return { kind: null };
         }
         if ((rest[0] === "in" || rest[0] === "a")
           && modernUnitRe.test(rest[1] || "")) {
-          const convCat = modernCatOf(rest[1]);
-          return { kind: convCat, convCat };
+          return { kind: modernCatOf(rest[1]) };
         }
         const noun = rest.findIndex(x =>
           /^(misura|misure|moneta|monete|unita)$/.test(x));
         if (noun >= 0 && noun <= 1
           && rest.slice(0, noun).every(x =>
             /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(x))) {
-          return { kind: kindOf(rest[noun]), convCat: null };
+          return { kind: kindOf(rest[noun]) };
         }
         if (longAdjRe.test(rest[0] || "") && quantoRe.test(rest[1] || "")) {
-          return { kind: "length", convCat: null };
+          return { kind: "length" };
         }
       }
     }
