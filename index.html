@@ -13859,15 +13859,23 @@ function parseItalianBibleQuantity(rawQtyStr) {
   if (/^(?:un\s+)?mezz[oa]$/.test(s) || s === "mezz") return 0.5;
   // Frazione in cifre («1/2 cubito», «3/4 di siclo»): mai il solo
   // denominatore promosso a quantita'.
-  const mixedFracM = s.match(/^(.+?)\s+e\s+(\d+)\s*\/\s*(\d+)(?:\s+(?:di|d))?$/);
+  const mixedFracM = s.match(/^(.+?)\s+e\s+(\d+)\s*\/\s*(\d+)(?:\s*(mila|milion[ei]))?(?:\s+(?:di|d))?$/);
   if (mixedFracM) {
     // Intero generale («dieci e 1 / 2», «ventuno e 1/2»): stessa
-    // lettura del parser, zero dichiarato vale 0 («zero e 1/2»),
-    // frazione nulla non cancella l'intero («2 e 0/2» = 2).
-    const whole = /^(?:zero|0+)$/.test(mixedFracM[1]) ? 0
+    // lettura del parser, zero dichiarato vale 0 («zero e 1/2»,
+    // «zero mila e 1/2»), frazione nulla non cancella l'intero
+    // («2 e 0/2» = 2). Scala in coda vale per intero e frazione
+    // («2 e 1/2 mila» = 2.500); se l'intero la porta gia'
+    // («due mila e 1/2 mila») scala solo la frazione.
+    const whole = /^(?:zero|0+)$/.test(mixedFracM[1])
+      || BM_METROLOGY_ZERO_PART_RE.test(mixedFracM[1]) ? 0
       : parseItalianBibleQuantity(mixedFracM[1]);
     if (Number(mixedFracM[3]) <= 0) return 1;
-    const val = whole + Number(mixedFracM[2]) / Number(mixedFracM[3]);
+    const frac = Number(mixedFracM[2]) / Number(mixedFracM[3]);
+    const scale = mixedFracM[4] === "mila" ? 1000 : mixedFracM[4] ? 1000000 : 1;
+    const val = scale === 1 ? whole + frac
+      : /mila|mille|milion/i.test(mixedFracM[1]) ? whole + frac * scale
+      : (whole + frac) * scale;
     return val > 0 ? val : 1;
   }
   const fracM = s.match(/^(\d+)\s*\/\s*(\d+)(?:\s+(?:di|d))?$/);
@@ -14120,7 +14128,7 @@ function getBiblicalUnitsMatcher() {
   // decimale semplice; mai la sola coda decimale agganciata.
   const digitPat = "(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+(?:,\\d+)?|\\d+\\s*\\/\\s*\\d+|\\d+(?:[.,]\\d+)?)";
   const virgolaPat = `(?:zero|uno|un|una|due|tre|quattro|cinque|sei|sette|otto|nove|\\d+)\\s+virgola\\s+(?:(?:zero|uno|un|una|due|tre|quattro|cinque|sei|sette|otto|nove)(?:\\s+(?:zero|uno|un|una|due|tre|quattro|cinque|sei|sette|otto|nove))*|\\d{1,3})(?:\\s*(?:mila|milion[ei]))?(?:\\s+(?:di|d(?=${aposPat})))?`;
-  const numWord = `(?:${virgolaPat}|(?:\\d+|zero|${baseSmallPat})\\s+e\\s+\\d+\\s*\\/\\s*\\d+(?:\\s+(?:di|d(?=${aposPat})))?|(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:${digitPat}|mezz[oa]|zero|${baseSmallPat})\\s*milion[ei](?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:(?:${baseSmallPat}|zero|${digitPat})\\s*)mila(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?|mille(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?|mezz(?:[oa]|(?=${aposPat}))|zero(?:\\s+(?:di|d(?=${aposPat})))?|0+(?:[.,]0+)?(?:\\s+(?:di|d(?=${aposPat})))?|${baseSmallPat})`;
+  const numWord = `(?:${virgolaPat}|(?:(?:\\d+|zero|mille|${baseSmallPat})(?:\\s*(?:mila|milion[ei]))?\\s+e\\s+\\d+\\s*\\/\\s*\\d+(?:\\s*(?:mila|milion[ei]))?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)\\s+(?:di|d(?=${aposPat}))|(?:(?:${digitPat}|mezz[oa]|zero|${baseSmallPat})\\s*milion[ei](?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:(?:${baseSmallPat}|zero|${digitPat})\\s*)mila(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?|mille(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?|mezz(?:[oa]|(?=${aposPat}))|zero(?:\\s+(?:di|d(?=${aposPat})))?|0+(?:[.,]0+)?(?:\\s+(?:di|d(?=${aposPat})))?|${baseSmallPat})`;
   const millionDigitsPat = `(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3}){2,}|\\d{7,})(?:\\s+(?:di|d(?=${aposPat})))?`;
   const qtyPart = `(?:((?:${digitPat}\\s+o\\s+${digitPat}\\s*(?:mila(?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?|milion[ei](?:\\s+(?:e\\s+)?(?:mezz[oa]|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${digitPat}\\s*(?:mila|milion[ei])(?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${numWord}))?(?:\\s+(?:di|d(?=${aposPat})))?|(?:${digitPat}|${numWord})\\s+o\\s+(?:${digitPat}|${numWord})(?:\\s+e\\s+(?:mezz[oa]|${numWord}|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${millionDigitsPat}|${digitPat}(?:\\s+(?:di|d(?=${aposPat})))?|(?:${numWord}(?:\\s+(?:e\\s+)?${numWord}){1,2}(?:\\s+(?:di|d(?=${aposPat})))?|${numWord}))(?:\\s+|${aposPat}\\s*))`;
   const rgx = new RegExp(`(^|[^\\p{L}\\p{N}])(?:${qtyPart})?(${unitAlt})(?:(\\s+e\\s+mezz[oa]))?(?![\\p{L}\\p{N}])`, "giu");
@@ -14281,7 +14289,7 @@ const BM_METROLOGY_GENERIC_CORE_RE = /\b(misura|misure|moneta|monete|valeva|vale
 const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|vs)\b/;
 // Zero puro in ogni forma («zero», «0 mila», «zero e zero», «zero
 // mila e zero», «0 di»): unica fonte esclusione e mezzo dichiarato.
-const BM_METROLOGY_ZERO_PART_RE = /^(?:(?:zero|0+)\s+e\s+0+\s*\/\s*\d+|0+\s*\/\s*\d+|\d+\s*\/\s*0+|(?:zero|0+)\s+virgola\s+(?:zero|0+)(?:\s+(?:zero|0+))*|0{1,3}(?:[.\s\u00A0\u202F]0{3})+(?:,0+)?|0+(?:[.,]0+)?|zero)(?:\s*(?:mila|milion[ei]))?(?:\s+(?:e\s+)?(?:0+(?:[.,]0+)?|zero))?(?:\s+(?:di|d))?$/i;
+const BM_METROLOGY_ZERO_PART_RE = /^(?:(?:zero|0+)(?:\s*(?:mila|milion[ei]))?\s+e\s+0+\s*\/\s*\d+|0+\s*\/\s*\d+|\d+\s*\/\s*0+|(?:zero|0+)\s+virgola\s+(?:zero|0+)(?:\s+(?:zero|0+))*|0{1,3}(?:[.\s\u00A0\u202F]0{3})+(?:,0+)?|0+(?:[.,]0+)?|zero)(?:\s*(?:mila|milion[ei]))?(?:\s+(?:e\s+)?(?:0+(?:[.,]0+)?|zero))?(?:\s+(?:di|d))?$/i;
 function bmMetrologyAmbiguousBareHit(hit, strongFrame) {
   const qtyRaw = String((hit && hit.qtyRaw) || "").trim();
   return Boolean(hit) && !strongFrame && hit.qty === 1 && hit.qtyMax == null
@@ -14436,20 +14444,35 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «quanto e' lungo il cubito rispetto al palmo allo stadio» non
   // riaccende lo stadio incidentale.
   const askedInOwnClause = hit => {
-    if (bmMetrologyAmbiguousBareHit(hit, false) || !Number.isInteger(hit.start)) return false;
+    if (!Number.isInteger(hit.start)) return false;
     const start = clauseStartBefore(hit.start);
     const sep = maskDots(rawLower.slice(hit.start)).search(/[.?!;\n]/);
-    const clause = rawLower.slice(start, sep < 0 ? undefined : hit.start + sep);
-    const clauseNorm = bmAssistantNorm(clause);
-    if (BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
-      || BM_METROLOGY_GENERIC_CORE_RE.test(clauseNorm)) return true;
-    // Seconda domanda di confronto verso unita' moderna nella
-    // propria frase («differenza tra mina e denaro. E lo stadio
-    // rispetto al chilometro?»): chiesta come la prima, solo con
-    // categoria compatibile («efa vs euro» resta fuori).
-    return /\b(differenza|differenze|confronta|confronto|vs|rispetto)\b/.test(clauseNorm)
-      && Boolean(modernByCat[hit.unit.cat])
-      && modernByCat[hit.unit.cat].test(clauseNorm);
+    const clauseEnd = sep < 0 ? Infinity : hit.start + sep;
+    const clauseNorm = bmAssistantNorm(rawLower.slice(start,
+      clauseEnd === Infinity ? undefined : clauseEnd));
+    const ambiguous = bmMetrologyAmbiguousBareHit(hit, false);
+    if (!ambiguous && (BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
+      || BM_METROLOGY_GENERIC_CORE_RE.test(clauseNorm))) return true;
+    // Seconda domanda di confronto nella propria frase, chiesta
+    // come la prima: verso unita' moderna della stessa categoria
+    // anche su forma ambigua («e la canna rispetto al metro?»,
+    // «efa vs euro» resta fuori), fra due unita' bibliche («e la
+    // mina vs il denaro?») o stessa unita' ai due poli («e la
+    // mina rispetto a 10 mine?»; forma ambigua solo in clausola
+    // breve, mai idiomatica lunga). Operatori da fonte unica.
+    const compareOperator = BM_METROLOGY_COMPARE_RE.test(clauseNorm)
+      || /\b(?:rispetto|in\s+confronto)\b/.test(clauseNorm);
+    if (!compareOperator) return false;
+    if (modernByCat[hit.unit.cat]
+      && modernByCat[hit.unit.cat].test(clauseNorm)) return true;
+    const clauseHits = list.filter(h => Number.isInteger(h.start)
+      && h.start >= start && h.start < clauseEnd);
+    const clauseWords = clauseNorm.split(/\s+/).filter(Boolean).length;
+    return clauseHits.some(other => other !== hit && (other.unitId === hit.unitId
+      ? !ambiguous || clauseWords <= 6
+        || BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
+      : (!ambiguous && !bmMetrologyAmbiguousBareHit(other, false))
+        || (other.unit && hit.unit && other.unit.cat === hit.unit.cat)));
   };
   const clearSurvives = hit => isExplicitlyAsked(hit)
     || (isClearUnit(hit) && (inOperatorClause(hit)
@@ -14503,7 +14526,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     }
   }
   const comparePole = hit => {
-    if (!poleIds.includes(hit.unitId)) return false;
+    // Polo solo nella clausola dell'operatore: occorrenza narrativa
+    // precedente con stesso unitId («ho letto della mina. La mina
+    // rispetto a 10 mine») non e' una terza scheda. Forma ambigua
+    // extra («un dito nel testo, e differenza tra 10 dita e 2
+    // dita») cade se la coppia quantificata e' gia' presente;
+    // «differenza tra un dito e due dita» resta entrambi i poli.
+    if (!poleIds.includes(hit.unitId) || !inOperatorClause(hit)) return false;
+    if (sameUnitCompare && bmMetrologyAmbiguousBareHit(hit, false)
+      && sameUnitHits.filter(h => !bmMetrologyAmbiguousBareHit(h, false)).length >= 2) return false;
     if (modernCompare || sameUnitCompare) return true;
     if (!bmMetrologyAmbiguousBareHit(hit, false)) return true;
     return list.some(h => h.unitId !== hit.unitId && poleIds.includes(h.unitId)
@@ -14551,9 +14582,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const sameUnitClose = sameUnitHits.length >= 2
     && (!sameUnitHits.every(h => bmMetrologyAmbiguousBareHit(h, false))
       || strongFrame
-      || wordsBetween(sameUnitHits[0], sameUnitHits[1]) <= 2
-      || /\b(vs|rispetto|confronto|confronta|differenza)\b/i
-        .test(String(raw || "").slice(sameUnitHits[0].end, sameUnitHits[1].start)));
+      || (wordsBetween(sameUnitHits[0], sameUnitHits[1]) <= 2
+        && opClauseNorm.split(/\s+/).filter(w => w
+          && !BM_METROLOGY_COMPARE_RE.test(w)
+          && !/^(che|rispetto|tra|fra|c|e|a)$/.test(w)).length <= 6));
   const sameUnitCompare = (directCompare || /\brispetto\b/.test(normText))
     && sameUnitClose;
   const explicitCompare = (directCompare
@@ -14561,7 +14593,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     || rispettoCompare || modernCompare || sameUnitCompare;
   // Unica verita' filtro/intento: wantsMetrology legge questo
   // flag gia' verificato, mai un secondo test grezzo su rispetto.
-  const done = arr => { arr.explicitCompare = explicitCompare; return arr; };
+  const done = arr => {
+    // Unica verita' filtro/intento anche con seconda clausola
+    // valida salvata fuori dalla clausola dell'operatore scelto
+    // («differenza tra la mina e la fede. E lo stadio rispetto
+    // al chilometro?»): wantsMetrology legge lo stesso flag.
+    arr.explicitCompare = explicitCompare
+      || arr.some(h => !inOperatorClause(h) && askedInOwnClause(h));
+    return arr;
+  };
   const bareDenaroFigurato = hit => hit.unitId === "denaro" && !String(hit.qtyRaw || "").trim()
     && !strongFrame && !genericCore && !shortQuery && !explicitCompare;
   // Confronto dichiarato fra requireQty nuda e forma ambigua fuori
@@ -14583,7 +14623,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   }
   if (explicitCompare) return done(list.filter(hit =>
     ((directCompare || modernCompare || sameUnitCompare) && comparePole(hit))
-    || rispettoPoleIds.includes(hit.unitId) || isExplicitlyAsked(hit)
+    || (rispettoPoleIds.includes(hit.unitId) && inOperatorClause(hit)) || isExplicitlyAsked(hit)
     // Terza unita' chiara dichiarata («cubito vs palmo e 5 stadi»,
     // prefisso e rispetto inclusi); terza requireQty nuda incidentale
     // («...palmo nell'amore del denaro», «...allo stadio») mai scheda.
