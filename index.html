@@ -14300,10 +14300,15 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // (qualifiedMetric), mai un'unita' incidentale nella stessa frase
 // («nel racconto dello stadio c'e' il braccio nautico»: solo
 // braccio; «amavano il denaro e il dito biblico»: solo dito).
-const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misur(?:a|ano|ava|avano|e)|pes(?:a|ano|ava|avano)|monet[ae]|converti|conversione|lunghezz[ae])\b/;
+// Anche «lunghezza/lunghezze» NON e' cornice globale ne'
+// nucleo generico: parola comune («lunghezza del libro /
+// della parabola / del viaggio») governa solo il riscontro
+// adiacente via metricVerbBeforeRe/metricVerbRe
+// («lunghezza dello stadio»), mai la frase intera.
+const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misur(?:a|ano|ava|avano|e)|pes(?:a|ano|ava|avano)|monet[ae]|converti|conversione)\b/;
 // Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
 // filtro schede e intento wantsMetrology, mai due copie da riallineare.
-const BM_METROLOGY_GENERIC_CORE_RE = /\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura|lunghezz[ae])\b/;
+const BM_METROLOGY_GENERIC_CORE_RE = /\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
 // Confronto esplicito dichiarato fra unita': unica fonte filtro/intento.
 const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|vs)\b/;
 // Zero puro in ogni forma («zero», «0 mila», «zero e zero», «zero
@@ -14375,23 +14380,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «dita lunghe» come «un lungo dito», «stadi lunghi» come
   // «stadio lungo», mai asimmetria di numero.
   const longAdjRe = /^(?:lungo|lunga|lunghi|lunghe)$/;
-  // Coordinazione fra due riscontri, unica fonte per predicato
-  // dopo il soggetto, verbo condiviso e lista nominale: il
-  // qualificatore adiacente del primo tema («dito biblico e la
-  // canna», «braccia nautiche e le canne», «dito lungo e la
-  // canna») appartiene al primo tema e non rompe il legame,
-  // in qualunque ordine e in ogni ramo.
-  const coordRest = between => {
-    let rest = String(between || "");
-    let prev;
-    do {
-      prev = rest;
-      rest = rest.replace(
-        /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|lung(?:o|a|hi|he))\b/i, "");
-    } while (rest !== prev);
-    return rest;
-  };
-  const coordBetween = between => coordLinkRe.test(coordRest(between));
   // Unita' moderne, unica fonte per confronto, complemento di
   // conversione («quanto pesa in grammi la mina?») e coda pulita
   // di enumerazione («la mina, il denaro in euro?»): stessa lista
@@ -14410,6 +14398,30 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   };
   const modernUnitSrc = Object.values(modernWordsByCat).flat().join("|");
   const modernUnitRe = new RegExp("^(?:" + modernUnitSrc + ")$");
+  // Coordinazione fra due riscontri, unica fonte per predicato
+  // dopo il soggetto, verbo condiviso e lista nominale: il
+  // qualificatore adiacente del primo tema («dito biblico e la
+  // canna», «braccia nautiche e le canne», «dito lungo e la
+  // canna») e il suo complemento di conversione («mina in
+  // grammi e la libbra», «denaro in euro moderni e la mina»,
+  // come «mina e la libbra in grammi») appartengono al primo
+  // tema e non rompono il legame, in qualunque ordine e in
+  // ogni ramo; contenuto narrativo dopo la conversione
+  // («mina in grammi nel racconto e la libbra») non coordina.
+  const coordRest = between => {
+    let rest = String(between || "");
+    let prev;
+    do {
+      prev = rest;
+      rest = rest.replace(
+        /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|lung(?:o|a|hi|he))\b/i, "");
+      rest = rest.replace(new RegExp(
+        "^\\s*(?:in|a)\\s+(?:" + modernUnitSrc + ")"
+        + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\b", "i"), "");
+    } while (rest !== prev);
+    return rest;
+  };
+  const coordBetween = between => coordLinkRe.test(coordRest(between));
   // Coda metrica pulita dopo un tema, unica fonte per virgola e
   // congiunzione: conversione in ogni unita' moderna, cornice
   // biblica, avverbio temporale o totale, in qualunque ordine;
@@ -14695,7 +14707,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
             || (/^(quanto|quanta|quanti)$/.test(w)
               && (metricVerbWordRe.test(toks[i + 1] || "")
                 || longAdjRe.test(toks[i + 1] || "")
-                || copulaRe.test(toks[i + 1] || "")))
+                || (copulaRe.test(toks[i + 1] || "")
+                  && longAdjRe.test(toks[i + 2] || ""))))
             || (copulaRe.test(w)
               && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita)$/.test(toks[i + 1] || "")
                 || (/^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(toks[i + 1] || "")
