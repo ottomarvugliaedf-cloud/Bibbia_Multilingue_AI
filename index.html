@@ -14433,6 +14433,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     + "(?:(?:in|a)\\s+(?:" + modernUnitSrc + ")"
     + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\s+)?"
     + "(?:(?:" + determinantSrc + ")|" + articulatedSrc + ")?$", "i");
+  // Conversione in testa al legame ellittico, precompilata
+  // una sola volta come linkOnlyRe: cattura l'unita' moderna
+  // che dichiara la categoria del tema seguente («...quanto
+  // valgono, e in grammi la mina?», «...ed in metri lo
+  // stadio?»), mai ricompilata a ogni riscontro.
+  const linkConvRe = new RegExp(
+    "^\\s*(?:[,;:]\\s*)?(?:(?:ed?|ma|mentre|invece|inoltre)\\s+)*"
+    + "(?:in|a)\\s+(" + modernUnitSrc + ")\\b", "i");
   // Coordinazione fra due riscontri, unica fonte per predicato
   // dopo il soggetto, verbo condiviso e lista nominale: il
   // qualificatore adiacente del primo tema («dito biblico e la
@@ -14629,13 +14637,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «quanto e' lungo il viaggio e lo stadio») rompe il governo.
   const governingBeforeWords = words => {
     if (words.slice(-3).some(w => metricVerbBeforeRe.test(w))) return true;
+    // Congiunzione eufonica e avversativa fra verbo e tema
+    // ellittico («ed in grammi la mina», «ma la libbra»)
+    // allineate a linkOnlyRe: il bleed narrativo oltre il
+    // connettivo e' gia' isolato a monte da
+    // governingSegmentAfterPrev, mai dal solo functionWord.
     // Copula e aggettivo qualificante fra nome metrico e tema
     // («misura biblica e' lo stadio», «moneta romana e' il
     // denaro», «unita' di misura ebraica era la mina»): parole
     // di governo come determinante e conversione, mai contenuto
     // («misura della fede e lo stadio» resta fuori).
     const functionWord = w => copulaRe.test(w)
-      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|mentre|invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
+      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|ed|ma|mentre|invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
     const tailOk = tail => {
       for (let i = 0; i < tail.length; i++) {
         if ((tail[i] === "in" || tail[i] === "a")
@@ -14740,20 +14753,69 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     if (cut < 0) return seg;
     const rest = seg.slice(cut);
     const clauseEnd = clauseEndAfter(hit.start);
-    const tail = rawLower.slice(hit.end,
-      clauseEnd === Infinity ? undefined : clauseEnd);
+    // Coda di hit fino alla fine della sua catena coordinata,
+    // mai fino a fine clausola: anello intermedio di ellissi
+    // a tre unita' («la mina quanto pesa, e la libbra e il
+    // denaro?») o seguito da terza proposizione («...e la
+    // mina in grammi, e il talento quanto vale?») resta,
+    // come in r252. Confine prima dell'unita' seguente non
+    // coordinata: primo legame pulito o prefisso verbale che
+    // la governa, con coda pulita prima del confine; coda
+    // narrativa («nella parabola e il talento...») non
+    // dichiara hit in nessun ramo.
+    const sorted = list.filter(h => Number.isInteger(h.start)
+      && h.start >= clauseStartBefore(hit.start)
+      && h.start < clauseEnd)
+      .sort((x, y) => x.start - y.start);
+    let hi = sorted.indexOf(hit);
+    if (hi >= 0) {
+      while (hi < sorted.length - 1) {
+        const between = String(raw)
+          .slice(sorted[hi].end, sorted[hi + 1].start);
+        if (!coordBetween(between)) break;
+        // Conversione/qualificatore pulito chiuso da virgola
+        // («mina in grammi, e il talento quanto vale?») e'
+        // confine di proposizione, non coordinazione: la
+        // catena si ferma e l'unita' seguente e' afterLast.
+        // Virgola di enumerazione senza contenuto prima
+        // («libbra, denaro e siclo») coordina come sempre.
+        const sepIdx = maskDots(between).search(/[,;:]/);
+        if (sepIdx > 0 && between.slice(0, sepIdx).trim()
+          && cleanMetricTail(between.slice(0, sepIdx), sorted[hi])) break;
+        hi++;
+      }
+    }
+    const last = hi >= 0 ? sorted[hi] : hit;
+    const afterLast = hi >= 0 ? sorted[hi + 1] : null;
+    let tailEnd = clauseEnd === Infinity ? rawLower.length : clauseEnd;
+    if (afterLast) {
+      tailEnd = afterLast.start;
+      const segAfter = rawLower.slice(last.end, afterLast.start);
+      for (const m of maskDots(segAfter)
+        .matchAll(/[,;:]|\b(?:ed?|ma|mentre|invece|inoltre)\b/gi)) {
+        const restAfter = segAfter.slice(m.index);
+        if (cleanMetricTail(segAfter.slice(0, m.index), last)
+          && (linkOnlyRe.test(restAfter)
+            || governingBeforeWords(bmAssistantNorm(restAfter)
+              .split(/\s+/).filter(Boolean)))) {
+          tailEnd = last.end + m.index;
+          break;
+        }
+      }
+    }
+    const tail = rawLower.slice(hit.end, tailEnd);
     const convCatOf = text => {
       const m = String(text).match(coordConvRe)
-        || String(text).match(
-          new RegExp("^\\s*(?:[,;:]\\s*)?(?:(?:ed?|ma|mentre|invece|inoltre)\\s+)*"
-            + "(?:in|a)\\s+(" + modernUnitSrc + ")\\b", "i"));
+        || String(text).match(linkConvRe);
       return m ? Object.keys(modernWordsByCat).find(cat =>
         modernWordsByCat[cat].includes(m[1].toLowerCase())) : null;
     };
     const ownCat = convCatOf(rest) || convCatOf(tail);
     const ownDeclares = Boolean(hit.unit && ownCat
       && ownCat === hit.unit.cat);
-    if (!cleanMetricTail(tail, hit)) return rest;
+    if (!cleanMetricTail(rawLower.slice(last.end, tailEnd), last)) {
+      return rest;
+    }
     if (ownDeclares) return seg;
     if (ownCat && isFragileHit(hit)) return rest;
     const beforeWords = bmAssistantNorm(seg.slice(0, cut))
