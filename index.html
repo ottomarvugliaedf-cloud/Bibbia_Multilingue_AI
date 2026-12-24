@@ -14300,10 +14300,10 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // (qualifiedMetric), mai un'unita' incidentale nella stessa frase
 // («nel racconto dello stadio c'e' il braccio nautico»: solo
 // braccio; «amavano il denaro e il dito biblico»: solo dito).
-const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|monet[ae]|converti|conversione)\b/;
+const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misur(?:a|ano|ava|avano|e)|pes(?:a|ano|ava|avano)|monet[ae]|converti|conversione)\b/;
 // Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
 // filtro schede e intento wantsMetrology, mai due copie da riallineare.
-const BM_METROLOGY_GENERIC_CORE_RE = /\b(misura|misure|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
+const BM_METROLOGY_GENERIC_CORE_RE = /\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
 // Confronto esplicito dichiarato fra unita': unica fonte filtro/intento.
 const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|vs)\b/;
 // Zero puro in ogni forma («zero», «0 mila», «zero e zero», «zero
@@ -14343,16 +14343,25 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // per selectGovernedEntities e seconda clausola («a confronto
   // e la canna», «cubito ed il palmo rispetto al metro»):
   // congiunzione anche eufonica + articolo pieno o eliso.
+  // Preposizione articolata genitiva/dativa, unica fonte per
+  // coordinazione di soggetti genitivi («misura del denaro e
+  // della mina», «valore dell'efa e del cor»): coordina come
+  // il determinante, mai locativo («e nel racconto»).
+  const articulatedSrc = "(?:(?:del|dello|della|dei|degli|delle|"
+    + "al|allo|alla|ai|agli|alle)\\s+|(?:dell|all)['‘’ʼ]\\s*)";
   const conjunctionLinkRe = new RegExp(
-    "^\\s*,?\\s*(?:ed?|od?)\\s+(?:" + determinantSrc + ")?$", "i");
+    "^\\s*,?\\s*(?:ed?|od?)\\s+(?:(?:" + determinantSrc + ")|"
+    + articulatedSrc + ")?$", "i");
   // Coordinazione fra soggetti/temi, unica fonte per predicato
   // dopo il soggetto, verbo condiviso e lista nominale: virgola,
   // virgola Oxford («dito, canna, e braccio») o congiunzione
   // anche eufonica, determinante opzionale. Mai contenuto o
   // preposizione («per un dito» non coordina).
   const coordLinkRe = new RegExp(
-    "^\\s*(?:,\\s*(?:(?:ed?|od?)\\s+)?(?:" + determinantSrc + ")?"
-    + "|(?:ed?|od?)\\s+(?:" + determinantSrc + ")?)$", "i");
+    "^\\s*(?:,\\s*(?:(?:ed?|od?)\\s+)?(?:(?:" + determinantSrc + ")|"
+    + articulatedSrc + ")?"
+    + "|(?:ed?|od?)\\s+(?:(?:" + determinantSrc + ")|"
+    + articulatedSrc + ")?)$", "i");
   // Aggettivo lungo, unica fonte morfologica singolare/plurale
   // per predicato, cornice governante e query corta anatomica:
   // «dita lunghe» come «un lungo dito», «stadi lunghi» come
@@ -14364,7 +14373,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // canna», «braccia nautiche e le canne», «dito lungo e la
   // canna») appartiene al primo tema e non rompe il legame,
   // in qualunque ordine e in ogni ramo.
-  const coordBetween = between => {
+  const coordRest = between => {
     let rest = String(between || "");
     let prev;
     do {
@@ -14372,7 +14381,45 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       rest = rest.replace(
         /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|lung(?:o|a|hi|he))\b/i, "");
     } while (rest !== prev);
-    return coordLinkRe.test(rest);
+    return rest;
+  };
+  const coordBetween = between => coordLinkRe.test(coordRest(between));
+  // Coordinazione vera fra due riscontri, unica fonte per
+  // predicato dopo il soggetto, verbo condiviso e lista
+  // nominale: congiunzione anche eufonica sempre; virgola nuda
+  // solo in vera enumerazione pulita, senza contenuto
+  // narrativo dal lato del
+  // governo: testa pulita per predicato dopo, coda pulita per
+  // verbo prima). Virgola fra clausole indipendenti («quanto
+  // vale un talento, un dito non basta», «nel racconto una
+  // canna, il cubito quanto misura?») non coordina mai.
+  const coordinatedPair = (a, b, mode) => {
+    if (raw == null || !Number.isInteger(a.end)
+      || !Number.isInteger(b.start)) return false;
+    const between = String(raw).slice(a.end, b.start);
+    if (!coordBetween(between)) return false;
+    if (/\b(?:ed?|od?)\b/i.test(coordRest(between))) return true;
+    if (mode === "list") return true;
+    const clauseStart = clauseStartBefore(a.start);
+    const clauseEnd = clauseEndAfter(b.start);
+    const sorted = list.filter(h => Number.isInteger(h.start)
+      && h.start >= clauseStart && h.start < clauseEnd)
+      .sort((x, y) => x.start - y.start);
+    let lo = sorted.indexOf(a), hi = sorted.indexOf(b);
+    if (lo < 0 || hi < 0) return false;
+    while (lo > 0 && coordBetween(
+      String(raw).slice(sorted[lo - 1].end, sorted[lo].start))) lo--;
+    while (hi < sorted.length - 1 && coordBetween(
+      String(raw).slice(sorted[hi].end, sorted[hi + 1].start))) hi++;
+    if (mode === "after") {
+      return new RegExp("^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|"
+        + "dunque)\\s+)?(?:" + determinantSrc + ")?$", "i")
+        .test(rawLower.slice(clauseStart, sorted[lo].start));
+    }
+    const tail = coordRest(rawLower.slice(sorted[hi].end,
+      clauseEnd === Infinity ? undefined : clauseEnd));
+    return /^\s*(?:(?:nella|nel|nello|in)\s+(?:bibbia|centimetri|metri|chilometri)|in\s+(?:totale|insieme))?\s*[.?!]*$/i
+      .test(tail);
   };
   // Verbi metrici senza lungo/lunga, unica fonte per predicato
   // dopo il soggetto, verbo prima della forma e cornice
@@ -14383,7 +14430,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const metricVerbWordRe = new RegExp(
     "^(?:" + metricVerbCoreSrc + "|misure|converti|conversione)$");
   const metricVerbBeforeRe = new RegExp(
-    "^(?:quanto|quanta|quanti|" + metricVerbCoreSrc + ")$");
+    "^(?:quanto|quanta|quanti|" + metricVerbCoreSrc
+    + "|misure|valore|moneta|monete|converti|conversione)$");
   const metricVerbRe = new RegExp("\\b(quanto|quanta|quanti|"
     + metricVerbCoreSrc
     + "|misure|valore|moneta|monete|converti|conversione)\\b");
@@ -14440,9 +14488,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       .sort((a, b) => a.start - b.start)[0];
     if (next) {
       const between = rawText.slice(hit.end, next.start);
-      if (coordBetween(between)
+      if (coordinatedPair(hit, next, "after")
         && metricPredicateAfter(next)) return true;
       end = next.start;
+      // Punteggiatura prima dell'unita' seguente: il segmento
+      // predicativo di hit finisce li'; costrutto metrico dopo
+      // virgola/due punti («non muove un dito: quanto vale un
+      // talento?», «amavano il denaro, quanto valeva un
+      // talento?») governa next, mai il soggetto precedente.
+      // Senza next, tema e predicato restano («il dito, quanto
+      // misura?», «il dito: quanto misura?»).
+      const punct = maskDots(between).search(/[,;:]/);
+      if (punct >= 0) end = hit.end + punct;
     }
     const words = bmAssistantNorm(rawText.slice(hit.end, end))
       .split(/\s+/).filter(Boolean).slice(0, 6);
@@ -14455,8 +14512,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // muove il dito, ma quanto misura il dito?»).
       if (/^(quanto|quanta|quanti)$/.test(words[i])
         && !words.slice(0, i).some(w => /^(ma|pero|tuttavia)$/.test(w))
-        && !(i > 0 && /[:;]/.test(rawText.slice(hit.end, end)
-          .split(/\s+/).slice(0, i + 1).join(" ")))
         && (verb(words[i + 1]) || longAdjRe.test(words[i + 1] || "")
           || (copulaRe.test(words[i + 1] || "")
             && longAdjRe.test(words[i + 2] || "")))) return true;
@@ -14483,7 +14538,17 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // sulla superficie, che aggancia «dito» dentro udito/bandito,
     // «asse» dentro passero, perde un'asse eliso e la ripetizione.
     let before = null;
-    if (raw != null && Number.isInteger(hit.start)) before = bmAssistantNorm(maskDots(String(raw).slice(0, hit.start)).split(/[.?!;\n]/).pop() || "");
+    if (raw != null && Number.isInteger(hit.start)) {
+      before = bmAssistantNorm(maskDots(String(raw).slice(0, hit.start)).split(/[.?!;\n]/).pop() || "");
+      // Il verbo governa solo dal segmento dopo il riscontro
+      // precedente nella stessa clausola: «quanto vale un
+      // talento, un dito non basta» non chiede il dito; la
+      // coordinazione vera passa da sharedVerbExplicit.
+      const prev = list.filter(h => h !== hit && Number.isInteger(h.end)
+        && h.end <= hit.start && h.start >= clauseStartBefore(hit.start))
+        .sort((a, b) => b.end - a.end)[0];
+      if (prev) before = bmAssistantNorm(String(raw).slice(prev.end, hit.start));
+    }
     else {
       const surf = bmAssistantNorm(String(hit.surface || ""));
       const words = String(norm || "").split(/\s+/).filter(Boolean);
@@ -14513,7 +14578,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       .sort((a, b) => b.end - a.end)[0];
     if (!prev) return false;
     const between = String(raw).slice(prev.end, hit.start);
-    return coordBetween(between) && sharedVerbExplicit(prev);
+    return coordinatedPair(prev, hit, "before")
+      && sharedVerbExplicit(prev);
   };
   const isExplicitlyAsked = hit => bmMetrologyAmbiguousBareHit(hit, false)
     && (qualifiedMetric(hit) || metricPredicateAfter(hit)
@@ -14678,7 +14744,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     + "|rispetto\\s+(?:(?:a|al|allo|alla|ai|agli|alle)\\s+"
     + "(?:" + determinantSrc + ")?"
     + "|all['‘’ʼ]\\s*)"
-    + ")?$");
+    + ")?$", "i");
   // Token moderni nella clausola dell'operatore, ogni categoria:
   // occupano il loro posto sintattico fra i poli governati, cosi'
   // una terza unita' biblica incidentale non diventa polo solo
@@ -14702,7 +14768,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const strongGoverns = hit => {
     if (!Number.isInteger(hit.start)) return false;
     const clauseStart = clauseStartBefore(hit.start);
-    const prefix = bmAssistantNorm(rawLower.slice(clauseStart, hit.start))
+    // Cornice solo dal segmento dopo il riscontro precedente:
+    // «quanto vale un talento, la mina» non governa la mina;
+    // coordinazione vera via sharedVerbExplicit sotto.
+    const prevHit = list.filter(h => h !== hit && Number.isInteger(h.end)
+      && h.end <= hit.start && h.start >= clauseStart)
+      .sort((a, b) => b.end - a.end)[0];
+    const prefix = bmAssistantNorm(rawLower.slice(
+      prevHit ? prevHit.end : clauseStart, hit.start))
       .split(/\s+/).filter(Boolean);
     const near = prefix.slice(-3), wider = prefix.slice(-4);
     if (near.some(w => metricVerbRe.test(w))) return true;
@@ -14735,7 +14808,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // ramo sotto interroga hitStrong(hit), mai un flag globale
   // promosso da un altro riscontro. Mai il solo lungo/lunga
   // narrativo globale.
-  const hitStrong = hit => strongFrameWords || strongGoverns(hit);
+  // Parola forte globale da sola («quanto amore ha Dio per il
+  // denaro?») non governa nessun riscontro: conta solo il
+  // governo per-riscontro, in ogni ramo e nel flag intento.
+  const hitStrong = hit => strongGoverns(hit);
   // Coppia biblica valida, unica fonte per polo governato, terza
   // unita' dopo il confronto e rispetto parallelo: stessa unita'
   // solo non ambigua ai due poli, governata o in clausola breve;
@@ -15068,7 +15144,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // Qualificatore adiacente dopo la superficie («braccio
     // nautico e lo stadio») appartiene al primo tema, non rompe
     // la coordinazione: ordine invertito come ordine diretto.
-    const link = (a, b) => coordBetween(rawLower.slice(a.end, b.start));
+    const link = (a, b) => coordinatedPair(a, b, "list");
     const chain = [sorted[0]];
     for (let i = 1; i < sorted.length; i++) {
       if (!link(sorted[i - 1], sorted[i])) break;
@@ -15257,7 +15333,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // valida salvata fuori dalla clausola dell'operatore scelto
     // («differenza tra la mina e la fede. E lo stadio rispetto
     // al chilometro?»): wantsMetrology legge lo stesso flag.
-    arr.strongFrame = strongFrameWords || arr.some(strongGoverns);
+    arr.strongFrame = arr.some(strongGoverns);
     arr.explicitCompare = explicitCompare
       || arr.some(h => !inOperatorClause(h) && askedInOwnClause(h));
     return arr;
@@ -15364,7 +15440,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     && list.filter(inOperatorClause).every(hit => !String(hit.qtyRaw || "").trim()
       && (hit.unit.requireQty || bmMetrologyAmbiguousBareHit(hit, false)))) {
     return done(list.filter(hit => !bareDenaroFigurato(hit) && clearSurvives(hit)
-      && (!inOperatorClause(hit) || hitStrong(hit))));
+      && (!inOperatorClause(hit) || strongGoverns(hit))));
   }
   // Solo requireQty nude senza cornice ne' query corta («ho letto
   // della mina», «la mina e la mina» in frase lunga): nessuna
