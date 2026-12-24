@@ -14455,6 +14455,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const modernGapText = (hit, modernStart, modernEnd) => hit.end <= modernStart
     ? rawLower.slice(hit.end, modernStart)
     : rawLower.slice(modernEnd, hit.start);
+  // Legame sintattico polo-moderno, unica fonte per clausola
+  // primaria e seconda clausola: congiunzioni anche eufoniche
+  // («l'efa ed il litro», «il denaro ed euro», «mina od euro»).
+  const modernPairLinked = (hit, modern) => {
+    const between = modernGapText(hit, modern.start, modern.end);
+    return between.split(/\s+/).filter(Boolean).length <= 4
+      && (!between.trim()
+        || /[,;]|\b(ed?|od?|con|vs|rispetto|contro)\b|\bin\s+confronto\b/.test(between));
+  };
   // Token moderni nella clausola dell'operatore, ogni categoria:
   // occupano il loro posto sintattico fra i poli governati, cosi'
   // una terza unita' biblica incidentale non diventa polo solo
@@ -14650,10 +14659,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // legame sintattico fra i poli (e/o/con/vs/rispetto), mai
       // moderno e unita' incidentale lontana nella stessa frase
       // («rispetto al metro lontano dallo stadio»).
-      const between = modernGapText(hit, modernGoverned.start, modernGoverned.end);
-      const linked = between.split(/\s+/).filter(Boolean).length <= 4
-        && (!between.trim() || /[,;]|\b(e|o|con|vs|rispetto|contro)\b|\bin\s+confronto\b/.test(between));
-      return linked && (modernGoverned.cat === hit.unit.cat || strongGoverns(hit));
+      return modernPairLinked(hit, modernGoverned)
+        && (modernGoverned.cat === hit.unit.cat || strongGoverns(hit));
     }
     return governed.some(partnerOk);
   };
@@ -14671,7 +14678,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // Congiunzione/lista prima della terza unita', unica fonte:
   // articoli pieni ed elisi («e l'efa», «e un'efa», «e l'homer»,
   // «e l'assarione») come quelli pieni.
-  const conjunctionPrefixRe = /(?:(?:^|[\s,;])(?:e|o)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?|[,;]\s*(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*))$/;
+  // Congiunzioni anche eufoniche («ed efa», «od omer») come e/o.
+  const conjunctionPrefixRe = /(?:(?:^|[\s,;])(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?|[,;]\s*(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*))$/;
   const conjunctionDeclared = hit => inOperatorClause(hit)
     // Forma ambigua nuda in coda («...e un dito/asse/canna») non
     // e' terza unita' dichiarata: anatomia o idioma, mai scheda.
@@ -14683,7 +14691,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // «e il denaro nella Bibbia») resta incidentale, come prima.
     && (rawLower.slice(hit.end, operatorClauseEnd === Infinity ? undefined : operatorClauseEnd)
       .split(/\s+/).filter(Boolean).length <= 1
-      || /^\s*(?:e|o)\b/.test(rawLower.slice(hit.end,
+      || /^\s*(?:ed?|od?)\b/.test(rawLower.slice(hit.end,
         operatorClauseEnd === Infinity ? undefined : operatorClauseEnd)));
   // Terza dichiarata: quantita'/cornice sempre, congiunzione/
   // lista solo a fine elenco (conjunctionDeclared, coda
@@ -14807,11 +14815,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const modernPole = poleIds.length === 1
     ? list.find(h => h.unitId === poleIds[0] && inOperatorClause(h)) : null;
   const modernMatches = modernEntitiesIn(operatorClauseStart, operatorClauseEnd);
-  const modernPairLinked = (hit, modern) => {
-    const between = modernGapText(hit, modern.start, modern.end);
-    return between.split(/\s+/).filter(Boolean).length <= 4
-      && (!between.trim() || /[,;]|\b(e|o|con|vs|rispetto|contro)\b|\bin\s+confronto\b/.test(between));
-  };
   const modernMatch = modernPole
     ? modernMatches.find(m => m.cat === modernPole.unit.cat
         && modernPairLinked(modernPole, m)) : null;
@@ -14841,10 +14844,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // vero, tenerli entrambi trascinerebbe categoria estranea.
   const modernPartialOk = poleIds.length === 2 && operatorIndex >= 0
     && chosenOperator && (chosenOperator.kind === "rispetto"
-      // Prefisso + rispetto nella stessa clausola («differenza
-      // tra un dito e il denaro rispetto all'euro»): stessa
-      // domanda, il polo compatibile resta.
-      || /\brispetto\b/.test(opClauseNorm))
+      // Prefisso + rispetto nella stessa clausola solo se un polo
+      // e' forma ambigua («differenza tra un dito e il denaro
+      // rispetto all'euro»: resta denaro). Due poli biblici validi
+      // («differenza tra mina e palmo rispetto al centimetro»)
+      // sono gia' confronto diretto: nessuno cade per il moderno.
+      || (/\brispetto\b/.test(opClauseNorm)
+        && list.some(h => poleIds.includes(h.unitId) && inOperatorClause(h)
+          && bmMetrologyAmbiguousBareHit(h, false))))
     && modernMatches.some(m => poleIds.some(id => list.some(h => h.unitId === id
       && inOperatorClause(h) && h.unit.cat === m.cat && modernPairLinked(h, m)
       && modernHitRispettoOk(h, m))));
