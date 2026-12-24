@@ -14408,6 +14408,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // tema e non rompono il legame, in qualunque ordine e in
   // ogni ramo; contenuto narrativo dopo la conversione
   // («mina in grammi nel racconto e la libbra») non coordina.
+  const coordConvRe = new RegExp(
+    "^\\s*(?:in|a)\\s+(?:" + modernUnitSrc + ")"
+    + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\b", "i");
   const coordRest = between => {
     let rest = String(between || "");
     let prev;
@@ -14415,9 +14418,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       prev = rest;
       rest = rest.replace(
         /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|lung(?:o|a|hi|he))\b/i, "");
-      rest = rest.replace(new RegExp(
-        "^\\s*(?:in|a)\\s+(?:" + modernUnitSrc + ")"
-        + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\b", "i"), "");
+      rest = rest.replace(coordConvRe, "");
     } while (rest !== prev);
     return rest;
   };
@@ -14502,8 +14503,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && (/\blunghezz[ae]\b/.test(prefix)
         || (/\b(quanto|quanta|quanti)\b/.test(prefix)
           && /\blung(?:o|a|hi|he)\b/.test(prefix)));
+    // Conversione dichiarata ovunque prima di b, anche dopo
+    // il primo tema («converti la mina in grammi e un dito»
+    // come «converti in grammi la mina e un dito»): il
+    // complemento sul primo tema governa la categoria allo
+    // stesso modo, mai scavalcato dalla coordinazione.
+    const convCtx = bmAssistantNorm(rawLower.slice(
+      clauseStartBefore(a.start), b.start));
     const conversionFrame = Object.entries(modernByCat).some(
-      ([cat, re]) => cat !== b.unit.cat && re.test(prefix));
+      ([cat, re]) => cat !== b.unit.cat && re.test(convCtx));
     return weightFrame || lengthFrame || conversionFrame;
   };
   const coordinatedPair = (a, b, mode) => {
