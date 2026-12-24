@@ -14300,10 +14300,10 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // (qualifiedMetric), mai un'unita' incidentale nella stessa frase
 // («nel racconto dello stadio c'e' il braccio nautico»: solo
 // braccio; «amavano il denaro e il dito biblico»: solo dito).
-const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misur(?:a|ano|ava|avano|e)|pes(?:a|ano|ava|avano)|monet[ae]|converti|conversione)\b/;
+const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misur(?:a|ano|ava|avano|e)|pes(?:a|ano|ava|avano)|monet[ae]|converti|conversione|lunghezz[ae])\b/;
 // Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
 // filtro schede e intento wantsMetrology, mai due copie da riallineare.
-const BM_METROLOGY_GENERIC_CORE_RE = /\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
+const BM_METROLOGY_GENERIC_CORE_RE = /\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura|lunghezz[ae])\b/;
 // Confronto esplicito dichiarato fra unita': unica fonte filtro/intento.
 const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|vs)\b/;
 // Zero puro in ogni forma («zero», «0 mila», «zero e zero», «zero
@@ -14462,14 +14462,26 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // trascina forma fragile di altra categoria; qualificatore,
   // predicato proprio e coda metrica pulita con contenuto
   // («lo stadio lungo», «la mina in grammi») restano dichiarati.
+  // Forma fragile, unica fonte: ambigua nuda o requireQty
+  // nuda in ogni categoria, allineata ovunque.
+  const isFragileHit = h => bmMetrologyAmbiguousBareHit(h, false)
+    || Boolean(h.unit && h.unit.requireQty
+      && !String(h.qtyRaw || "").trim());
   const categoryFrameVeto = (a, b, tail, last) => {
-    const fragile = bmMetrologyAmbiguousBareHit(b, false)
-      || (b.unit && b.unit.requireQty && !String(b.qtyRaw || "").trim());
+    const fragile = isFragileHit(b);
+    // Coda generica («oggi», «nella Bibbia», conversione
+    // dell'altra categoria) non revoca il veto: solo
+    // qualificatore della categoria di b («stadio lungo»,
+    // «mina in grammi», «cubito in metri») lo dichiara.
+    const tailDeclares = b === last && cleanMetricTail(tail, b)
+      && ((b.unit.cat === "length"
+          && !bmMetrologyAmbiguousBareHit(b, false)
+          && /^\s*lung(?:o|a|hi|he)\b/i.test(tail))
+        || Boolean(modernByCat[b.unit.cat]
+          && modernByCat[b.unit.cat].test(tail)));
     if (!fragile || !a.unit || !b.unit || a.unit.cat === b.unit.cat
       || qualifiedMetric(b) || metricPredicateAfter(b)
-      || (b === last
-        && bmAssistantNorm(tail).split(/\s+/).filter(Boolean).length
-        && cleanMetricTail(tail, b))) return false;
+      || tailDeclares) return false;
     const prefix = bmAssistantNorm(rawLower.slice(
       clauseStartBefore(a.start), a.start));
     const weightFrame = b.unit.cat !== "weight"
@@ -14510,8 +14522,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // bareRequireQtyIncidental: coda narrativa propria non
     // riceve il verbo condiviso («talento e la mina nella
     // parabola»); coda pulita o predicato proprio si'.
-    const fragile = bmMetrologyAmbiguousBareHit(b, false)
-      || (b.unit && b.unit.requireQty && !String(b.qtyRaw || "").trim());
+    const fragile = isFragileHit(b);
     // Veto di categoria prima di virgola nuda e congiunzione
     // allo stesso modo («quanto pesa la mina, un dito e la
     // libbra?» come «...e un dito?»).
@@ -14531,10 +14542,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     "^(?:" + metricVerbCoreSrc + "|misure|converti|conversione)$");
   const metricVerbBeforeRe = new RegExp(
     "^(?:quanto|quanta|quanti|" + metricVerbCoreSrc
-    + "|misure|valore|moneta|monete|converti|conversione)$");
+    + "|misure|valore|moneta|monete|converti|conversione|lunghezz[ae])$");
   const metricVerbRe = new RegExp("\\b(quanto|quanta|quanti|"
     + metricVerbCoreSrc
-    + "|misure|valore|moneta|monete|converti|conversione)\\b");
+    + "|misure|valore|moneta|monete|converti|conversione|lunghezz[ae])\\b");
   // Copula italiana, unica fonte per predicato dopo il soggetto:
   // singolare e plurale, presente, imperfetto e condizionale
   // («il dito e' / era lungo», «le dita sono / erano lunghe»,
@@ -14686,8 +14697,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
                 || longAdjRe.test(toks[i + 1] || "")
                 || copulaRe.test(toks[i + 1] || "")))
             || (copulaRe.test(w)
-              && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita|una|un|uno|la|il|lo)$/.test(toks[i + 1] || "")
-                || longAdjRe.test(toks[i + 1] || "")))));
+              && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita)$/.test(toks[i + 1] || "")
+                || (/^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(toks[i + 1] || "")
+                  && /^(misura|misure|moneta|monete|unita)$/.test(toks[i + 2] || ""))
+                || (longAdjRe.test(toks[i + 1] || "")
+                  && /^(quanto|quanta|quanti)$/.test(toks[i + 2] || ""))))));
           if (predicateSeg) break;
           if (!segClean(seg)) { narrativeInciso = true; break; }
         }
@@ -14809,12 +14823,21 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // su hit e coda pulita o predicato proprio per forma
     // fragile: narrativa o categoria estranea restano fuori.
     const clauseEnd = clauseEndAfter(hit.start);
-    const tail = rawLower.slice(hit.end,
+    // Coda misurata dalla fine dell'ultimo anello coordinato,
+    // non da hit intermedio («mina, un dito, la libbra e il
+    // denaro?»: libbra non cade per la coda «e il denaro?»).
+    const sorted = list.filter(h => Number.isInteger(h.start)
+      && h.start >= clauseStart && h.start < clauseEnd)
+      .sort((x, y) => x.start - y.start);
+    let hi = sorted.indexOf(hit);
+    if (hi < 0) return false;
+    while (hi < sorted.length - 1 && coordBetween(
+      String(raw).slice(sorted[hi].end, sorted[hi + 1].start))) hi++;
+    const last = sorted[hi];
+    const tail = rawLower.slice(last.end,
       clauseEnd === Infinity ? undefined : clauseEnd);
-    const fragile = bmMetrologyAmbiguousBareHit(hit, false)
-      || (hit.unit && hit.unit.requireQty
-        && !String(hit.qtyRaw || "").trim());
-    if (fragile && !cleanMetricTail(tail, hit)
+    const fragile = isFragileHit(hit);
+    if (fragile && !cleanMetricTail(tail, last)
       && !metricPredicateAfter(hit)) return false;
     let cur = hit;
     while (true) {
@@ -14823,7 +14846,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         return false;
       }
       if (metricVerbBefore(before)) {
-        return !categoryFrameVeto(before, hit, tail, hit);
+        return !categoryFrameVeto(before, hit, tail, last);
       }
       cur = before;
     }
