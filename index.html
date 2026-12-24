@@ -14553,7 +14553,17 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // moderno posposto («cubito e metro a confronto nello
     // stadio»: poli cubito e metro, stadio incidentale).
     const adjacentPair = ents => {
-      for (let i = 0; i + 1 < ents.length; i++) {
+      // Recupero coppia stessa unita' solo se l'ultimo elemento
+      // che slice(-2) sceglierebbe e' forma ambigua nuda in coda
+      // («tra mina e 10 mine e la canna che differenza c'e'?»):
+      // coppia ripetuta iniziale non ruba i poli posposti veri
+      // («un dito e un dito, e il cubito e il palmo a confronto»).
+      // Scansione dal fondo: coppia adiacente piu' vicina
+      // all'operatore, non la prima della frase.
+      const last = ents[ents.length - 1];
+      if (!last || !last.hit
+        || !bmMetrologyAmbiguousBareHit(last.hit, false)) return null;
+      for (let i = ents.length - 2; i >= 0; i--) {
         if (ents[i].hit && ents[i].unitId === ents[i + 1].unitId) {
           return [ents[i], ents[i + 1]];
         }
@@ -14579,8 +14589,26 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         : beforePair();
     }
     if (kind === "prefix") {
+      // Posposto con contesto dopo l'operatore («mina e denaro a
+      // confronto nello stadio», «tra mina e denaro che
+      // differenza c'e' nello stadio?»): senza preposizione
+      // comparativa fra operatore e prima unita' seguente, i
+      // poli restano la coppia biblica prima dell'operatore
+      // (biblicalPair, stessa unita' inclusa) e il locativo e'
+      // incidentale, mai secondo polo. Con comparativa vera
+      // («a confronto col talento», «differenza tra cubito e
+      // palmo») i poli sono dopo l'operatore, come prima.
+      const afterGap = after.length
+        ? rawLower.slice(opAt + opLen, after[0].start) : "";
+      // Gap vuoto: unita' oggetto diretto dell'operatore
+      // («mina e denaro, confronta cubito e palmo»), polo vero.
+      const afterComparative = after.length
+        && (!afterGap.trim()
+          || /\b(?:con|col|collo|colla|tra|fra|a|al|allo|alla|rispetto)\b/
+            .test(afterGap));
       if (after.length >= 2) {
-        return beforeBiblical.length >= 2 && conjunctionThird
+        return beforeBiblical.length >= 2
+          && (conjunctionThird || !afterComparative)
           ? biblicalPair() : after.slice(0, 2);
       }
       if (after.length === 1) {
@@ -14589,7 +14617,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           && before.slice(-2).some(e => e.hit)) return before.slice(-2);
         if (beforeBiblical.length >= 2) {
           if (after[0].modern) return [...biblicalPair(), after[0]];
-          if (conjunctionThird) return beforeBiblical.slice(-2);
+          if (conjunctionThird || !afterComparative) return biblicalPair();
         }
         return before.length ? [before[before.length - 1], after[0]] : after;
       }
@@ -14668,6 +14696,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       { start: start + modernM.index,
         end: start + modernM.index + modernM[0].length },
       clauseWords)) return true;
+    // Due poli biblici stessa categoria verso moderno in seconda
+    // clausola («e il cubito e il palmo rispetto al metro?»):
+    // articoli portano il gap del primo polo a 5-6 parole, ma
+    // il polo adiacente al moderno e' legato con rispetto e i
+    // due poli sono consecutivi in congiunzione: primo polo
+    // vero come in clausola primaria, mai incidentale lontano.
+    if (modernM && !directOp) {
+      const modernEnt = { start: start + modernM.index,
+        end: start + modernM.index + modernM[0].length };
+      const hitIdx = clauseHits.indexOf(hit);
+      const next = clauseHits[hitIdx + 1];
+      if (next && next.unit.cat === hit.unit.cat
+        && next.start < modernEnt.start
+        && /^\s*,?\s*(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?$/i
+          .test(String(raw || "").slice(hit.end, next.start))
+        && modernHitRispettoOk(next, modernEnt, clauseWords)) return true;
+    }
     // Coppia biblica valida, unica fonte per polo governato e
     // per la terza unita' dopo il confronto: stessa unita' solo
     // non ambigua ai due poli, governata o in clausola breve;
@@ -14677,11 +14722,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       ? !bmMetrologyAmbiguousBareHit(a, false)
         || !bmMetrologyAmbiguousBareHit(b, false)
         || strongGoverns(a) || strongGoverns(b)
-        || clauseNorm.split(/\s+/).filter(w => w
+        // Conteggio fino alla fine del secondo polo, soglia
+        // fissa: terza unita' con articolo dopo la coppia
+        // («un dito vs un dito e il denaro») non spegne la
+        // coppia breve; idioma lungo resta oltre soglia.
+        || bmAssistantNorm(rawLower.slice(start,
+            Math.max(a.end, b.end))).split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !sameUnitStopRe.test(w)).length
-          <= 4 + clauseHits.filter(h => h.unitId !== a.unitId
-            && !bmMetrologyAmbiguousBareHit(h, false)).length
+          && !sameUnitStopRe.test(w)).length <= 4
       : (!bmMetrologyAmbiguousBareHit(a, false)
           && !bmMetrologyAmbiguousBareHit(b, false))
         || (a.unit && b.unit && a.unit.cat === b.unit.cat));
@@ -14759,8 +14807,20 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // Moderno governato: polo vero solo stessa categoria e con
       // legame sintattico fra i poli (e/o/con/vs/rispetto), mai
       // moderno e unita' incidentale lontana nella stessa frase
-      // («rispetto al metro lontano dallo stadio»).
-      return modernPairLinked(hit, modernGoverned)
+      // («rispetto al metro lontano dallo stadio»). Due poli
+      // governati stessa categoria del moderno («e il cubito e
+      // il palmo vs il metro?», «e cubito e palmo a confronto
+      // con il metro?»): articoli allungano il gap del primo
+      // polo oltre 4 parole, ma il polo adiacente e' legato al
+      // moderno e i governati sono i poli sintattici: entrambi
+      // veri come in clausola primaria. Polo incompatibile
+      // («mina e palmo vs centimetro») resta fuori per categoria.
+      return (modernPairLinked(hit, modernGoverned)
+        || (governed.length >= 2
+          && modernGoverned.cat === hit.unit.cat
+          && governed.some(g => g !== hit
+            && g.unit.cat === modernGoverned.cat
+            && modernPairLinked(g, modernGoverned))))
         && (modernGoverned.cat === hit.unit.cat || strongGoverns(hit));
     }
     return governed.some(partnerOk);
@@ -14905,11 +14965,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     && (!sameUnitHits.every(h => bmMetrologyAmbiguousBareHit(h, false))
       || sameUnitHits.some(strongGoverns)
       || (wordsBetween(sameUnitHits[0], sameUnitHits[1]) <= 2
-        && opClauseNorm.split(/\s+/).filter(w => w
+        // Conteggio fino alla fine del secondo polo, soglia
+        // fissa senza bonus terza unita': «un dito vs un dito e
+        // il denaro» conta 4, «non muove un dito rispetto al
+        // dito per il talento» resta oltre soglia.
+        && bmAssistantNorm(rawLower.slice(operatorClauseStart,
+            sameUnitHits[1].end)).split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !sameUnitStopRe.test(w)).length
-          <= 4 + list.filter(h => inOperatorClause(h)
-            && h.unitId !== poleIds[0] && !bmMetrologyAmbiguousBareHit(h, false)).length));
+          && !sameUnitStopRe.test(w)).length <= 4));
   const sameUnitCompare = (directCompare || /\brispetto\b/.test(normText))
     && sameUnitClose;
   const explicitCompare = (directCompare
