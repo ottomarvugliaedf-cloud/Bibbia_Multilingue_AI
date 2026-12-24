@@ -14354,7 +14354,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // eliso (quest', quell'), ogni/ciascuno/qualche. Mai locativo
   // (nell', sull').
   const determinantSrc = "(?:(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|"
-    + "questi|queste|quel|quello|quella|quelli|quelle|ogni|"
+    + "questi|queste|quel|quello|quella|quelli|quelle|quei|ogni|"
     + "ciascun[oa]?|qualche)\\s+|(?:l|un|quest|quell)['‘’ʼ]\\s*)";
   // Testa pulita di clausola, unica fonte per coordinazione e
   // predicato dopo il soggetto: ripresa discorsiva opzionale e
@@ -14647,6 +14647,26 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     /^(?:pes(?:a|ano|ava|avano)|moneta|monete|valore)$/;
   const abstractPesNounRe =
     /^(cuore|cuori|coscienza|coscienze|anima|anime|spirito|mente)$/;
+  // Guardia «quanto fa», unica fonte per governo prima del
+  // tema e predicato dopo il soggetto: governa solo senza
+  // complemento, con conversione moderna, qualificatore di
+  // quantita' («circa», «all'incirca», «in totale», «oggi»)
+  // o, prima del tema, determinante completo subito dopo
+  // («quanto fa quella mina / quel denaro / quest'asse /
+  // ogni mina?»); complemento di contenuto mai («quanto fa
+  // male / paura / bene»). Applicata per-indice sul quanto
+  // valutato: un «quanto fa male» precedente non spegne un
+  // secondo verbo metrico vero nella stessa frase («quanto
+  // fa male l'avidita', e quanto vale la mina?»).
+  const quantoFaOk = (n2, n3, allowDet) => !n2
+    || modernUnitRe.test(n2)
+    || /^(circa|incirca|esattamente|approssimativamente|complessivamente|oggi|ora|adesso|piu)$/.test(n2)
+    || (n2 === "all" && n3 === "incirca")
+    || ((n2 === "in" || n2 === "a")
+      && (modernUnitRe.test(n3 || "")
+        || /^(totale|tutto)$/.test(n3 || "")))
+    || (allowDet
+      && /^(il|lo|la|i|gli|le|un|uno|una|l|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|quei|quest|quell|ogni|ciascuno|ciascuna|ciascun|qualche)$/.test(n2));
   // Governo del verbo metrico prima del tema, unica fonte per
   // verbo condiviso e cornice governante: finestra breve storica
   // oppure complemento di conversione/tempo fra verbo e tema
@@ -14658,23 +14678,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // interposto («quanto vale la fede in euro e il denaro»,
   // «quanto e' lungo il viaggio e lo stadio») rompe il governo.
   const governingBeforeWords = words => {
-    // «Quanto fa» con complemento di contenuto non governa il
-    // tema seguente («quanto fa male un dito?»), come nel
-    // predicato dopo il soggetto: governa solo senza
-    // complemento, con conversione, qualificatore di
-    // quantita' o soggetto subito dopo («quanto fa la mina?»,
-    // «quanto fa in grammi / circa la mina?»).
-    for (let i = 0; i + 1 < words.length; i++) {
-      if (!/^(quanto|quanta|quanti)$/.test(words[i])
-        || !/^(fa|fanno)$/.test(words[i + 1])) continue;
-      const n = words[i + 2] || "";
-      if (n && !modernUnitRe.test(n)
-        && !/^(circa|esattamente|approssimativamente|complessivamente|oggi|ora|adesso|piu|il|lo|la|i|gli|le|un|uno|una|l|questo|questa|questi|queste)$/.test(n)
-        && !((n === "in" || n === "a")
-          && (modernUnitRe.test(words[i + 3] || "")
-            || /^(totale|tutto)$/.test(words[i + 3] || "")))) return false;
+    // Finestra breve storica, con guardia «quanto fa»
+    // per-indice (quantoFaOk): quel quanto non governa con
+    // complemento di contenuto, gli altri verbi restano.
+    for (let i = Math.max(0, words.length - 3);
+      i < words.length; i++) {
+      if (!metricVerbBeforeRe.test(words[i])) continue;
+      if (/^(quanto|quanta|quanti)$/.test(words[i])
+        && /^(fa|fanno)$/.test(words[i + 1] || "")
+        && !quantoFaOk(words[i + 2] || "", words[i + 3] || "",
+          true)) continue;
+      return true;
     }
-    if (words.slice(-3).some(w => metricVerbBeforeRe.test(w))) return true;
     // Congiunzione eufonica e avversativa fra verbo e tema
     // ellittico («ed in grammi la mina», «ma la libbra»)
     // allineate a linkOnlyRe: il bleed narrativo oltre il
@@ -14686,7 +14701,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // di governo come determinante e conversione, mai contenuto
     // («misura della fede e lo stadio» resta fuori).
     const functionWord = w => copulaRe.test(w)
-      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|ed|ma|mentre|invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
+      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|quei|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|ed|ma|mentre|invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
     const tailOk = tail => {
       for (let i = 0; i < tail.length; i++) {
         // Verbo metrico o «fa/fanno» fra unita' moderna e tema
@@ -14722,6 +14737,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && modernUnitRe.test(words[i + 1] || "")
         && tailOk(words.slice(i + 2))) return true;
       if (metricVerbBeforeRe.test(words[i])
+        && !(/^(quanto|quanta|quanti)$/.test(words[i])
+          && /^(fa|fanno)$/.test(words[i + 1] || "")
+          && !quantoFaOk(words[i + 2] || "", words[i + 3] || "",
+            true))
         && tailOk(words.slice(i + 1))) return true;
       if (longAdjRe.test(words[i])
         && words.slice(0, i).some(w => /^(quanto|quanta|quanti)$/.test(w))
@@ -14833,11 +14852,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           return { kind: modernCatOf(n1) };
         }
         if (verb(n1) || longAdjRe.test(n1)
-          || (faRe.test(n1) && (!n2 || modernUnitRe.test(n2)
-            || /^(circa|esattamente|approssimativamente|complessivamente|oggi|ora|adesso|piu)$/.test(n2)
-            || ((n2 === "in" || n2 === "a")
-              && (modernUnitRe.test(words[i + 3] || "")
-                || /^(totale|tutto)$/.test(words[i + 3] || "")))))) {
+          || (faRe.test(n1)
+            && quantoFaOk(n2, words[i + 3] || "", false))) {
           return { kind: kindOf(n1) };
         }
         if (copulaRe.test(n1) && longAdjRe.test(n2)) {
