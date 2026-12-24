@@ -14317,6 +14317,7 @@ const BM_METROLOGY_CALENDAR_FRAME_SRC =
 const BM_METROLOGY_GENERIC_CORE_RE = new RegExp(
   "\\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|"
   + "valgono|quanto vale|vale|valore|converti|conversione|"
+  + "corrispond(?:e|ono|eva|evano)|equival(?:e|gono|eva|evano)|"
   + BM_METROLOGY_CALENDAR_FRAME_SRC + "|unita di misura)\\b");
 // Confronto esplicito dichiarato fra unita': unica fonte filtro/intento.
 const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|vs)\b/;
@@ -14396,7 +14397,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const modernWordsByCat = {
     length: ["chilometro", "chilometri", "metro", "metri",
       "centimetro", "centimetri", "millimetro", "millimetri"],
-    weight: ["euro", "chilogrammo", "chilogrammi", "grammo", "grammi"],
+    weight: ["euro", "chilogrammo", "chilogrammi", "chilo", "chili",
+      "grammo", "grammi"],
     volume: ["litro", "litri"]
   };
   // Categoria di un'unita' moderna, unica fonte per ogni
@@ -14622,7 +14624,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // governante («racconto lungo» non e' domanda): singolare e
   // plurale, presente e imperfetto, stessa lista ovunque.
   const metricVerbCoreSrc = "misura|misurano|misurava|misuravano|"
-    + "vale|valeva|valevano|valgono|pesa|pesano|pesava|pesavano";
+    + "vale|valeva|valevano|valgono|pesa|pesano|pesava|pesavano|"
+    + "corrisponde|corrispondono|corrispondeva|corrispondevano|"
+    + "equivale|equivalgono|equivaleva|equivalevano";
   const metricVerbWordRe = new RegExp(
     "^(?:" + metricVerbCoreSrc + "|misure|converti|conversione)$");
   const metricVerbBeforeRe = new RegExp(
@@ -14633,6 +14637,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // («il dito e' / era lungo», «le dita sono / erano lunghe»,
   // «quanto sono lunghi?» come «quanto e' lungo?»).
   const copulaRe = /^(e|sono|era|erano|sarebbe|sarebbero)$/;
+  // Categoria del predicato e oggetto interiore figurato,
+  // uniche fonti per grammatica predicativa, ellissi e
+  // «pesava sul cuore»: mai copie da riallineare.
+  const weightKindRe =
+    /^(?:pes(?:a|ano|ava|avano)|moneta|monete|valore)$/;
+  const abstractPesNounRe =
+    /^(cuore|cuori|coscienza|coscienze|anima|anime|spirito|mente)$/;
   // Governo del verbo metrico prima del tema, unica fonte per
   // verbo condiviso e cornice governante: finestra breve storica
   // oppure complemento di conversione/tempo fra verbo e tema
@@ -14659,6 +14670,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|ed|ma|mentre|invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
     const tailOk = tail => {
       for (let i = 0; i < tail.length; i++) {
+        // Verbo metrico o «fa/fanno» fra unita' moderna e tema
+        // («quanti metri corrisponde / e' / fa lo stadio?»,
+        // «quanti chili pesa la mina?»): parola di governo
+        // come copula e determinante, mai contenuto.
+        if (metricVerbWordRe.test(tail[i])
+          || /^(fa|fanno)$/.test(tail[i])) continue;
         if ((tail[i] === "in" || tail[i] === "a")
           && modernUnitRe.test(tail[i + 1] || "")) { i++; continue; }
         if ((tail[i] === "in" || tail[i] === "nella" || tail[i] === "nel"
@@ -14669,6 +14686,22 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       return true;
     };
     for (let i = words.length - 1; i >= 0; i--) {
+      // Domanda quotidiana «quanti metri e' / fa /
+      // corrisponde lo stadio?», «a quanti grammi
+      // corrisponde la mina?», «quanti chili pesa la mina?»:
+      // quanto + unita' moderna governa il tema seguente
+      // come quanto + verbo, in ogni categoria.
+      if (/^(quanto|quanta|quanti)$/.test(words[i])
+        && modernUnitRe.test(words[i + 1] || "")
+        && tailOk(words.slice(i + 2))) return true;
+      // Conversione in testa senza verbo («in grammi la
+      // mina?», «in chili la mina?», «a quanti...» sopra):
+      // complemento moderno governa il tema seguente.
+      if ((words[i] === "in" || words[i] === "a")
+        && words.slice(0, i).every(w =>
+          /^(ora|allora|invece|poi|dunque|anche)$/.test(w))
+        && modernUnitRe.test(words[i + 1] || "")
+        && tailOk(words.slice(i + 2))) return true;
       if (metricVerbBeforeRe.test(words[i])
         && tailOk(words.slice(i + 1))) return true;
       if (longAdjRe.test(words[i])
@@ -14714,23 +14747,94 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     || modernUnitRe.test(w);
   const segClean = seg => bmAssistantNorm(seg)
     .split(/\s+/).filter(Boolean).every(segWordClean);
-  const hasOwnPredicate = seg => {
-    const toks = bmAssistantNorm(seg).split(/\s+/).filter(Boolean);
-    return toks.some((w, i) =>
-      toks.slice(0, i).every(segWordClean)
-      && (metricVerbWordRe.test(w) || /^(moneta|monete)$/.test(w)
-      || (/^(quanto|quanta|quanti)$/.test(w)
-        && (metricVerbWordRe.test(toks[i + 1] || "")
-          || longAdjRe.test(toks[i + 1] || "")
-          || (copulaRe.test(toks[i + 1] || "")
-            && longAdjRe.test(toks[i + 2] || ""))))
-      || (copulaRe.test(w)
-        && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita)$/.test(toks[i + 1] || "")
-          || (/^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(toks[i + 1] || "")
-            && /^(misura|misure|moneta|monete|unita)$/.test(toks[i + 2] || ""))
-          || (longAdjRe.test(toks[i + 1] || "")
-            && /^(quanto|quanta|quanti)$/.test(toks[i + 2] || ""))))));
+  // Grammatica del predicato metrico, unica fonte per
+  // predicato a testa di segmento (inciso/doppia
+  // proposizione), categoria del predicato e predicato dopo
+  // il soggetto: verbo o moneta in testa, quanto + verbo /
+  // lungo / copula+lungo, quanto + unita' moderna + copula /
+  // verbo / fa («lo stadio quanti metri e'?», «il bat quanti
+  // litri fa?», «la mina quanti chili pesa?»), copula +
+  // qualificatore / nome metrico / lungo+quanto, conversione
+  // in testa («la mina in chili», «lo stadio in metri») e
+  // «fa» solo con quanto+moderno o moderno («il bat fa
+  // quanti litri?»), mai «fa paura». «Vale / corrisponde /
+  // equivale» neutri: categoria solo da conversione o
+  // soggetto coordinato chiaro. Restituisce {kind, convCat}
+  // o null; kind null = predicato neutro dichiarato.
+  const matchMetricPredicate = (words, opts) => {
+    const o = opts || {};
+    const verb = w => metricVerbWordRe.test(w || "");
+    const quantoRe = /^(quanto|quanta|quanti)$/;
+    const faRe = /^(fa|fanno)$/;
+    const kindOf = w => weightKindRe.test(w || "") ? "weight"
+      : /^(?:val(?:e|eva|evano|gono)|corrispond(?:e|ono|eva|evano)|equival(?:e|gono|eva|evano)|fa|fanno)$/.test(w || "") ? "vale"
+      : longAdjRe.test(w || "")
+        || /^lunghezz[ae]$/.test(w || "") ? "length" : null;
+    const limit = o.headOnly ? words.length
+      : Math.min(words.length, 4);
+    for (let i = 0; i < limit; i++) {
+      if (o.headOnly && !words.slice(0, i).every(segWordClean)) break;
+      const w = words[i] || "";
+      if (i === 0 || o.headOnly) {
+        if ((verb(w) && !(o.figurativePes && i === 0))
+          || /^(moneta|monete)$/.test(w)) {
+          return { kind: kindOf(w), convCat: null };
+        }
+        if (faRe.test(w) && (modernUnitRe.test(words[i + 1] || "")
+          || (quantoRe.test(words[i + 1] || "")
+            && modernUnitRe.test(words[i + 2] || "")))) {
+          const convCat = modernCatOf(modernUnitRe.test(words[i + 1] || "")
+            ? words[i + 1] : words[i + 2]);
+          return { kind: convCat, convCat };
+        }
+        if ((w === "in" || w === "a")
+          && modernUnitRe.test(words[i + 1] || "")) {
+          const convCat = modernCatOf(words[i + 1]);
+          return { kind: convCat, convCat };
+        }
+      }
+      if (quantoRe.test(w)
+        && !words.slice(0, i).some(x => /^(ma|pero|tuttavia)$/.test(x))) {
+        const n1 = words[i + 1] || "", n2 = words[i + 2] || "";
+        if (modernUnitRe.test(n1)
+          && (!n2 || copulaRe.test(n2) || verb(n2) || faRe.test(n2))) {
+          const convCat = modernCatOf(n1);
+          return { kind: convCat, convCat };
+        }
+        if (verb(n1) || faRe.test(n1) || longAdjRe.test(n1)) {
+          return { kind: kindOf(n1), convCat: null };
+        }
+        if (copulaRe.test(n1) && longAdjRe.test(n2)) {
+          return { kind: "length", convCat: null };
+        }
+      }
+      if (copulaRe.test(w)) {
+        const rest = words.slice(i + 1, i + 5);
+        if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) {
+          return { kind: null, convCat: null };
+        }
+        if ((rest[0] === "in" || rest[0] === "a")
+          && modernUnitRe.test(rest[1] || "")) {
+          const convCat = modernCatOf(rest[1]);
+          return { kind: convCat, convCat };
+        }
+        const noun = rest.findIndex(x =>
+          /^(misura|misure|moneta|monete|unita)$/.test(x));
+        if (noun >= 0 && noun <= 1
+          && rest.slice(0, noun).every(x =>
+            /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(x))) {
+          return { kind: kindOf(rest[noun]), convCat: null };
+        }
+        if (longAdjRe.test(rest[0] || "") && quantoRe.test(rest[1] || "")) {
+          return { kind: "length", convCat: null };
+        }
+      }
+    }
+    return null;
   };
+  const hasOwnPredicate = seg => Boolean(matchMetricPredicate(
+    bmAssistantNorm(seg).split(/\s+/).filter(Boolean),
+    { headOnly: true }));
   // Segmento governante dopo il riscontro precedente, unica
   // fonte per verbo prima e cornice governante: il predicato
   // del soggetto precedente non travalica virgola o
@@ -14829,8 +14933,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && isFragileHit(hit)) return rest;
     if (bmMetrologyAmbiguousBareHit(hit, false) && prev.unit && hit.unit
       && prev.unit.cat !== hit.unit.cat) return rest;
-    const kind = beforeWords.some(w =>
-        /^(?:pes(?:a|ano|ava|avano)|moneta|monete|valore)$/.test(w))
+    const kind = beforeWords.some(w => weightKindRe.test(w))
       ? "weight"
       : beforeWords.some(w => longAdjRe.test(w)
           || /^lunghezz[ae]$/.test(w)) ? "length" : null;
@@ -14865,45 +14968,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // («dito biblico: quanto pesa?») restano dichiarati. Il
     // primo costrutto metrico decide la categoria: un secondo
     // predicato lontano non vetoa il primo neutro.
-    const verb = w => metricVerbWordRe.test(w || "");
     const predicateKind = words => {
-      // «Vale» e' neutro («a quanto corrisponde?») su ogni
-      // categoria («lo stadio / il cor quanto vale?»): la
-      // categoria la dichiara solo il contesto, conversione
-      // moderna nelle parole o soggetto coordinato chiaro di
-      // altra categoria per forma ambigua («la mina e un
-      // dito: quanto valgono?» solo mina). Peso/valuta
-      // intrinseci restano pes* e moneta/valore.
-      const kindOf = w => /^(?:pes(?:a|ano|ava|avano)|moneta|monete|valore)$/.test(w || "")
-        ? "weight" : /^val(?:e|eva|evano|gono)$/.test(w || "") ? "vale"
-        : longAdjRe.test(w || "")
-          || /^lunghezz[ae]$/.test(w || "") ? "length" : null;
-      if (verb(words[0]) || /^(moneta|monete)$/.test(words[0] || "")) {
-        return kindOf(words[0]);
-      }
-      for (let i = 0; i < Math.min(words.length, 4); i++) {
-        if (/^(quanto|quanta|quanti)$/.test(words[i])
-          && !words.slice(0, i).some(w => /^(ma|pero|tuttavia)$/.test(w))
-          && (verb(words[i + 1]) || longAdjRe.test(words[i + 1] || "")
-            || (copulaRe.test(words[i + 1] || "")
-              && longAdjRe.test(words[i + 2] || "")))) {
-          return kindOf(words[i + 1]) || kindOf(words[i + 2]);
-        }
-        if (copulaRe.test(words[i])) {
-          const rest = words.slice(i + 1, i + 5);
-          if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) return null;
-          const noun = rest.findIndex(w =>
-            /^(misura|misure|moneta|monete|unita)$/.test(w));
-          if (noun >= 0 && noun <= 1
-            && rest.slice(0, noun).every(w =>
-              /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(w))) {
-            return kindOf(rest[noun]);
-          }
-          if (longAdjRe.test(rest[0] || "")
-            && /^(quanto|quanta|quanti)$/.test(rest[1] || "")) return "length";
-        }
-      }
-      return null;
+      const m = matchMetricPredicate(words);
+      return m ? m.kind : null;
     };
     const predicateCategoryVeto = words => {
       if (ignoreCategoryVeto || !hit.unit || !isFragileHit(hit)
@@ -15144,7 +15211,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // resta dichiarazione di peso («mina pesava molto nel
     // racconto di Luca rispetto...»). «Su» grava sempre.
     const pesAbstract = words.slice(pesIdx + 1, pesIdx + 4)
-      .some(w => /^(cuore|cuori|coscienza|coscienze|anima|anime|spirito|mente)$/.test(w));
+      .some(w => abstractPesNounRe.test(w));
     // Preposizione elisa rimossa dalla normalizzazione
     // («nell'anima», «sull'anima»): oggetto interiore diretto
     // dopo il verbo/avverbio e' figurato allo stesso modo.
@@ -15152,40 +15219,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && ((figurativePrepRe.test(pesPrep)
         && (pesIdx === 1 || /^(su|sul|sullo|sulla|sui|sugli|sulle|sull)$/.test(pesPrep)
           || pesAbstract))
-        || /^(cuore|cuori|coscienza|coscienze|anima|anime|spirito|mente)$/.test(pesPrep))
+        || abstractPesNounRe.test(pesPrep))
       && !words.some((w, i) => (w === "in" || w === "a")
         && modernUnitRe.test(words[i + 1] || ""));
-    if ((verb(words[0]) && !figurativePes)
-      || /^(moneta|monete)$/.test(words[0] || "")) {
+    if (matchMetricPredicate(words, { figurativePes })) {
       return !predicateCategoryVeto(words);
-    }
-    for (let i = 0; i < Math.min(words.length, 4); i++) {
-      // «Quanto» lontano o dopo avversativa/due punti e' una
-      // nuova clausola, non predicato del soggetto («il denaro
-      // non compra la fede: quanto valeva un talento?», «non
-      // muove il dito, ma quanto misura il dito?»).
-      if (/^(quanto|quanta|quanti)$/.test(words[i])
-        && !words.slice(0, i).some(w => /^(ma|pero|tuttavia)$/.test(w))
-        && (verb(words[i + 1]) || longAdjRe.test(words[i + 1] || "")
-          || (copulaRe.test(words[i + 1] || "")
-            && longAdjRe.test(words[i + 2] || "")))) {
-        return !predicateCategoryVeto(words);
-      }
-      if (copulaRe.test(words[i])) {
-        const rest = words.slice(i + 1, i + 5);
-        if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) {
-          return !predicateCategoryVeto(words);
-        }
-        const noun = rest.findIndex(w => /^(misura|misure|moneta|monete|unita)$/.test(w));
-        if (noun >= 0 && noun <= 1
-          && rest.slice(0, noun).every(w => /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(w))) {
-          return !predicateCategoryVeto(words);
-        }
-        if (longAdjRe.test(rest[0] || "")
-          && /^(quanto|quanta|quanti)$/.test(rest[1] || "")) {
-          return !predicateCategoryVeto(words);
-        }
-      }
     }
     return false;
   };
