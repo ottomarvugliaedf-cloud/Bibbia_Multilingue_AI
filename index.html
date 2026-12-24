@@ -13880,9 +13880,14 @@ function parseItalianBibleQuantity(rawQtyStr) {
       : (whole + frac) * scale) + (mixedFracM[5] ? 0.5 : 0);
     return val > 0 ? val : 1;
   }
-  const fracM = s.match(/^(\d+)\s*\/\s*(\d+)(?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
-  if (fracM) return Number(fracM[1]) > 0 && Number(fracM[2]) > 0
-    ? Number(fracM[1]) / Number(fracM[2]) + (fracM[3] ? 0.5 : 0) : 1;
+  const fracM = s.match(/^(\d+)\s*\/\s*(\d+)(?:\s*(mila|milion[ei]))?(?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
+  // «0/2 e mezzo» vale il mezzo dichiarato, mai sentinella 1;
+  // scala sulla frazione, mezzo finale sempre mezza unita'
+  // («1/2 mila e mezzo» = 500,5, «0/2 mila e mezzo» = 0,5).
+  if (fracM) return Number(fracM[2]) > 0 && (Number(fracM[1]) > 0 || fracM[4])
+    ? Number(fracM[1]) / Number(fracM[2])
+      * (fracM[3] === "mila" ? 1000 : fracM[3] ? 1000000 : 1)
+      + (fracM[4] ? 0.5 : 0) : 1;
   // Decimale parlato («zero virgola cinque», «uno virgola cinque»):
   // la coda e' la parte decimale, mai sommata all'intero.
   const virgolaM = s.match(/^(zero|uno|un|una|due|tre|quattro|cinque|sei|sette|otto|nove|\d+)\s+virgola\s+(.+?)(?:\s*(mila|milion[ei]))?(?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
@@ -13895,8 +13900,10 @@ function parseItalianBibleQuantity(rawQtyStr) {
     const tailDigits = tailParts.join("");
     if (tailDigits && tailParts.every(Boolean)) {
       const vScale = virgolaM[3] === "mila" ? 1000 : virgolaM[3] ? 1000000 : 1;
+      // Mezzo finale e' mezza unita' anche dopo scala («uno
+      // virgola cinque mila e mezzo» = 1.500,5), mai mezza scala.
       const val = (intVal + Number(tailDigits) / Math.pow(10, tailDigits.length)) * vScale
-        + (virgolaM[4] ? vScale / 2 : 0);
+        + (virgolaM[4] ? 0.5 : 0);
       return val > 0 ? val : 1;
     }
   }
@@ -14436,6 +14443,47 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     weight: /\b(euro|chilogrammo|chilogrammi|grammo|grammi)\b|\bsalario\s+(?:giornaliero|moderno|odierno|mensile|annuale|di\s+oggi)\b/,
     volume: /\b(litro|litri)\b/
   };
+  // Vero intervallo fra polo biblico e token moderno, in entrambi
+  // i versi e con poli multi-parola («un chilometro rispetto a
+  // uno stadio», «un braccio nautico rispetto a un metro»): mai
+  // includere le parole dei due poli stessi nella distanza.
+  const modernGapText = (hit, modernStart, modernEnd) => hit.end <= modernStart
+    ? rawLower.slice(hit.end, modernStart)
+    : rawLower.slice(modernEnd, hit.start);
+  // Token moderni nella clausola dell'operatore, ogni categoria:
+  // occupano il loro posto sintattico fra i poli governati, cosi'
+  // una terza unita' biblica incidentale non diventa polo solo
+  // perche' il moderno non e' nel catalogo biblico.
+  const modernEntitiesIn = (start, end) => {
+    const out = [];
+    Object.entries(modernByCat).forEach(([cat, re]) => {
+      const text = rawLower.slice(start, end === Infinity ? undefined : end);
+      for (const m of text.matchAll(new RegExp(re.source, "g"))) {
+        out.push({ modern: true, cat, unitId: "__modern_" + cat,
+          start: start + m.index, end: start + m.index + m[0].length });
+      }
+    });
+    return out.sort((a, b) => a.start - b.start)
+      .filter((e, i, arr) => i === 0 || e.start !== arr[i - 1].start);
+  };
+  // Cornice forte che governa davvero questa unita': verbo
+  // metrico vicino prima, lungo/biblico adiacente, biblico o
+  // nautico subito dopo. «Racconto lungo della mina» e' cornice
+  // narrativa incidentale, non domanda metrica sulla mina.
+  const strongGoverns = hit => {
+    if (!Number.isInteger(hit.start)) return false;
+    const clauseStart = clauseStartBefore(hit.start);
+    const prefix = bmAssistantNorm(rawLower.slice(clauseStart, hit.start))
+      .split(/\s+/).filter(Boolean);
+    const near = prefix.slice(-3), wider = prefix.slice(-4);
+    if (near.some(w => /^(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|valore|moneta|monete|converti|conversione|pesa|pesano|nautico)$/.test(w))) return true;
+    if (wider.some(w => /^(quanto|quanta|quanti)$/.test(w))
+      && near.some(w => /^(lungo|lunga)$/.test(w))) return true;
+    if (/^(lungo|lunga|biblico|biblica|biblici|bibliche)$/.test(prefix[prefix.length - 1] || "")) return true;
+    const after = bmAssistantNorm(rawLower.slice(hit.end, hit.end + 24))
+      .split(/\s+/).filter(Boolean)[0] || "";
+    return /^(biblico|biblica|biblici|bibliche|nautico)$/.test(after);
+  };
   // Unita' chiara con quantita' esplicita o chiesta con verbo
   // metrico: sopravvive anche in un'altra frase della stessa
   // domanda («differenza tra denaro e canna. E cinque talenti?»);
@@ -14472,27 +14520,26 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && (BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
         || BM_METROLOGY_GENERIC_CORE_RE.test(clauseNorm));
     // Cornice forte che governa davvero questa unita' («quanto
-    // vale la mina rispetto...») resta chiesta; parola forte
-    // incidentale altrove («racconto lungo... rispetto alla
-    // mina») non bypassa i vincoli del confronto.
-    const prefixWords = bmAssistantNorm(rawLower.slice(start, hit.start))
-      .split(/\s+/).filter(Boolean).slice(-4);
-    if (!ambiguous && prefixWords.some(w =>
-      BM_METROLOGY_STRONG_FRAME_RE.test(w)
-      || BM_METROLOGY_GENERIC_CORE_RE.test(w))) return true;
+    // vale la mina rispetto...», domanda metrica nella stessa
+    // clausola) resta chiesta; parola forte narrativa incidentale
+    // («racconto lungo della mina rispetto...») non bypassa i
+    // vincoli del confronto, in seconda clausola come in prima.
+    if (!ambiguous && strongGoverns(hit)) return true;
     const modernRe = modernByCat[hit.unit.cat];
     const modernM = modernRe ? clauseRaw.match(modernRe) : null;
-    if (modernM) {
-      if (directOp) return true;
-      const hitAt = hit.start - start, modernAt = start + modernM.index;
-      const between = clauseRaw.slice(Math.min(hitAt, modernM.index),
-        Math.max(hitAt, modernM.index));
-      if ((clauseStrong || clauseWords <= 9)
-        && between.split(/\s+/).filter(Boolean).length <= 4
-        && /\brispetto\b/.test(between)) return true;
+    if (modernM && !directOp) {
+      const between = modernGapText(hit, start + modernM.index,
+        start + modernM.index + modernM[0].length);
+      const gapWords = between.split(/\s+/).filter(Boolean).length;
+      // Moderno adiacente con rispetto fra i poli («nel racconto
+      // lungo di Luca cosa dice dello stadio rispetto al
+      // chilometro»): confronto dichiarato e ravvicinato, acceso
+      // anche in clausola lunga; lontano resta spento.
+      if ((strongGoverns(hit) || clauseWords <= 9 || gapWords <= 2)
+        && gapWords <= 4 && /\brispetto\b/.test(between)) return true;
     }
     const partnerOk = other => other !== hit && (other.unitId === hit.unitId
-      ? !ambiguous || clauseStrong
+      ? !ambiguous || strongGoverns(hit) || strongGoverns(other)
         || clauseNorm.split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
           && !/^(che|rispetto|tra|fra|c|e|a)$/.test(w)).length <= 4
@@ -14500,10 +14547,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         || (other.unit && hit.unit && other.unit.cat === hit.unit.cat));
     if (!directOp) {
       // Solo rispetto: coppia ravvicinata con rispetto fra i poli,
-      // come rispettoCompare nella clausola primaria.
-      if (!clauseStrong && clauseWords > 9) return false;
+      // come rispettoCompare nella clausola primaria; clausola
+      // lunga solo con cornice che governa davvero un polo.
       return clauseHits.some(other => {
         if (!partnerOk(other)) return false;
+        if (clauseWords > 9 && !strongGoverns(hit) && !strongGoverns(other)) return false;
         const first = hit.start < other.start ? hit : other;
         const second = first === hit ? other : hit;
         const between = String(raw || "").slice(first.end, second.start);
@@ -14512,51 +14560,92 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           && !/[.?!;\n]/.test(maskDots(between));
       });
     }
-    // Confronto diretto: poli governati dall'operatore. Infisso:
-    // ultimo prima e primo distinto dopo (o primi due dopo se
-    // operatore iniziale); prefisso: primi due distinti dopo, o
-    // ultimi due prima nel posposto. Stessa unita': due occorrenze
-    // governate. Terza unita' incidentale mai polo.
+    // Confronto diretto: poli governati dall'operatore, token
+    // moderno incluso nel suo posto sintattico («differenza tra
+    // il cubito e il metro nello stadio»: poli cubito e metro,
+    // stadio incidentale fuori). Infisso: ultimo prima e primo
+    // distinto dopo; prefisso: primi due distinti dopo, ultimi
+    // due distinti prima nel posposto. Stessa unita': due
+    // occorrenze governate solo se nessun distinto le segue.
     const opAt = start + directOp.index;
     const isInfix = /^(?:vs|in\s+confronto)$/.test(directOp[0]);
-    let governed = [];
+    const entities = clauseHits.map(h => ({ hit: h, unitId: h.unitId,
+        start: h.start, end: h.end }))
+      .concat(modernEntitiesIn(start, clauseEnd))
+      .sort((a, b) => a.start - b.start);
+    const distinct = ents => {
+      const seen = new Set(), out = [];
+      ents.forEach(e => {
+        if (!seen.has(e.unitId) && out.length < 2) { seen.add(e.unitId); out.push(e); }
+      });
+      if (out.length < 2) ents.forEach(e => {
+        if (out.length < 2 && !out.includes(e)) out.push(e);
+      });
+      return out;
+    };
+    const distinctLast = ents => distinct(ents.slice().reverse()).reverse();
+    let selected = [];
     if (isInfix) {
-      const before = clauseHits.filter(h => h.start < opAt);
-      const after = clauseHits.filter(h => h.start >= opAt + directOp[0].length);
+      const before = entities.filter(e => e.start < opAt);
+      const after = entities.filter(e => e.start >= opAt + directOp[0].length);
       if (before.length) {
-        governed = [before[before.length - 1]];
-        const second = after.find(h => h.unitId !== governed[0].unitId)
+        selected = [before[before.length - 1]];
+        const second = after.find(e => e.unitId !== selected[0].unitId)
           || after[0];
-        if (second) governed.push(second);
-      } else governed = after.slice(0, 2);
+        if (second) selected.push(second);
+      } else selected = distinct(after);
     } else {
-      const after = clauseHits.filter(h => h.start >= opAt + directOp[0].length);
-      const before = clauseHits.filter(h => h.start < opAt);
-      const distinct = hits => {
-        const seen = new Set(), out = [];
-        hits.forEach(h => {
-          if (seen.has(h.unitId) && out.length >= 2) return;
-          if (!seen.has(h.unitId) && out.length >= 2) return;
-          seen.add(h.unitId); out.push(h);
-        });
-        return out;
-      };
-      governed = distinct(after);
-      if (new Set(governed.map(h => h.unitId)).size < 2
-        && governed.length < 2) governed = distinct(before.slice(-4));
-      else if (governed.length === 1 && before.length) {
-        const nearest = before.filter(h => h.unitId !== governed[0].unitId).pop();
-        if (nearest) governed = [nearest, governed[0]];
+      const after = entities.filter(e => e.start >= opAt + directOp[0].length);
+      const before = entities.filter(e => e.start < opAt);
+      selected = distinct(after);
+      if (new Set(selected.map(e => e.unitId)).size < 2
+        && selected.length < 2) selected = distinctLast(before);
+      else if (selected.length === 1 && before.length) {
+        const nearest = before.filter(e => e.unitId !== selected[0].unitId).pop();
+        if (nearest) selected = [nearest, selected[0]];
       }
     }
-    return governed.includes(hit) && governed.some(partnerOk);
+    const governed = selected.filter(e => e.hit).map(e => e.hit);
+    const modernGoverned = selected.find(e => e.modern);
+    if (!governed.includes(hit)) return false;
+    if (modernGoverned) {
+      // Moderno governato: polo vero solo stessa categoria e con
+      // legame sintattico fra i poli (e/o/con/vs/rispetto), mai
+      // moderno e unita' incidentale lontana nella stessa frase
+      // («rispetto al metro lontano dallo stadio»).
+      const between = modernGapText(hit, modernGoverned.start, modernGoverned.end);
+      const linked = between.split(/\s+/).filter(Boolean).length <= 4
+        && (!between.trim() || /[,;]|\b(e|o|con|vs|rispetto|contro)\b|\bin\s+confronto\b/.test(between));
+      return linked && (modernGoverned.cat === hit.unit.cat || strongGoverns(hit));
+    }
+    return governed.some(partnerOk);
   };
   const clearSurvives = hit => isExplicitlyAsked(hit)
+    || (!bmMetrologyAmbiguousBareHit(hit, false) && strongGoverns(hit))
     || (isClearUnit(hit) && (inOperatorClause(hit)
       || (String(hit.qtyRaw || "").trim()
         && (!/^un[oa]?$/i.test(String(hit.qtyRaw || "").trim())
           || !hit.unit.requireQty))))
     || (!inOperatorClause(hit) && askedInOwnClause(hit));
+  // Terza unita' nella clausola esplicita: dichiarata da quantita',
+  // cornice governante o congiunzione/lista («cubito vs palmo e
+  // talento»); bare da catalogo in inciso locativo («stadio
+  // rispetto al chilometro nel cubito») resta incidentale.
+  const conjunctionDeclared = hit => inOperatorClause(hit)
+    && (/(?:^|[\s,;])(?:e|o)\s+(?:il|lo|la|i|gli|le|un|una)?\s*$/.test(rawLower.slice(operatorClauseStart, hit.start))
+      || /[,;]\s*$/.test(rawLower.slice(operatorClauseStart, hit.start)))
+    // Terza nuda dichiarata a fine elenco («cubito vs palmo e
+    // denaro»); con coda narrativa («e lo stadio del racconto»,
+    // «e il denaro nella Bibbia») resta incidentale, come prima.
+    && (rawLower.slice(hit.end, operatorClauseEnd === Infinity ? undefined : operatorClauseEnd)
+      .split(/\s+/).filter(Boolean).length <= 1
+      || /^\s*(?:e|o)\b/.test(rawLower.slice(hit.end,
+        operatorClauseEnd === Infinity ? undefined : operatorClauseEnd)));
+  const thirdDeclared = hit => !inOperatorClause(hit)
+    || poleIds.includes(hit.unitId)
+    || Boolean(String(hit.qtyRaw || "").trim()) || strongGoverns(hit)
+    || /(?:^|[\s,;])(?:e|o)\s+(?:il|lo|la|i|gli|le|un|una)?\s*$/.test(rawLower.slice(operatorClauseStart, hit.start))
+    || /[,;]\s*$/.test(rawLower.slice(operatorClauseStart, hit.start));
   if (infixCompare) {
     const infixStart = clauseStartBefore(infixMatch.index);
     const before = list.filter(h => Number.isInteger(h.start)
@@ -14602,6 +14691,64 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       }
     }
   }
+  // Poli governati anche nella clausola primaria quando un token
+  // moderno occupa un posto del confronto: terza unita' biblica
+  // incidentale («differenza tra il cubito e il metro nello
+  // stadio», «stadio rispetto al chilometro nel cubito») non
+  // diventa polo. Due poli biblici prima del moderno restano
+  // entrambi («cubito e palmo rispetto al metro»).
+  let modernGovernedPrimary = null;
+  if (chosenOperator) {
+    const entities = list.filter(h => Number.isInteger(h.start) && inOperatorClause(h))
+      .map(h => ({ hit: h, unitId: h.unitId, start: h.start, end: h.end }))
+      .concat(modernEntitiesIn(operatorClauseStart, operatorClauseEnd))
+      .sort((a, b) => a.start - b.start);
+    const distinctEnts = ents => {
+      const seen = new Set(), out = [];
+      ents.forEach(e => {
+        if (!seen.has(e.unitId) && out.length < 2) { seen.add(e.unitId); out.push(e); }
+      });
+      if (out.length < 2) ents.forEach(e => {
+        if (out.length < 2 && !out.includes(e)) out.push(e);
+      });
+      return out;
+    };
+    const opEnd = operatorIndex + chosenOperator.text.length;
+    const beforeEnts = entities.filter(e => e.start < operatorIndex);
+    const afterEnts = entities.filter(e => e.start >= opEnd);
+    let selectedEnts = [];
+    if (chosenOperator.kind === "infix") {
+      if (beforeEnts.length) {
+        selectedEnts = [beforeEnts[beforeEnts.length - 1]];
+        const second = afterEnts.find(e => e.unitId !== selectedEnts[0].unitId) || afterEnts[0];
+        if (second) selectedEnts.push(second);
+      } else selectedEnts = distinctEnts(afterEnts);
+    } else if (chosenOperator.kind === "prefix") {
+      selectedEnts = distinctEnts(afterEnts);
+      if (new Set(selectedEnts.map(e => e.unitId)).size < 2 && selectedEnts.length < 2) {
+        selectedEnts = distinctEnts(beforeEnts.slice().reverse()).reverse();
+      } else if (selectedEnts.length === 1 && beforeEnts.length) {
+        const nearest = beforeEnts.filter(e => e.unitId !== selectedEnts[0].unitId).pop();
+        if (nearest) selectedEnts = [nearest, selectedEnts[0]];
+      }
+    } else if (beforeEnts.length && afterEnts.length) {
+      const beforeBiblical = distinctEnts(beforeEnts.filter(e => e.hit));
+      if (!(beforeBiblical.length >= 2 && afterEnts[0].modern)) {
+        selectedEnts = [beforeEnts[beforeEnts.length - 1], afterEnts[0]];
+      }
+    } else {
+      selectedEnts = beforeEnts.length
+        ? distinctEnts(beforeEnts.slice().reverse()).reverse()
+        : distinctEnts(afterEnts);
+    }
+    const modernSel = selectedEnts.find(e => e.modern);
+    if (modernSel) {
+      modernGovernedPrimary = modernSel;
+      const biblicalIds = [...new Set(selectedEnts.filter(e => e.hit).map(e => e.unitId))];
+      poleIds.length = 0;
+      biblicalIds.forEach(id => poleIds.push(id));
+    }
+  }
   const comparePole = hit => {
     // Polo solo nella clausola dell'operatore: occorrenza narrativa
     // precedente con stesso unitId («ho letto della mina. La mina
@@ -14624,9 +14771,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // canna» come «differenza tra cubito e canna»).
   let rispettoPoleIds = [];
   const rispettoCompare = /\brispetto\b/.test(normText)
-    && (strongFrame || normText.split(/\s+/).filter(Boolean).length <= 9)
+    && (list.some(strongGoverns) || normText.split(/\s+/).filter(Boolean).length <= 9)
     && list.some((a, i) => list.some((b, j) => {
       const ok = j > i && a.unitId !== b.unitId
+        && (!modernGovernedPrimary
+          || (poleIds.includes(a.unitId) && poleIds.includes(b.unitId)))
         && ((!bmMetrologyAmbiguousBareHit(a, false) && !bmMetrologyAmbiguousBareHit(b, false))
           || (a.unit && b.unit && a.unit.cat === b.unit.cat))
         && wordsBetween(a, b) <= 4
@@ -14642,25 +14791,36 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // alla fede») resta spento. Solo nella clausola dell'operatore.
   const modernPole = poleIds.length === 1
     ? list.find(h => h.unitId === poleIds[0] && inOperatorClause(h)) : null;
-  const modernMatch = modernPole && modernByCat[modernPole.unit.cat]
-    ? rawLower.slice(operatorClauseStart,
-        operatorClauseEnd === Infinity ? undefined : operatorClauseEnd)
-        .match(modernByCat[modernPole.unit.cat]) : null;
+  const modernMatches = modernEntitiesIn(operatorClauseStart, operatorClauseEnd);
+  const modernPairLinked = (hit, modern) => {
+    const between = modernGapText(hit, modern.start, modern.end);
+    return between.split(/\s+/).filter(Boolean).length <= 4
+      && (!between.trim() || /[,;]|\b(e|o|con|vs|rispetto|contro)\b|\bin\s+confronto\b/.test(between));
+  };
+  const modernMatch = modernPole
+    ? modernMatches.find(m => m.cat === modernPole.unit.cat
+        && modernPairLinked(modernPole, m)) : null;
   const modernRispettoOk = Boolean(modernPole && modernMatch)
     && (() => {
-      const modernAt = operatorClauseStart + modernMatch.index;
-      const between = rawLower.slice(Math.min(modernPole.end, modernAt),
-        Math.max(modernPole.end, modernAt));
-      const prefixWords = bmAssistantNorm(rawLower.slice(operatorClauseStart, modernPole.start))
-        .split(/\s+/).filter(Boolean).slice(-4);
-      return /\brispetto\b/.test(between)
-        && between.split(/\s+/).filter(Boolean).length <= 4
+      const between = modernGapText(modernPole, modernMatch.start, modernMatch.end);
+      const gapWords = between.split(/\s+/).filter(Boolean).length;
+      return /\brispetto\b/.test(between) && gapWords <= 4
         && (opClauseNorm.split(/\s+/).filter(Boolean).length <= 9
-          || prefixWords.some(w => BM_METROLOGY_STRONG_FRAME_RE.test(w)));
+          || gapWords <= 2 || strongGoverns(modernPole));
     })();
-  const modernCompare = Boolean(modernPole) && operatorIndex >= 0
-    && Boolean(modernMatch)
-    && (directCompare || modernRispettoOk);
+  // Due poli biblici verso moderno («cubito e palmo rispetto al
+  // metro»): confronto dichiarato come in seconda clausola.
+  const modernMultiOk = poleIds.length === 2 && operatorIndex >= 0
+    && modernMatches.some(m => list.some(h => poleIds.includes(h.unitId)
+      && inOperatorClause(h) && h.unit.cat === m.cat && modernPairLinked(h, m)
+      && (directCompare || (/\brispetto\b/.test(modernGapText(h, m.start, m.end))
+        && modernGapText(h, m.start, m.end).split(/\s+/).filter(Boolean).length <= 4
+        && (opClauseNorm.split(/\s+/).filter(Boolean).length <= 9
+          || modernGapText(h, m.start, m.end).split(/\s+/).filter(Boolean).length <= 2
+          || strongGoverns(h))))));
+  const modernCompare = operatorIndex >= 0
+    && ((Boolean(modernPole) && Boolean(modernMatch)
+      && (directCompare || modernRispettoOk)) || modernMultiOk);
   // Stessa unita' ai due poli («mina vs mina», «1 talento e 5
   // talenti a confronto», «tra mina e 10 mine che differenza
   // c'e'?»): confronto dichiarato come fra unita' distinte, mai
@@ -14673,7 +14833,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // mai in domanda comparativa idiomatica lunga.
   const sameUnitClose = sameUnitHits.length >= 2
     && (!sameUnitHits.every(h => bmMetrologyAmbiguousBareHit(h, false))
-      || strongFrame
+      || sameUnitHits.some(strongGoverns)
       || (wordsBetween(sameUnitHits[0], sameUnitHits[1]) <= 2
         && opClauseNorm.split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
@@ -14723,7 +14883,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // Terza unita' chiara dichiarata («cubito vs palmo e 5 stadi»,
     // prefisso e rispetto inclusi); terza requireQty nuda incidentale
     // («...palmo nell'amore del denaro», «...allo stadio») mai scheda.
-    || (!bareDenaroFigurato(hit) && clearSurvives(hit))));
+    || (!bareDenaroFigurato(hit) && clearSurvives(hit) && thirdDeclared(hit))
+    || (!bareDenaroFigurato(hit) && conjunctionDeclared(hit))));
   // Polo unico requireQty nudo contro idioma o concetto («braccio
   // forte vs canna», «differenza tra mina e fede»): spento solo
   // senza cornice metrica. Con quanto vale/lungo/misura o nucleo
@@ -14757,7 +14918,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // quantita' esplicita separata resta invece chiesta.
   if (directCompare && !explicitCompare && poleIds.length === 0) {
     return done(list.filter(hit => !bareDenaroFigurato(hit) && clearSurvives(hit)
-      && !inOperatorClause(hit)));
+      && (!inOperatorClause(hit) || strongGoverns(hit))));
   }
   // «Rispetto» senza confronto verificato ne' cornice («ho letto
   // della mina. Rispetto al denaro non so», «stadio rispetto alla
