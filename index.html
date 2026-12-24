@@ -14303,9 +14303,10 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // Anche «lunghezza/lunghezze» NON e' cornice globale ne'
 // nucleo generico: parola comune («lunghezza del libro /
 // della parabola / del viaggio») governa solo il riscontro
-// adiacente via metricVerbBeforeRe/metricVerbRe
-// («lunghezza dello stadio»), mai la frase intera.
-const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misur(?:a|ano|ava|avano|e)|pes(?:a|ano|ava|avano)|monet[ae]|converti|conversione)\b/;
+// adiacente via metricVerbBeforeRe («lunghezza dello
+// stadio»), mai la frase intera. Nessuna cornice forte globale:
+// ogni parola governa solo il proprio riscontro (strongGoverns,
+// qualifiedMetric, predicato), in prima come in seconda clausola.
 // Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
 // filtro schede e intento wantsMetrology, mai due copie da riallineare.
 const BM_METROLOGY_GENERIC_CORE_RE = /\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
@@ -14444,7 +14445,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       rest = rest.replace(/^\s*lung(?:o|a|hi|he)\b/i, "");
     }
     return new RegExp(
-      "^\\s*(?:(?:(?:in|nella|nel|nello)\\s+(?:"
+      "^\\s*(?:(?:(?:in|a|nella|nel|nello)\\s+(?:"
       + modernUnitSrc
       + ")(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?"
       + "|(?:in|nella|nel|nello)\\s+(?:bibbia|totale|insieme)"
@@ -14583,9 +14584,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const metricVerbBeforeRe = new RegExp(
     "^(?:quanto|quanta|quanti|" + metricVerbCoreSrc
     + "|misure|valore|moneta|monete|converti|conversione|lunghezz[ae])$");
-  const metricVerbRe = new RegExp("\\b(quanto|quanta|quanti|"
-    + metricVerbCoreSrc
-    + "|misure|valore|moneta|monete|converti|conversione|lunghezz[ae])\\b");
   // Copula italiana, unica fonte per predicato dopo il soggetto:
   // singolare e plurale, presente, imperfetto e condizionale
   // («il dito e' / era lungo», «le dita sono / erano lunghe»,
@@ -14695,7 +14693,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // vale?») conserva il predicato dopo la punteggiatura.
       const punct = maskDots(rawText.slice(hit.end, end)).search(/[,;:]/);
       if (punct >= 0) {
-        const head = rawLower.slice(clauseStartBefore(hit.start), hit.start);
+        // Soggetti coordinati prima di virgola/due punti
+        // («il dito e la canna: quanto misurano?», anche catena
+        // lunga o con virgole): la testa pulita e' quella del
+        // primo anello coordinato, non del riscontro ultimo;
+        // testa narrativa prima della catena («nel racconto il
+        // dito e la canna: ...») resta confine.
+        const clauseStart = clauseStartBefore(hit.start);
+        const chain = list.filter(h => Number.isInteger(h.start)
+          && h.start >= clauseStart && h.start <= hit.start)
+          .sort((x, y) => x.start - y.start);
+        let chainHead = hit;
+        for (let i = chain.indexOf(hit); i > 0; i--) {
+          if (!coordBetween(rawText.slice(chain[i - 1].end,
+            chain[i].start))) break;
+          chainHead = chain[i - 1];
+        }
+        const head = rawLower.slice(clauseStart, chainHead.start);
         const cleanHead = cleanHeadRe.test(head);
         // Predicato narrativo gia' presente prima della
         // punteggiatura («il denaro non basta: ...») chiude il
@@ -15272,11 +15286,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const directOp = clauseRaw.match(/\bvs\b|\bin\s+confronto\b/)
       || clauseRaw.match(/\b(differenza|differenze|confronta|confronto)\b/);
     const rispettoOp = clauseRaw.match(/\brispetto\b/);
+    // Seconda clausola come la prima: solo governo per-riscontro,
+    // mai cornice globale sull'intera frase («differenza tra fede
+    // e opere. Quanto amore ha Dio per il denaro?» resta spenta
+    // come in clausola singola; domanda vera nella propria frase
+    // resta chiesta da strongGoverns/predicato/lista nominale).
     if (!directOp && !rispettoOp) return qualifiedMetric(hit)
       || metricPredicateAfter(hit) || nominalListWithExplicit(hit)
-      || (!ambiguous && (strongGoverns(hit)
-        || BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
-        || BM_METROLOGY_GENERIC_CORE_RE.test(clauseNorm)));
+      || (!ambiguous && strongGoverns(hit));
     // Cornice forte che governa davvero questa unita' («quanto
     // vale la mina rispetto...», domanda metrica nella stessa
     // clausola) resta chiesta; parola forte narrativa incidentale
