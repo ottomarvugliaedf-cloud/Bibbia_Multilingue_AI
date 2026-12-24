@@ -14464,6 +14464,17 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && (!between.trim()
         || /[,;]|\b(ed?|od?|con|vs|rispetto|contro)\b|\bin\s+confronto\b/.test(between));
   };
+  // Rispetto verso moderno, unica fonte per clausola primaria e
+  // seconda clausola, polo unico, due poli compatibili e polo
+  // parziale: gap vero calcolato una volta, rispetto fra i token,
+  // clausola breve o adiacente o cornice governante. La lunghezza
+  // e' quella della clausola di appartenenza (primaria/seconda).
+  const modernHitRispettoOk = (hit, modern, clauseWords) => {
+    const between = modernGapText(hit, modern.start, modern.end);
+    const gapWords = between.split(/\s+/).filter(Boolean).length;
+    return /\brispetto\b/.test(between) && gapWords <= 4
+      && (clauseWords <= 9 || gapWords <= 2 || strongGoverns(hit));
+  };
   // Token moderni nella clausola dell'operatore, ogni categoria:
   // occupano il loro posto sintattico fra i poli governati, cosi'
   // una terza unita' biblica incidentale non diventa polo solo
@@ -14562,6 +14573,25 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     }
     return before.length ? distinctLast(before) : distinct(after);
   };
+  // Terza unita' dichiarata da congiunzione/lista a fine elenco,
+  // unica fonte per clausola primaria e seconda clausola:
+  // articoli pieni ed elisi («e l'efa», «e un'efa», «e l'homer»,
+  // «e l'assarione»), congiunzioni anche eufoniche («ed efa»,
+  // «od omer»). Forma ambigua nuda in coda («...e un dito/asse/
+  // canna») non e' terza dichiarata: anatomia o idioma, mai
+  // scheda. Coda narrativa («e lo stadio del racconto», «e il
+  // denaro nella Bibbia») resta incidentale, come prima.
+  const conjunctionPrefixRe = /(?:(?:^|[\s,;])(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?|[,;]\s*(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*))$/;
+  const conjunctionDeclaredIn = (hit, clauseStart, clauseEnd) =>
+    !bmMetrologyAmbiguousBareHit(hit, false)
+    && (conjunctionPrefixRe.test(rawLower.slice(clauseStart, hit.start))
+      || /[,;]\s*$/.test(rawLower.slice(clauseStart, hit.start)))
+    && (rawLower.slice(hit.end, clauseEnd === Infinity ? undefined : clauseEnd)
+      .split(/\s+/).filter(Boolean).length <= 1
+      || /^\s*(?:ed?|od?)\b/.test(rawLower.slice(hit.end,
+        clauseEnd === Infinity ? undefined : clauseEnd)));
+  const conjunctionDeclared = hit => inOperatorClause(hit)
+    && conjunctionDeclaredIn(hit, operatorClauseStart, operatorClauseEnd);
   const askedInOwnClause = hit => {
     if (!Number.isInteger(hit.start)) return false;
     const start = clauseStartBefore(hit.start);
@@ -14595,22 +14625,20 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     if (!ambiguous && strongGoverns(hit)) return true;
     const modernRe = modernByCat[hit.unit.cat];
     const modernM = modernRe ? clauseRaw.match(modernRe) : null;
-    if (modernM && !directOp) {
-      const between = modernGapText(hit, start + modernM.index,
-        start + modernM.index + modernM[0].length);
-      const gapWords = between.split(/\s+/).filter(Boolean).length;
-      // Moderno adiacente con rispetto fra i poli («nel racconto
-      // lungo di Luca cosa dice dello stadio rispetto al
-      // chilometro»): confronto dichiarato e ravvicinato, acceso
-      // anche in clausola lunga; lontano resta spento.
-      if ((strongGoverns(hit) || clauseWords <= 9 || gapWords <= 2)
-        && gapWords <= 4 && /\brispetto\b/.test(between)) return true;
-    }
+    // Moderno adiacente con rispetto fra i poli («nel racconto
+    // lungo di Luca cosa dice dello stadio rispetto al
+    // chilometro»): confronto dichiarato e ravvicinato, acceso
+    // anche in clausola lunga; lontano resta spento. Stesso
+    // helper della clausola primaria, lunghezza di questa clausola.
+    if (modernM && !directOp && modernHitRispettoOk(hit,
+      { start: start + modernM.index,
+        end: start + modernM.index + modernM[0].length },
+      clauseWords)) return true;
     const partnerOk = other => other !== hit && (other.unitId === hit.unitId
       ? !ambiguous || strongGoverns(hit) || strongGoverns(other)
         || clauseNorm.split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !/^(che|rispetto|tra|fra|c|e|a)$/.test(w)).length <= 4
+          && !/^(che|rispetto|tra|fra|c|ed?|od?|a)$/.test(w)).length <= 4
       : (!ambiguous && !bmMetrologyAmbiguousBareHit(other, false))
         || (other.unit && hit.unit && other.unit.cat === hit.unit.cat));
     if (!directOp) {
@@ -14653,7 +14681,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       directOp[0].length, isInfix ? "infix" : "prefix");
     const governed = selected.filter(e => e.hit).map(e => e.hit);
     const modernGoverned = selected.find(e => e.modern);
-    if (!governed.includes(hit)) return false;
+    if (!governed.includes(hit)) {
+      // Terza unita' nuda dichiarata per congiunzione a fine
+      // elenco anche in seconda clausola («differenza tra mina e
+      // denaro. E cubito vs palmo ed efa?»), come nella primaria;
+      // anche dopo moderno governato («e cubito vs metro ed
+      // efa?»). Ambigua, coda narrativa e terza incidentale
+      // («nello stadio») restano fuori dalla stessa guardia.
+      // Terza distinta e dopo i poli governati: duplicato di un
+      // polo («mina e mina e denaro»: distinct resta) e unita'
+      // prima dei poli con «E» iniziale di frase («E efa e cubito
+      // vs palmo?», come «efa e cubito vs palmo» in primaria)
+      // non sono terze dichiarate.
+      return (governed.length >= 2 || Boolean(modernGoverned))
+        && !governed.some(h => h.unitId === hit.unitId)
+        && selected.every(e => hit.start > e.start)
+        && conjunctionDeclaredIn(hit, start, clauseEnd);
+    }
     if (modernGoverned) {
       // Moderno governato: polo vero solo stessa categoria e con
       // legame sintattico fra i poli (e/o/con/vs/rispetto), mai
@@ -14672,27 +14716,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           || !hit.unit.requireQty))))
     || (!inOperatorClause(hit) && askedInOwnClause(hit));
   // Terza unita' nella clausola esplicita: dichiarata da quantita',
-  // cornice governante o congiunzione/lista («cubito vs palmo e
-  // talento»); bare da catalogo in inciso locativo («stadio
-  // rispetto al chilometro nel cubito») resta incidentale.
-  // Congiunzione/lista prima della terza unita', unica fonte:
-  // articoli pieni ed elisi («e l'efa», «e un'efa», «e l'homer»,
-  // «e l'assarione») come quelli pieni.
-  // Congiunzioni anche eufoniche («ed efa», «od omer») come e/o.
-  const conjunctionPrefixRe = /(?:(?:^|[\s,;])(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?|[,;]\s*(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*))$/;
-  const conjunctionDeclared = hit => inOperatorClause(hit)
-    // Forma ambigua nuda in coda («...e un dito/asse/canna») non
-    // e' terza unita' dichiarata: anatomia o idioma, mai scheda.
-    && !bmMetrologyAmbiguousBareHit(hit, false)
-    && (conjunctionPrefixRe.test(rawLower.slice(operatorClauseStart, hit.start))
-      || /[,;]\s*$/.test(rawLower.slice(operatorClauseStart, hit.start)))
-    // Terza nuda dichiarata a fine elenco («cubito vs palmo e
-    // denaro»); con coda narrativa («e lo stadio del racconto»,
-    // «e il denaro nella Bibbia») resta incidentale, come prima.
-    && (rawLower.slice(hit.end, operatorClauseEnd === Infinity ? undefined : operatorClauseEnd)
-      .split(/\s+/).filter(Boolean).length <= 1
-      || /^\s*(?:ed?|od?)\b/.test(rawLower.slice(hit.end,
-        operatorClauseEnd === Infinity ? undefined : operatorClauseEnd)));
+  // cornice governante o congiunzione/lista (conjunctionDeclared,
+  // unica fonte sopra); bare da catalogo in inciso locativo
+  // («stadio rispetto al chilometro nel cubito») resta incidentale.
   // Terza dichiarata: quantita'/cornice sempre, congiunzione/
   // lista solo a fine elenco (conjunctionDeclared, coda
   // narrativa fuori anche per bare da catalogo come talento).
@@ -14818,25 +14844,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const modernMatch = modernPole
     ? modernMatches.find(m => m.cat === modernPole.unit.cat
         && modernPairLinked(modernPole, m)) : null;
-  // Rispetto verso moderno, unica fonte per polo unico, due
-  // poli compatibili e polo parziale: gap vero calcolato una
-  // volta, rispetto fra i token, clausola breve o adiacente o
-  // cornice governante.
-  const modernHitRispettoOk = (hit, modern) => {
-    const between = modernGapText(hit, modern.start, modern.end);
-    const gapWords = between.split(/\s+/).filter(Boolean).length;
-    return /\brispetto\b/.test(between) && gapWords <= 4
-      && (opClauseNorm.split(/\s+/).filter(Boolean).length <= 9
-        || gapWords <= 2 || strongGoverns(hit));
-  };
+  const opClauseWords = opClauseNorm.split(/\s+/).filter(Boolean).length;
   const modernRispettoOk = Boolean(modernPole && modernMatch)
-    && modernHitRispettoOk(modernPole, modernMatch);
+    && modernHitRispettoOk(modernPole, modernMatch, opClauseWords);
   // Due poli biblici verso moderno («cubito e palmo rispetto al
   // metro»): confronto dichiarato come in seconda clausola.
   const modernMultiOk = poleIds.length === 2 && operatorIndex >= 0
     && modernMatches.some(m => poleIds.every(id => list.some(h => h.unitId === id
       && inOperatorClause(h) && h.unit.cat === m.cat && modernPairLinked(h, m)
-      && (directCompare || modernHitRispettoOk(h, m)))));
+      && (directCompare || modernHitRispettoOk(h, m, opClauseWords)))));
   // Rispetto con un solo polo compatibile col moderno («mina e
   // palmo rispetto al centimetro», «un dito e il denaro rispetto
   // all'euro»): il polo compatibile resta, l'incompatibile cade
@@ -14854,7 +14870,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           && bmMetrologyAmbiguousBareHit(h, false))))
     && modernMatches.some(m => poleIds.some(id => list.some(h => h.unitId === id
       && inOperatorClause(h) && h.unit.cat === m.cat && modernPairLinked(h, m)
-      && modernHitRispettoOk(h, m))));
+      && modernHitRispettoOk(h, m, opClauseWords))));
   const modernCompare = operatorIndex >= 0
     && ((Boolean(modernPole) && Boolean(modernMatch)
       && (directCompare || modernRispettoOk)) || modernMultiOk || modernPartialOk);
@@ -14876,7 +14892,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       || (wordsBetween(sameUnitHits[0], sameUnitHits[1]) <= 2
         && opClauseNorm.split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !/^(che|rispetto|tra|fra|c|e|a)$/.test(w)).length <= 4));
+          && !/^(che|rispetto|tra|fra|c|ed?|od?|a)$/.test(w)).length <= 4));
   const sameUnitCompare = (directCompare || /\brispetto\b/.test(normText))
     && sameUnitClose;
   const explicitCompare = (directCompare
