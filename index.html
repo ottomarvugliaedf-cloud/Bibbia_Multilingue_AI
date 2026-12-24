@@ -14338,6 +14338,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const determinantSrc = "(?:(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|"
     + "questi|queste|quel|quello|quella|quelli|quelle|ogni|"
     + "ciascun[oa]?|qualche)\\s+|(?:l|un|quest|quell)['‘’ʼ]\\s*)";
+  // Testa pulita di clausola, unica fonte per coordinazione e
+  // predicato dopo il soggetto: ripresa discorsiva opzionale e
+  // determinante opzionale, nessun contenuto narrativo prima
+  // del tema («e la mina, quanto vale?», «il dito: quanto
+  // misura?»); contenuto prima («non muove un dito: ...»)
+  // chiude il tema alla punteggiatura.
+  const cleanHeadRe = new RegExp(
+    "^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|dunque)\\s+)?(?:"
+    + determinantSrc + ")?$", "i");
   // Congiunzione fra poli / terza in congiunzione, unica fonte
   // per selectGovernedEntities e seconda clausola («a confronto
   // e la canna», «cubito ed il palmo rispetto al metro»):
@@ -14423,7 +14432,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     }
     return new RegExp(
       "^\\s*(?:(?:(?:in|nella|nel|nello)\\s+(?:"
-      + modernUnitSrc + "|bibbia|totale|insieme)"
+      + modernUnitSrc
+      + ")(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?"
+      + "|(?:in|nella|nel|nello)\\s+(?:bibbia|totale|insieme)"
       + "|oggi|attualmente|adesso|ora|circa)\\s*)*[.?!]*$", "i")
       .test(rest);
   };
@@ -14461,20 +14472,34 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     while (hi < sorted.length - 1 && coordBetween(
       String(raw).slice(sorted[hi].end, sorted[hi + 1].start))) hi++;
     if (mode === "after") {
-      return new RegExp(
-        "^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|dunque)\\s+)?(?:"
-        + determinantSrc + ")?$", "i")
-        .test(rawLower.slice(clauseStart, sorted[lo].start));
+      return cleanHeadRe.test(rawLower.slice(clauseStart, sorted[lo].start));
     }
     const tail = rawLower.slice(sorted[hi].end,
       clauseEnd === Infinity ? undefined : clauseEnd);
     if (!conjunction) return cleanMetricTail(tail, sorted[hi]);
+    // Forma fragile: ambigua nuda o requireQty nuda in ogni
+    // categoria (mina, stadio, palmo, denaro), allineata a
+    // bareRequireQtyIncidental: coda narrativa propria non
+    // riceve il verbo condiviso («talento e la mina nella
+    // parabola»); coda pulita o predicato proprio si'.
     const fragile = bmMetrologyAmbiguousBareHit(b, false)
-      || (b.unitId === "denaro" && !String(b.qtyRaw || "").trim());
+      || (b.unit && b.unit.requireQty && !String(b.qtyRaw || "").trim());
+    // Veto di categoria: governo di peso/valore (valore, moneta,
+    // peso, vale, pesa in ogni tempo) o conversione in unita'
+    // moderna di altra categoria non trascina forma ambigua
+    // estranea («quanto pesa la mina e un dito?», «converti in
+    // euro il denaro e un dito»); conversione nella stessa
+    // categoria («converti in metri il cubito e un dito») si'.
     if (bmMetrologyAmbiguousBareHit(b, false) && a.unit && b.unit
-      && a.unit.cat !== b.unit.cat && !metricPredicateAfter(b)
-      && /\b(valore|moneta|monete)\b/.test(
-        rawLower.slice(clauseStart, a.start))) return false;
+      && a.unit.cat !== b.unit.cat && !metricPredicateAfter(b)) {
+      const prefix = bmAssistantNorm(rawLower.slice(clauseStart, a.start));
+      const weightFrame = /\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|pes(?:a|ano|ava|avano))\b/.test(prefix);
+      const conversionFrame = /\b(converti|conversione)\b/.test(prefix)
+        && Object.entries(modernWordsByCat).some(([cat, words]) =>
+          cat !== b.unit.cat
+          && words.some(w => new RegExp("\\b" + w + "\\b").test(prefix)));
+      if (weightFrame || conversionFrame) return false;
+    }
     if (!fragile || cleanMetricTail(tail, sorted[hi])
       || metricPredicateAfter(b)) return true;
     return false;
@@ -14510,7 +14535,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «quanto e' lungo il viaggio e lo stadio») rompe il governo.
   const governingBeforeWords = words => {
     if (words.slice(-3).some(w => metricVerbBeforeRe.test(w))) return true;
-    const functionWord = w => /^(il|lo|la|i|gli|le|un|uno|una|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
+    const functionWord = w => /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oi]|odiern[oi]|attual[ei]|antic[oa]|antich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
     const tailOk = tail => {
       for (let i = 0; i < tail.length; i++) {
         if ((tail[i] === "in" || tail[i] === "a")
@@ -14603,9 +14628,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       const punct = maskDots(rawText.slice(hit.end, end)).search(/[,;:]/);
       if (punct >= 0) {
         const head = rawLower.slice(clauseStartBefore(hit.start), hit.start);
-        const cleanHead = new RegExp(
-          "^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|dunque)\\s+)?(?:"
-          + determinantSrc + ")?$", "i").test(head);
+        const cleanHead = cleanHeadRe.test(head);
         // Predicato narrativo gia' presente prima della
         // punteggiatura («il denaro non basta: ...») chiude il
         // tema come contenuto prima del tema; segmento vuoto o
@@ -14614,10 +14637,42 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         const beforePunct = bmAssistantNorm(
           rawText.slice(hit.end, hit.end + punct))
           .split(/\s+/).filter(Boolean);
-        const narrativeBefore = beforePunct.some(w =>
-          !/^(il|lo|la|i|gli|le|un|uno|una|in|a|nella|nel|nello|oggi|attualmente|adesso|ora|circa|biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|bibbia)$/.test(w)
-          && !modernUnitRe.test(w));
-        if (!cleanHead || narrativeBefore) end = hit.end + punct;
+        const segClean = seg => bmAssistantNorm(seg)
+          .split(/\s+/).filter(Boolean).every(w =>
+            /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|in|a|di|nella|nel|nello|nelle|nei|negli|oggi|attualmente|adesso|ora|circa|incirca|davvero|per|esempio|ad|pratica|effetti|insomma|dunque|allora|invece|poi|anche|modern[oi]|odiern[oi]|attual[ei]|biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|bibbia|totale|insieme)$/.test(w)
+            || modernUnitRe.test(w));
+        const narrativeBefore = !segClean(
+          rawText.slice(hit.end, hit.end + punct));
+        // Inciso narrativo fra due segni prima del predicato
+        // («un dito, nel racconto: quanto e' lungo il viaggio?»,
+        // «la mina, nella parabola, quanto vale la fede?»):
+        // il predicato oltre l'inciso governa altro soggetto.
+        // Segmenti puliti (conversione, qualificatore, inciso
+        // discorsivo «per esempio») e predicato gia' nel primo
+        // segmento («il dito, quanto misura, nel racconto?»)
+        // conservano il tema.
+        const segText = rawText.slice(hit.end, end);
+        const bounds = [...maskDots(segText).matchAll(/[,;:]/g)]
+          .map(m => m.index);
+        let narrativeInciso = false;
+        for (let s = 0; s < bounds.length; s++) {
+          const seg = segText.slice(bounds[s] + 1,
+            s + 1 < bounds.length ? bounds[s + 1] : undefined);
+          const toks = bmAssistantNorm(seg).split(/\s+/).filter(Boolean);
+          const predicateSeg = toks.some((w, i) =>
+            metricVerbWordRe.test(w) || /^(moneta|monete)$/.test(w)
+            || (/^(quanto|quanta|quanti)$/.test(w)
+              && (metricVerbWordRe.test(toks[i + 1] || "")
+                || longAdjRe.test(toks[i + 1] || "")
+                || copulaRe.test(toks[i + 1] || "")))
+            || (copulaRe.test(w)
+              && /^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita|una|un|uno|la|il|lo)$/.test(toks[i + 1] || "")));
+          if (predicateSeg) break;
+          if (!segClean(seg)) { narrativeInciso = true; break; }
+        }
+        if (!cleanHead || narrativeBefore || narrativeInciso) {
+          end = hit.end + punct;
+        }
       }
     }
     const words = bmAssistantNorm(rawText.slice(hit.end, end))
@@ -14627,10 +14682,27 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // non predicato metrico del tema, anche con avverbio interposto
     // («pesava molto sul cuore»); conversione dichiarata resta
     // metrica («pesava in grammi», «pesava sul piatto in grammi»).
+    const figurativePrepRe =
+      /^(su|sul|sullo|sulla|sui|sugli|sulle|nel|nello|nella|nei|negli|nelle|nell|sull)$/;
+    let pesIdx = 1;
+    while (/^(molto|tanto|poco|davvero|assai|fortemente)$/
+      .test(words[pesIdx] || "")) pesIdx++;
+    const pesPrep = words[pesIdx] || "";
+    // «Nel» dopo avverbio di quantita' e' figurato solo con
+    // oggetto interiore («pesava molto nel loro cuore»,
+    // «pesava tanto nelle coscienze»); contesto narrativo
+    // resta dichiarazione di peso («mina pesava molto nel
+    // racconto di Luca rispetto...»). «Su» grava sempre.
+    const pesAbstract = words.slice(pesIdx + 1, pesIdx + 4)
+      .some(w => /^(cuore|cuori|coscienza|coscienze|anima|anime|spirito|mente)$/.test(w));
+    // Preposizione elisa rimossa dalla normalizzazione
+    // («nell'anima», «sull'anima»): oggetto interiore diretto
+    // dopo il verbo/avverbio e' figurato allo stesso modo.
     const figurativePes = /^pes(?:a|ano|ava|avano)$/.test(words[0] || "")
-      && (/^(su|sul|sullo|sulla|sui|sugli|sulle|nel|nello|nella|nei|negli|nelle)$/.test(words[1] || "")
-        || (/^(molto|tanto|poco)$/.test(words[1] || "")
-          && /^(su|sul|sullo|sulla|sui|sugli|sulle)$/.test(words[2] || "")))
+      && ((figurativePrepRe.test(pesPrep)
+        && (pesIdx === 1 || /^(su|sul|sullo|sulla|sui|sugli|sulle|sull)$/.test(pesPrep)
+          || pesAbstract))
+        || /^(cuore|cuori|coscienza|coscienze|anima|anime|spirito|mente)$/.test(pesPrep))
       && !words.some((w, i) => (w === "in" || w === "a")
         && modernUnitRe.test(words[i + 1] || ""));
     if ((verb(words[0]) && !figurativePes)
@@ -15536,17 +15608,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // fede»): nessuna scheda residua nel solo filtro, coerente con
   // wantsMetrology spento; quantita' o domanda esplicita in altra
   // frase sopravvivono.
+  // Governo per-riscontro, non lista di parole: nel filtro
+  // sotto, qualificato/governato («braccia nautiche», «dito
+  // biblico», «stadio lungo», «mina pesava») resta coerente
+  // con wantsMetrology, cornice lontana («lettera lunga...
+  // rispetto allo stadio e poi al chilometro») cade.
   if (/\brispetto\b/.test(normText) && !explicitCompare
-    && ((!genericCore)
-      // Cornice lontana in rispetto lungo («lettera lunga...
-      // rispetto allo stadio e poi al chilometro»): nessuna
-      // scheda residua. Governo per-riscontro, non lista di
-      // parole: qualificato/governato («braccia nautiche»,
-      // «dito biblico», «stadio lungo», «mina pesava») resta
-      // coerente con wantsMetrology.
-      || (!genericCore && normText.split(/\s+/).filter(Boolean).length > 9
-        && !list.some(strongGoverns)))
-    && !shortQuery
+    && !genericCore && !shortQuery
     && list.filter(inOperatorClause).every(hit => !String(hit.qtyRaw || "").trim()
       && (hit.unit.requireQty || bmMetrologyAmbiguousBareHit(hit, false)))) {
     return done(list.filter(hit => !bareDenaroFigurato(hit) && clearSurvives(hit)
