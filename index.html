@@ -14420,6 +14420,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     "^\\s*(?:(?:ed?|od?)\\s+)?(?:" + determinantSrc + ")?$", "i");
   const calendarFrameRe = new RegExp(
     "\\b(?:" + BM_METROLOGY_CALENDAR_FRAME_SRC + ")\\b");
+  // Legame fra proposizioni doppie, precompilato una sola volta
+  // come le altre fonti uniche: punteggiatura e connettivo
+  // («e / ma / mentre / invece / inoltre») con determinante o
+  // preposizione articolata opzionale prima dell'unita' seguente
+  // («il dito: quanto misura, mentre il cubito quanto misura?»,
+  // «...e invece il cubito quanto misura?»), anche ellittico con
+  // conversione in testa («...quanto valgono, e in grammi la
+  // mina?»), mai contenuto.
+  const linkOnlyRe = new RegExp(
+    "^\\s*(?:[,;:]\\s*)?(?:(?:ed?|ma|mentre|invece|inoltre)\\s+)*"
+    + "(?:(?:in|a)\\s+(?:" + modernUnitSrc + ")"
+    + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\s+)?"
+    + "(?:(?:" + determinantSrc + ")|" + articulatedSrc + ")?$", "i");
   // Coordinazione fra due riscontri, unica fonte per predicato
   // dopo il soggetto, verbo condiviso e lista nominale: il
   // qualificatore adiacente del primo tema («dito biblico e la
@@ -14622,7 +14635,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // di governo come determinante e conversione, mai contenuto
     // («misura della fede e lo stadio» resta fuori).
     const functionWord = w => copulaRe.test(w)
-      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
+      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|mentre|invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
     const tailOk = tail => {
       for (let i = 0; i < tail.length; i++) {
         if ((tail[i] === "in" || tail[i] === "a")
@@ -14740,41 +14753,51 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       const kind = predicateKind(words);
       if (!kind) return false;
       if (kind !== "vale") return kind !== hit.unit.cat;
+      // Catena coordinata che contiene hit, unica fonte per i
+      // due rami di «vale» (con e senza conversione): anelli
+      // legati da coordBetween nella stessa clausola, in
+      // qualunque ordine («mina e dito» come «dito e mina»).
+      const chainSlice = () => {
+        const clauseStart = clauseStartBefore(hit.start);
+        const chain = list.filter(h => Number.isInteger(h.start)
+          && h.start >= clauseStart && h.start < clauseEndAfter(hit.start))
+          .sort((x, y) => x.start - y.start);
+        let lo = chain.indexOf(hit), hi = lo;
+        if (lo < 0) return null;
+        while (lo > 0 && coordBetween(
+          rawText.slice(chain[lo - 1].end, chain[lo].start))) lo--;
+        while (hi < chain.length - 1 && coordBetween(
+          rawText.slice(chain[hi].end, chain[hi + 1].start))) hi++;
+        return chain.slice(lo, hi + 1);
+      };
       const convIdx = words.findIndex((w, i) =>
         (w === "in" || w === "a") && modernUnitRe.test(words[i + 1] || ""));
       if (convIdx >= 0) {
         const convCat = Object.keys(modernWordsByCat).find(cat =>
           modernWordsByCat[cat].includes(words[convIdx + 1]));
         if (!convCat || convCat === hit.unit.cat) return false;
+        // Forma ambigua nuda («un dito», «una canna», «un
+        // asse») sotto conversione di altra categoria cade
+        // sempre, anche se un compagno coordinato dichiara
+        // quella conversione («mina e un dito: quanto valgono
+        // in grammi?» solo mina, come senza conversione):
+        // rendere la domanda piu' precisa non riaccende la
+        // scheda spuria. Tema chiaro fragile («stadio» con
+        // «mina in grammi») resta chiesto nella stessa domanda.
+        if (bmMetrologyAmbiguousBareHit(hit, false)) return true;
         // Conversione che dichiara un soggetto coordinato
         // compatibile («mina e stadio: quanto valgono in
         // metri?») appartiene a lui, non vetoa l'altro tema
         // chiaro chiesto nella stessa domanda.
-        const clauseStart = clauseStartBefore(hit.start);
-        const chain = list.filter(h => Number.isInteger(h.start)
-          && h.start >= clauseStart && h.start < clauseEndAfter(hit.start))
-          .sort((x, y) => x.start - y.start);
-        let lo = chain.indexOf(hit), hi = lo;
-        if (lo < 0) return true;
-        while (lo > 0 && coordBetween(
-          rawText.slice(chain[lo - 1].end, chain[lo].start))) lo--;
-        while (hi < chain.length - 1 && coordBetween(
-          rawText.slice(chain[hi].end, chain[hi + 1].start))) hi++;
-        return !chain.slice(lo, hi + 1).some(h => h !== hit && h.unit
+        const chain = chainSlice();
+        if (!chain) return true;
+        return !chain.some(h => h !== hit && h.unit
           && h.unit.cat === convCat);
       }
       if (!bmMetrologyAmbiguousBareHit(hit, false)) return false;
-      const clauseStart = clauseStartBefore(hit.start);
-      const chain = list.filter(h => Number.isInteger(h.start)
-        && h.start >= clauseStart && h.start < clauseEndAfter(hit.start))
-        .sort((x, y) => x.start - y.start);
-      let lo = chain.indexOf(hit), hi = lo;
-      if (lo < 0) return false;
-      while (lo > 0 && coordBetween(
-        rawText.slice(chain[lo - 1].end, chain[lo].start))) lo--;
-      while (hi < chain.length - 1 && coordBetween(
-        rawText.slice(chain[hi].end, chain[hi + 1].start))) hi++;
-      return chain.slice(lo, hi + 1).some(h => h !== hit && h.unit
+      const chain = chainSlice();
+      if (!chain) return false;
+      return chain.some(h => h !== hit && h.unit
         && h.unit.cat !== hit.unit.cat
         && !bmMetrologyAmbiguousBareHit(h, false));
     };
@@ -14783,6 +14806,29 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       || modernUnitRe.test(w);
     const segClean = seg => bmAssistantNorm(seg)
       .split(/\s+/).filter(Boolean).every(segWordClean);
+    // Predicato metrico proprio a testa di segmento, unica
+    // fonte per inciso narrativo, doppia proposizione e
+    // confine del segmento predicativo della catena: costrutto
+    // dopo sole parole pulite («quanto misura», «e' una
+    // misura», «e' lungo quanto?»), mai dopo soggetto proprio
+    // («la fede vale», «e' una parabola» restano inciso).
+    const hasOwnPredicate = seg => {
+      const toks = bmAssistantNorm(seg).split(/\s+/).filter(Boolean);
+      return toks.some((w, i) =>
+        toks.slice(0, i).every(segWordClean)
+        && (metricVerbWordRe.test(w) || /^(moneta|monete)$/.test(w)
+        || (/^(quanto|quanta|quanti)$/.test(w)
+          && (metricVerbWordRe.test(toks[i + 1] || "")
+            || longAdjRe.test(toks[i + 1] || "")
+            || (copulaRe.test(toks[i + 1] || "")
+              && longAdjRe.test(toks[i + 2] || ""))))
+        || (copulaRe.test(w)
+          && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita)$/.test(toks[i + 1] || "")
+            || (/^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(toks[i + 1] || "")
+              && /^(misura|misure|moneta|monete|unita)$/.test(toks[i + 2] || ""))
+            || (longAdjRe.test(toks[i + 1] || "")
+              && /^(quanto|quanta|quanti)$/.test(toks[i + 2] || ""))))));
+    };
     // Testa pulita della catena coordinata che termina in hit,
     // unica fonte con e senza unita' seguente: primo anello,
     // mai contenuto narrativo prima («nel racconto il dito e
@@ -14824,7 +14870,37 @@ function bmMetrologyFilterHits(hits, norm, raw) {
             chainHits[i + 1].start))) break;
           last = chainHits[i + 1];
         }
-        const chainWords = bmAssistantNorm(rawText.slice(last.end, end))
+        // Segmento predicativo della catena: finisce dove
+        // inizia una proposizione seguente con un'altra unita'
+        // non coordinata («dito e canna: quanto valgono, e la
+        // mina in grammi?» la conversione e' di mina, non
+        // vetoa dito; «...quanto valgono, e in grammi la
+        // mina?» allo stesso modo), mai oltre afterLast.
+        // Confine come nella doppia proposizione: predicato
+        // proprio della catena isolato da legame pulito o da
+        // prefisso verbale che governa l'unita' seguente;
+        // conversione dentro il predicato della catena
+        // («quanto valgono in grammi e la mina?») resta sua.
+        let chainEnd = end;
+        const afterLast = chainHits[chainHits.indexOf(last) + 1];
+        if (afterLast) {
+          chainEnd = afterLast.start;
+          const seg = rawText.slice(last.end, afterLast.start);
+          const bounds = [...maskDots(seg)
+            .matchAll(/[,;:]|\b(?:ed?|ma|mentre|invece|inoltre)\b/gi)]
+            .map(m => m.index);
+          for (const idx of bounds) {
+            const rest = seg.slice(idx);
+            if (hasOwnPredicate(seg.slice(0, idx))
+              && (linkOnlyRe.test(rest)
+                || governingBeforeWords(bmAssistantNorm(rest)
+                  .split(/\s+/).filter(Boolean)))) {
+              chainEnd = last.end + idx;
+              break;
+            }
+          }
+        }
+        const chainWords = bmAssistantNorm(rawText.slice(last.end, chainEnd))
           .split(/\s+/).filter(Boolean).slice(0, 8);
         return !predicateCategoryVeto(chainWords);
       }
@@ -14850,31 +14926,21 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         // predicato che governa direttamente next restano
         // confine al primo segno.
         if (cleanChainHead() && segClean(between.slice(0, punct))) {
-          const hasOwnPredicate = seg => {
-            const toks = bmAssistantNorm(seg).split(/\s+/).filter(Boolean);
-            return toks.some((w, i) =>
-              toks.slice(0, i).every(segWordClean)
-              && (metricVerbWordRe.test(w) || /^(moneta|monete)$/.test(w)
-              || (/^(quanto|quanta|quanti)$/.test(w)
-                && (metricVerbWordRe.test(toks[i + 1] || "")
-                  || longAdjRe.test(toks[i + 1] || "")
-                  || (copulaRe.test(toks[i + 1] || "")
-                    && longAdjRe.test(toks[i + 2] || ""))))
-              || (copulaRe.test(w)
-                && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita)$/.test(toks[i + 1] || "")
-                  || (/^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(toks[i + 1] || "")
-                    && /^(misura|misure|moneta|monete|unita)$/.test(toks[i + 2] || ""))
-                  || (longAdjRe.test(toks[i + 1] || "")
-                    && /^(quanto|quanta|quanti)$/.test(toks[i + 2] || ""))))));
-          };
-          const linkOnly = new RegExp(
-            "^\\s*(?:[,;:]\\s*)?(?:(?:ed?|ma)\\s+)?(?:(?:"
-            + determinantSrc + ")|" + articulatedSrc + ")?$", "i");
-          const bounds = [...maskDots(between).matchAll(/[,;:]|\b(?:ed?|ma)\b/gi)]
+          // Seconda proposizione in ogni ordine naturale:
+          // soggetto prima («e il cubito quanto misura?»,
+          // «mentre / invece / inoltre il cubito...») o verbo
+          // prima («e quanto misura il cubito?», «mentre quanto
+          // e' lungo il cubito?»): legame pulito oppure
+          // prefisso che governa next come verbo prima.
+          const bounds = [...maskDots(between)
+            .matchAll(/[,;:]|\b(?:ed?|ma|mentre|invece|inoltre)\b/gi)]
             .map(m => m.index).filter(idx => idx > punct);
           for (const idx of bounds) {
+            const rest = between.slice(idx);
             if (hasOwnPredicate(between.slice(punct + 1, idx))
-              && linkOnly.test(between.slice(idx))) {
+              && (linkOnlyRe.test(rest)
+                || governingBeforeWords(bmAssistantNorm(rest)
+                  .split(/\s+/).filter(Boolean)))) {
               end = hit.end + idx;
               break;
             }
@@ -14925,21 +14991,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         for (let s = 0; s < bounds.length; s++) {
           const seg = segText.slice(bounds[s] + 1,
             s + 1 < bounds.length ? bounds[s + 1] : undefined);
-          const toks = bmAssistantNorm(seg).split(/\s+/).filter(Boolean);
-          const predicateSeg = toks.some((w, i) =>
-            toks.slice(0, i).every(segWordClean)
-            && (metricVerbWordRe.test(w) || /^(moneta|monete)$/.test(w)
-            || (/^(quanto|quanta|quanti)$/.test(w)
-              && (metricVerbWordRe.test(toks[i + 1] || "")
-                || longAdjRe.test(toks[i + 1] || "")
-                || (copulaRe.test(toks[i + 1] || "")
-                  && longAdjRe.test(toks[i + 2] || ""))))
-            || (copulaRe.test(w)
-              && (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|misura|misure|moneta|monete|unita)$/.test(toks[i + 1] || "")
-                || (/^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(toks[i + 1] || "")
-                  && /^(misura|misure|moneta|monete|unita)$/.test(toks[i + 2] || ""))
-                || (longAdjRe.test(toks[i + 1] || "")
-                  && /^(quanto|quanta|quanti)$/.test(toks[i + 2] || ""))))));
+          const predicateSeg = hasOwnPredicate(seg);
           if (predicateSeg) break;
           if (!segClean(seg)) { narrativeInciso = true; break; }
         }
