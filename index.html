@@ -14592,6 +14592,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         clauseEnd === Infinity ? undefined : clauseEnd)));
   const conjunctionDeclared = hit => inOperatorClause(hit)
     && conjunctionDeclaredIn(hit, operatorClauseStart, operatorClauseEnd);
+  // Stopword sameUnit, unica fonte per seconda clausola e
+  // clausola primaria: congiunzioni anche eufoniche («un asse
+  // ed un asse» come «un dito e un dito»).
+  const sameUnitStopRe = /^(che|rispetto|tra|fra|c|ed?|od?|a)$/;
   const askedInOwnClause = hit => {
     if (!Number.isInteger(hit.start)) return false;
     const start = clauseStartBefore(hit.start);
@@ -14634,13 +14638,22 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       { start: start + modernM.index,
         end: start + modernM.index + modernM[0].length },
       clauseWords)) return true;
-    const partnerOk = other => other !== hit && (other.unitId === hit.unitId
-      ? !ambiguous || strongGoverns(hit) || strongGoverns(other)
+    // Coppia biblica valida, unica fonte per polo governato e
+    // per la terza unita' dopo il confronto: stessa unita' solo
+    // non ambigua ai due poli, governata o in clausola breve;
+    // unita' distinte solo non ambigue o stessa categoria.
+    // «Denaro e canna», «un dito e un asse» non sono coppie.
+    const pairValid = (a, b) => a !== b && (a.unitId === b.unitId
+      ? !bmMetrologyAmbiguousBareHit(a, false)
+        || !bmMetrologyAmbiguousBareHit(b, false)
+        || strongGoverns(a) || strongGoverns(b)
         || clauseNorm.split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !/^(che|rispetto|tra|fra|c|ed?|od?|a)$/.test(w)).length <= 4
-      : (!ambiguous && !bmMetrologyAmbiguousBareHit(other, false))
-        || (other.unit && hit.unit && other.unit.cat === hit.unit.cat));
+          && !sameUnitStopRe.test(w)).length <= 4
+      : (!bmMetrologyAmbiguousBareHit(a, false)
+          && !bmMetrologyAmbiguousBareHit(b, false))
+        || (a.unit && b.unit && a.unit.cat === b.unit.cat));
+    const partnerOk = other => pairValid(hit, other);
     if (!directOp) {
       // Moderno nella clausola: polo incompatibile cade se un
       // compagno compatibile dichiara il confronto («mina e palmo
@@ -14693,7 +14706,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // prima dei poli con «E» iniziale di frase («E efa e cubito
       // vs palmo?», come «efa e cubito vs palmo» in primaria)
       // non sono terze dichiarate.
-      return (governed.length >= 2 || Boolean(modernGoverned))
+      // La terza segue solo un confronto governato davvero
+      // valido: coppia biblica pairValid, oppure polo biblico
+      // legato al moderno e di categoria compatibile (o
+      // governato da cornice). Confronto invalido («denaro e
+      // canna e stadio», «un dito e un asse e stadio») o solo
+      // moderno («efa vs euro e stadio», «euro e chilometro e
+      // stadio») non promuove nessuna terza, come in primaria.
+      const governedValid = modernGoverned
+        ? governed.some(g => modernPairLinked(g, modernGoverned)
+          && (modernGoverned.cat === g.unit.cat || strongGoverns(g)))
+        : governed.length >= 2
+          && governed.some(a => governed.some(b => pairValid(a, b)));
+      return governedValid
         && !governed.some(h => h.unitId === hit.unitId)
         && selected.every(e => hit.start > e.start)
         && conjunctionDeclaredIn(hit, start, clauseEnd);
@@ -14892,7 +14917,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       || (wordsBetween(sameUnitHits[0], sameUnitHits[1]) <= 2
         && opClauseNorm.split(/\s+/).filter(w => w
           && !BM_METROLOGY_COMPARE_RE.test(w)
-          && !/^(che|rispetto|tra|fra|c|ed?|od?|a)$/.test(w)).length <= 4));
+          && !sameUnitStopRe.test(w)).length <= 4));
   const sameUnitCompare = (directCompare || /\brispetto\b/.test(normText))
     && sameUnitClose;
   const explicitCompare = (directCompare
@@ -14926,9 +14951,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     && poleIds.length === 2
     && list.some(h => poleIds.includes(h.unitId)
       && bmMetrologyAmbiguousBareHit(h, false))
-    && list.some(h => poleIds.includes(h.unitId)
-      && !bmMetrologyAmbiguousBareHit(h, false) && h.unit.requireQty
-      && !String(h.qtyRaw || "").trim())) {
+    && (list.some(h => poleIds.includes(h.unitId)
+        && !bmMetrologyAmbiguousBareHit(h, false) && h.unit.requireQty
+        && !String(h.qtyRaw || "").trim())
+      // Entrambi i poli ambigui fuori categoria («un dito e un
+      // asse e stadio»): stessa lista vuota coerente, terza
+      // requireQty nuda non resta residua nel solo filtro.
+      || poleIds.every(id => list.some(h => h.unitId === id
+        && inOperatorClause(h) && bmMetrologyAmbiguousBareHit(h, false))))) {
     return done(list.filter(hit => !(poleIds.includes(hit.unitId) && inOperatorClause(hit))
       && !bareDenaroFigurato(hit) && clearSurvives(hit)));
   }
