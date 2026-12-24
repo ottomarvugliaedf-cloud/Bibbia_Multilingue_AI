@@ -14492,9 +14492,24 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           && /^\s*lung(?:o|a|hi|he)\b/i.test(tail))
         || Boolean(modernByCat[b.unit.cat]
           && modernByCat[b.unit.cat].test(tail)));
+    // Complemento proprio di un anello intermedio, stessa
+    // dichiarazione della coda sull'ultimo («mina, lo stadio
+    // in metri / lungo e la libbra in grammi»): conversione
+    // della categoria di b o lungo non ambiguo subito dopo b
+    // lo esenta, mai la conversione di un altro anello.
+    const ownRest = b !== last && Number.isInteger(b.end)
+      ? rawLower.slice(b.end, last ? last.start : undefined) : "";
+    const ownConv = ownRest.match(new RegExp(
+      "^\\s*(?:in|a)\\s+(" + modernUnitSrc + ")\\b", "i"));
+    const ownDeclares = Boolean(b.unit && ((ownConv
+        && (modernWordsByCat[b.unit.cat] || [])
+          .includes(ownConv[1].toLowerCase()))
+      || (b.unit.cat === "length"
+        && !bmMetrologyAmbiguousBareHit(b, false)
+        && /^\s*lung(?:o|a|hi|he)\b/i.test(ownRest))));
     if (!fragile || !a.unit || !b.unit || a.unit.cat === b.unit.cat
       || qualifiedMetric(b) || metricPredicateAfter(b)
-      || tailDeclares) return false;
+      || tailDeclares || ownDeclares) return false;
     const prefix = bmAssistantNorm(rawLower.slice(
       clauseStartBefore(a.start), a.start));
     const weightFrame = b.unit.cat !== "weight"
@@ -14503,13 +14518,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && (/\blunghezz[ae]\b/.test(prefix)
         || (/\b(quanto|quanta|quanti)\b/.test(prefix)
           && /\blung(?:o|a|hi|he)\b/.test(prefix)));
-    // Conversione dichiarata ovunque prima di b, anche dopo
-    // il primo tema («converti la mina in grammi e un dito»
-    // come «converti in grammi la mina e un dito»): il
-    // complemento sul primo tema governa la categoria allo
+    // Conversione dichiarata ovunque nella catena, in ogni
+    // posizione naturale: prima del primo tema, sul primo
+    // tema, su un anello successivo o in coda all'elenco
+    // («converti in grammi la mina e un dito», «converti la
+    // mina in grammi e un dito», «converti la mina e un dito
+    // in grammi», «converti la mina, un dito e la libbra in
+    // grammi»): il complemento governa la categoria allo
     // stesso modo, mai scavalcato dalla coordinazione.
+    // Complemento proprio compatibile di b gia' esentato
+    // sopra, coda che dichiara b pure.
     const convCtx = bmAssistantNorm(rawLower.slice(
-      clauseStartBefore(a.start), b.start));
+      clauseStartBefore(a.start), last ? last.end : b.start)
+      + " " + String(tail || ""));
     const conversionFrame = Object.entries(modernByCat).some(
       ([cat, re]) => cat !== b.unit.cat && re.test(convCtx));
     return weightFrame || lengthFrame || conversionFrame;
