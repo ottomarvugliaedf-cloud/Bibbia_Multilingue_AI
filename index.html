@@ -14291,7 +14291,12 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // fuori di proposito (restano cornice per unita' non ambigue in
 // bmAnalyzeQuery), altrimenti «nella Bibbia i farisei non muovono
 // un dito» o «un dito per il peso» accenderebbero la metrologia.
-const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|lungo|lunga|biblic[oaie]|nautico|monet[ae]|converti|conversione)\b/;
+// «Lungo/lunga» NON e' cornice globale: e' aggettivo di lunghezza
+// che governa solo l'unita' di lunghezza adiacente non ambigua
+// (strongGoverns) o sotto «quanto»; narrativo («racconto lungo
+// della mina», «lunga parabola») e anatomico («un lungo dito»)
+// non accendono mai la metrologia da soli.
+const BM_METROLOGY_STRONG_FRAME_RE = /\b(quanto|quanta|quanti|vale|valeva|valevano|valgono|misura|misure|biblic[oaie]|nautico|monet[ae]|converti|conversione)\b/;
 // Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
 // filtro schede e intento wantsMetrology, mai due copie da riallineare.
 const BM_METROLOGY_GENERIC_CORE_RE = /\b(misura|misure|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
@@ -14321,7 +14326,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const maskDots = str => String(str || "")
     .replace(/\b(ca|c|es|ecc|p|pag|v|vv)\./gi, "$1 ")
     .replace(/(\d)\.(?=\d)/g, "$1 ");
-  const strongFrame = BM_METROLOGY_STRONG_FRAME_RE.test(String(norm || ""));
+  const strongFrameWords = BM_METROLOGY_STRONG_FRAME_RE.test(String(norm || ""));
   // Unita' chiara con quantita' (o senza obbligo di quantita', o
   // homer dichiarato): in frase mista resta solo lei, cadono forma
   // ambigua nuda e requireQty nuda incidentale («il denaro» accanto
@@ -14479,7 +14484,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // per selectGovernedEntities e seconda clausola («a confronto
   // e la canna», «cubito ed il palmo rispetto al metro»):
   // congiunzione anche eufonica + articolo pieno o eliso.
-  const conjunctionLinkRe = /^\s*,?\s*(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?$/i;
+  // Determinante italiano, unica fonte per congiunzione, terza
+  // dichiarata e governo dopo operatore: articolo pieno o eliso
+  // (un/uno/una, l', un'), dimostrativo pieno o eliso (quest',
+  // quell'), ogni/ciascuno/qualche. Mai locativo (nell', sull').
+  const determinantSrc = "(?:(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|"
+    + "questi|queste|quel|quello|quella|quelli|quelle|ogni|"
+    + "ciascun[oa]?|qualche)\\s+|(?:l|un|quest|quell)['‘’ʼ]\\s*)";
+  const conjunctionLinkRe = new RegExp(
+    "^\\s*,?\\s*(?:ed?|od?)\\s+(?:" + determinantSrc + ")?$", "i");
   // Stopword sameUnit, unica fonte per seconda clausola e
   // clausola primaria: congiunzioni anche eufoniche («un asse
   // ed un asse» come «un dito e un dito»).
@@ -14513,20 +14526,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const governedAfterLinkRe = new RegExp(
     "^\\s*[,;:]?\\s*"
     + "(?:(?:ora|adesso|invece|poi|anche|pure|dunque|quindi|allora|"
-    + "per\\s+(?:favore|piacere))\\s+[,;:]?\\s*)?"
+    + "per\\s+(?:favore|piacere))(?:\\s*[,;:]\\s*|\\s+))?"
     + "(?:(?:c['‘’ʼ][eè]|vi\\s+[eè]|c['‘’ʼ]era|vi\\s+era|esiste|sussiste)\\s+)?"
     + "(?:"
-    + "(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|questi|queste|"
-    + "quel|quello|quella|quelli|quelle|ogni|ciascun[oa]?|qualche)\\s+"
-    + "|(?:l|un)['‘’ʼ]\\s*"
+    + determinantSrc
     + "|(?:di|a|da|con|tra|fra|contro|verso)\\s+"
-    + "(?:(?:il|lo|la|i|gli|le|un|uno|una)\\s+|(?:l|un)['‘’ʼ]\\s*)?"
+    + "(?:" + determinantSrc + ")?"
     + "|(?:del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|"
     + "dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle)\\s+"
-    + "|(?:d|all|coll)['‘’ʼ]\\s*"
+    + "|(?:d|dell|dall|all|coll)['‘’ʼ]\\s*"
     + "|rispetto\\s+(?:(?:a|al|allo|alla|ai|agli|alle)\\s+"
-    + "(?:(?:il|lo|la|i|gli|le|un|uno|una)\\s+|(?:l|un)['‘’ʼ]\\s*)?"
-    + "|all['‘’ʼ]\\s*)?"
+    + "(?:" + determinantSrc + ")?"
+    + "|all['‘’ʼ]\\s*)"
     + ")?$");
   // Token moderni nella clausola dell'operatore, ogni categoria:
   // occupano il loro posto sintattico fra i poli governati, cosi'
@@ -14565,12 +14576,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // «Un lungo dito» e' anatomia, non cornice metrica: lungo/
     // lunga adiacente governa solo unita' non ambigue («stadio
     // lungo», «lungo stadio»); biblico/nautico restano validi.
-    if (/^(lungo|lunga)$/.test(adjacent)
+    if (/^(lungo|lunga)$/.test(adjacent) && hit.unit.cat === "length"
       && !bmMetrologyAmbiguousBareHit(hit, false)) return true;
     const after = bmAssistantNorm(rawLower.slice(hit.end, hit.end + 24))
       .split(/\s+/).filter(Boolean)[0] || "";
+    if (/^(lungo|lunga)$/.test(after) && hit.unit.cat === "length"
+      && !bmMetrologyAmbiguousBareHit(hit, false)) return true;
     return /^(biblico|biblica|biblici|bibliche|nautico)$/.test(after);
   };
+  // Cornice forte effettiva: parola forte non-lungo, oppure
+  // cornice che governa davvero un riscontro (lungo adiacente a
+  // unita' di lunghezza non ambigua, verbo metrico vicino).
+  // Mai il solo lungo/lunga narrativo globale.
+  const strongFrame = strongFrameWords || list.some(strongGoverns);
   // Unita' chiara con quantita' esplicita o chiesta con verbo
   // metrico: sopravvive anche in un'altra frase della stessa
   // domanda («differenza tra denaro e canna. E cinque talenti?»);
@@ -14662,7 +14680,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       if (after.length === 1) {
         if (before.length >= 2
           && before.slice(-2).some(e => e.modern)
-          && before.slice(-2).some(e => e.hit)) return before.slice(-2);
+          && before.slice(-2).some(e => e.hit)
+          && (conjunctionThird || !afterComparative)) return before.slice(-2);
         if (beforeBiblical.length >= 2) {
           if (after[0].modern) return [...biblicalPair(), after[0]];
           if (conjunctionThird || !afterComparative) return biblicalPair();
@@ -14687,7 +14706,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // canna») non e' terza dichiarata: anatomia o idioma, mai
   // scheda. Coda narrativa («e lo stadio del racconto», «e il
   // denaro nella Bibbia») resta incidentale, come prima.
-  const conjunctionPrefixRe = /(?:(?:^|[\s,;])(?:ed?|od?)\s+(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*)?|[,;]\s*(?:(?:il|lo|la|i|gli|le|un|una)\s+|(?:l|un)['‘’ʼ]\s*))$/;
+  const conjunctionPrefixRe = new RegExp(
+    "(?:(?:^|[\\s,;])(?:ed?|od?)\\s+(?:" + determinantSrc + ")?"
+    + "|[,;]\\s*(?:" + determinantSrc + "))$");
   const conjunctionDeclaredIn = (hit, clauseStart, clauseEnd) =>
     !bmMetrologyAmbiguousBareHit(hit, false)
     && (conjunctionPrefixRe.test(rawLower.slice(clauseStart, hit.start))
@@ -14716,12 +14737,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const clauseHits = list.filter(h => Number.isInteger(h.start)
       && h.start >= start && h.start < clauseEnd);
     const clauseWords = clauseNorm.split(/\s+/).filter(Boolean).length;
-    const clauseStrong = BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm);
     const directOp = clauseRaw.match(/\bvs\b|\bin\s+confronto\b/)
       || clauseRaw.match(/\b(differenza|differenze|confronta|confronto)\b/);
     const rispettoOp = clauseRaw.match(/\brispetto\b/);
     if (!directOp && !rispettoOp) return !ambiguous
-      && (BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
+      && (strongGoverns(hit)
+        || BM_METROLOGY_STRONG_FRAME_RE.test(clauseNorm)
         || BM_METROLOGY_GENERIC_CORE_RE.test(clauseNorm));
     // Cornice forte che governa davvero questa unita' («quanto
     // vale la mina rispetto...», domanda metrica nella stessa
@@ -15016,6 +15037,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // valida salvata fuori dalla clausola dell'operatore scelto
     // («differenza tra la mina e la fede. E lo stadio rispetto
     // al chilometro?»): wantsMetrology legge lo stesso flag.
+    arr.strongFrame = strongFrame;
     arr.explicitCompare = explicitCompare
       || arr.some(h => !inOperatorClause(h) && askedInOwnClause(h));
     return arr;
@@ -15140,7 +15162,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // monte, canna nuda requireQty); «cubito vs braccio forte» tiene
   // il cubito chiaro nel ramo sopra.
   const shortNorm = String(norm || "").split(/\s+/).filter(Boolean).length <= 3;
-  const keepBareHit = hit => shortNorm || isExplicitlyAsked(hit)
+  const keepBareHit = hit => (shortNorm
+      && !/\b(?:lungo|lunga)\b/.test(normText))
+    || isExplicitlyAsked(hit)
     || strongGoverns(hit)
     // Cornice forte vera oltre lungo/lunga («dito biblico»,
     // «quanto misura un dito»); «un lungo dito» da solo no.
@@ -50199,13 +50223,16 @@ function bmAnalyzeQuery(query, ref = null) {
         if (!hits.length) return generic;
         // «Peso»/«bibbia» cornice solo per unita' non ambigue gia'
         // filtrate («la mina nella Bibbia»): mai keepBare ambiguo.
-        const frameWords = BM_METROLOGY_STRONG_FRAME_RE.test(norm) || /\b(peso|bibbia)\b/.test(norm);
+        const frameWords = /\b(peso|bibbia)\b/.test(norm);
         // Veto per singolo riscontro condiviso con le schede native:
         // articolo nudo/determinativo su forma ambigua non oscura ne'
         // accompagna un'unita' vera; «un assarione» e «un dito e
         // mezzo» sono veri, «il dito» corto o chiesto resta.
         const valid = bmMetrologyFilterHits(hits, norm, raw);
         if (!valid.length) return false;
+        // Cornice forte governata dal filtro (lungo solo se governa
+        // davvero un riscontro), mai lungo narrativo globale.
+        const governedFrame = valid.strongFrame === true;
         const shortQuery = norm.split(/\s+/).filter(Boolean).length <= 3;
         // «Denaro» nudo con solo peso/bibbia figurati («amavano il
         // denaro nella Bibbia», «peso spirituale») non e' metrologia;
@@ -50226,7 +50253,7 @@ function bmAnalyzeQuery(query, ref = null) {
         return valid.some(hit => {
           const bareDenaro = hit.unitId === "denaro" && !String(hit.qtyRaw || "").trim();
           return (bareDenaro ? genericCore : generic) || hit.qtyRaw || !hit.unit.requireQty
-            || shortQuery || (bareDenaro ? BM_METROLOGY_STRONG_FRAME_RE.test(norm) : frameWords);
+            || shortQuery || (bareDenaro ? governedFrame : governedFrame || frameWords);
         });
       } catch (_e) { return false; } })(),
     wantsGenealogy: /\b(genealogia|genealogie|lignaggio|discendenza|dinastia|tribu|re di giuda|re d israele|profeti sotto|profeti ai tempi|ai tempi di|chi erano i re|chi era il re|chi fu il re)\b/.test(norm),
