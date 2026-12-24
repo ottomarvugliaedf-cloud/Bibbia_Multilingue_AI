@@ -14330,7 +14330,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const maskDots = str => String(str || "")
     .replace(/\b(ca|c|es|ecc|p|pag|v|vv)\./gi, "$1 ")
     .replace(/(\d)\.(?=\d)/g, "$1 ");
-  const strongFrameWords = BM_METROLOGY_STRONG_FRAME_RE.test(String(norm || ""));
   // Determinante italiano, unica fonte per congiunzione, terza
   // dichiarata, coordinazione e governo dopo operatore: articolo
   // pieno o eliso (un/uno/una, l', un'), dimostrativo pieno o
@@ -14384,21 +14383,71 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     return rest;
   };
   const coordBetween = between => coordLinkRe.test(coordRest(between));
+  // Unita' moderne, unica fonte per confronto, complemento di
+  // conversione («quanto pesa in grammi la mina?») e coda pulita
+  // di enumerazione («la mina, il denaro in euro?»): stessa lista
+  // per categoria ovunque, mai copie parziali da riallineare.
+  const modernWordsByCat = {
+    length: ["chilometro", "chilometri", "metro", "metri",
+      "centimetro", "centimetri", "millimetro", "millimetri"],
+    weight: ["euro", "chilogrammo", "chilogrammi", "grammo", "grammi"],
+    volume: ["litro", "litri"]
+  };
+  const modernByCat = {
+    length: new RegExp("\\b(" + modernWordsByCat.length.join("|") + ")\\b"),
+    weight: new RegExp("\\b(" + modernWordsByCat.weight.join("|") + ")\\b"
+      + "|\\bsalario\\s+(?:giornaliero|moderno|odierno|mensile|annuale|di\\s+oggi)\\b"),
+    volume: new RegExp("\\b(" + modernWordsByCat.volume.join("|") + ")\\b")
+  };
+  const modernUnitSrc = Object.values(modernWordsByCat).flat().join("|");
+  const modernUnitRe = new RegExp("^(?:" + modernUnitSrc + ")$");
+  // Coda metrica pulita dopo un tema, unica fonte per virgola e
+  // congiunzione: conversione in ogni unita' moderna, cornice
+  // biblica, avverbio temporale o totale, in qualunque ordine;
+  // contenuto narrativo («nel vento», «nella parabola», «non
+  // basta») non e' coda pulita e non riceve il verbo condiviso.
+  const cleanMetricTail = (tail, hit) => {
+    let rest = String(tail || "");
+    let prev;
+    do {
+      prev = rest;
+      rest = rest.replace(
+        /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he))\b/i, "");
+    } while (rest !== prev);
+    // «Lungo» in coda e' qualificatore metrico solo per unita'
+    // di lunghezza non ambigua («lo stadio lungo»); anatomia
+    // («un dito lungo») non riceve il verbo condiviso.
+    if (hit && hit.unit && hit.unit.cat === "length"
+      && !bmMetrologyAmbiguousBareHit(hit, false)) {
+      rest = rest.replace(/^\s*lung(?:o|a|hi|he)\b/i, "");
+    }
+    return new RegExp(
+      "^\\s*(?:(?:(?:in|nella|nel|nello)\\s+(?:"
+      + modernUnitSrc + "|bibbia|totale|insieme)"
+      + "|oggi|attualmente|adesso|ora|circa)\\s*)*[.?!]*$", "i")
+      .test(rest);
+  };
   // Coordinazione vera fra due riscontri, unica fonte per
   // predicato dopo il soggetto, verbo condiviso e lista
-  // nominale: congiunzione anche eufonica sempre; virgola nuda
-  // solo in vera enumerazione pulita, senza contenuto
-  // narrativo dal lato del
-  // governo: testa pulita per predicato dopo, coda pulita per
-  // verbo prima). Virgola fra clausole indipendenti («quanto
-  // vale un talento, un dito non basta», «nel racconto una
-  // canna, il cubito quanto misura?») non coordina mai.
+  // nominale: virgola nuda solo in vera enumerazione pulita,
+  // senza contenuto narrativo dal lato del governo (testa
+  // pulita per predicato dopo, coda pulita per verbo prima).
+  // Virgola fra clausole indipendenti («quanto vale un
+  // talento, un dito non basta», «nel racconto una canna, il
+  // cubito quanto misura?») non coordina mai. Anche la
+  // congiunzione non propaga il verbo prima a forma ambigua o
+  // denaro nudo con predicato narrativo proprio («quanto vale
+  // un talento e un dito non basta», «...e la canna nel
+  // vento», «...e il denaro nella parabola»), ne' trascina
+  // forma ambigua di categoria estranea sotto valore/moneta
+  // («valore del denaro e un dito»): coda pulita, predicato
+  // metrico proprio o tema chiaro restano coordinati.
   const coordinatedPair = (a, b, mode) => {
     if (raw == null || !Number.isInteger(a.end)
       || !Number.isInteger(b.start)) return false;
     const between = String(raw).slice(a.end, b.start);
     if (!coordBetween(between)) return false;
-    if (/\b(?:ed?|od?)\b/i.test(coordRest(between))) return true;
+    const conjunction = /\b(?:ed?|od?)\b/i.test(coordRest(between));
     if (mode === "list") return true;
     const clauseStart = clauseStartBefore(a.start);
     const clauseEnd = clauseEndAfter(b.start);
@@ -14412,14 +14461,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     while (hi < sorted.length - 1 && coordBetween(
       String(raw).slice(sorted[hi].end, sorted[hi + 1].start))) hi++;
     if (mode === "after") {
-      return new RegExp("^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|"
-        + "dunque)\\s+)?(?:" + determinantSrc + ")?$", "i")
+      return new RegExp(
+        "^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|dunque)\\s+)?(?:"
+        + determinantSrc + ")?$", "i")
         .test(rawLower.slice(clauseStart, sorted[lo].start));
     }
-    const tail = coordRest(rawLower.slice(sorted[hi].end,
-      clauseEnd === Infinity ? undefined : clauseEnd));
-    return /^\s*(?:(?:nella|nel|nello|in)\s+(?:bibbia|centimetri|metri|chilometri)|in\s+(?:totale|insieme))?\s*[.?!]*$/i
-      .test(tail);
+    const tail = rawLower.slice(sorted[hi].end,
+      clauseEnd === Infinity ? undefined : clauseEnd);
+    if (!conjunction) return cleanMetricTail(tail, sorted[hi]);
+    const fragile = bmMetrologyAmbiguousBareHit(b, false)
+      || (b.unitId === "denaro" && !String(b.qtyRaw || "").trim());
+    if (bmMetrologyAmbiguousBareHit(b, false) && a.unit && b.unit
+      && a.unit.cat !== b.unit.cat && !metricPredicateAfter(b)
+      && /\b(valore|moneta|monete)\b/.test(
+        rawLower.slice(clauseStart, a.start))) return false;
+    if (!fragile || cleanMetricTail(tail, sorted[hi])
+      || metricPredicateAfter(b)) return true;
+    return false;
   };
   // Verbi metrici senza lungo/lunga, unica fonte per predicato
   // dopo il soggetto, verbo prima della forma e cornice
@@ -14440,6 +14498,39 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // («il dito e' / era lungo», «le dita sono / erano lunghe»,
   // «quanto sono lunghi?» come «quanto e' lungo?»).
   const copulaRe = /^(e|sono|era|erano|sarebbe|sarebbero)$/;
+  // Governo del verbo metrico prima del tema, unica fonte per
+  // verbo condiviso e cornice governante: finestra breve storica
+  // oppure complemento di conversione/tempo fra verbo e tema
+  // («quanto pesa in grammi la mina?», «quanto e' lungo oggi in
+  // metri lo stadio?», «quanto vale in euro il denaro?», anche
+  // ellittico «quanto in euro il denaro?»). Dopo il verbo (o
+  // quanto + lungo) solo parole-funzione, avverbi temporali,
+  // conversione in unita' moderna e determinante: contenuto
+  // interposto («quanto vale la fede in euro e il denaro»,
+  // «quanto e' lungo il viaggio e lo stadio») rompe il governo.
+  const governingBeforeWords = words => {
+    if (words.slice(-3).some(w => metricVerbBeforeRe.test(w))) return true;
+    const functionWord = w => /^(il|lo|la|i|gli|le|un|uno|una|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
+    const tailOk = tail => {
+      for (let i = 0; i < tail.length; i++) {
+        if ((tail[i] === "in" || tail[i] === "a")
+          && modernUnitRe.test(tail[i + 1] || "")) { i++; continue; }
+        if ((tail[i] === "in" || tail[i] === "nella" || tail[i] === "nel"
+          || tail[i] === "nello")
+          && /^(bibbia|totale|insieme)$/.test(tail[i + 1] || "")) { i++; continue; }
+        if (!functionWord(tail[i])) return false;
+      }
+      return true;
+    };
+    for (let i = words.length - 1; i >= 0; i--) {
+      if (metricVerbBeforeRe.test(words[i])
+        && tailOk(words.slice(i + 1))) return true;
+      if (longAdjRe.test(words[i])
+        && words.slice(0, i).some(w => /^(quanto|quanta|quanti)$/.test(w))
+        && tailOk(words.slice(i + 1))) return true;
+    }
+    return false;
+  };
   // Unita' chiara con quantita' (o senza obbligo di quantita', o
   // homer dichiarato): in frase mista resta solo lei, cadono forma
   // ambigua nuda e requireQty nuda incidentale («il denaro» accanto
@@ -14500,11 +14591,50 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // misura?», «il dito: quanto misura?»).
       const punct = maskDots(between).search(/[,;:]/);
       if (punct >= 0) end = hit.end + punct;
+    } else {
+      // Senza unita' seguente, virgola/due punti sono confine di
+      // clausola quando il tema e' preceduto da contenuto
+      // narrativo («il denaro non basta: quanto vale la fede?»,
+      // «non muove un dito, quanto e' lungo il viaggio?», «non
+      // muove un dito: misura le tue parole»): il costrutto dopo
+      // la punteggiatura non e' predicato del tema. Tema pulito
+      // in testa («il dito: quanto misura?», «e la mina, quanto
+      // vale?») conserva il predicato dopo la punteggiatura.
+      const punct = maskDots(rawText.slice(hit.end, end)).search(/[,;:]/);
+      if (punct >= 0) {
+        const head = rawLower.slice(clauseStartBefore(hit.start), hit.start);
+        const cleanHead = new RegExp(
+          "^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|dunque)\\s+)?(?:"
+          + determinantSrc + ")?$", "i").test(head);
+        // Predicato narrativo gia' presente prima della
+        // punteggiatura («il denaro non basta: ...») chiude il
+        // tema come contenuto prima del tema; segmento vuoto o
+        // solo qualificatore/conversione («il dito biblico, ...»,
+        // «la mina in grammi, ...») resta tema in attesa.
+        const beforePunct = bmAssistantNorm(
+          rawText.slice(hit.end, hit.end + punct))
+          .split(/\s+/).filter(Boolean);
+        const narrativeBefore = beforePunct.some(w =>
+          !/^(il|lo|la|i|gli|le|un|uno|una|in|a|nella|nel|nello|oggi|attualmente|adesso|ora|circa|biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|bibbia)$/.test(w)
+          && !modernUnitRe.test(w));
+        if (!cleanHead || narrativeBefore) end = hit.end + punct;
+      }
     }
     const words = bmAssistantNorm(rawText.slice(hit.end, end))
       .split(/\s+/).filter(Boolean).slice(0, 6);
     const verb = w => metricVerbWordRe.test(w || "");
-    if (verb(words[0]) || /^(moneta|monete)$/.test(words[0] || "")) return true;
+    // «Pesava sul cuore / sulla coscienza / nel cuore» e' figurato,
+    // non predicato metrico del tema, anche con avverbio interposto
+    // («pesava molto sul cuore»); conversione dichiarata resta
+    // metrica («pesava in grammi», «pesava sul piatto in grammi»).
+    const figurativePes = /^pes(?:a|ano|ava|avano)$/.test(words[0] || "")
+      && (/^(su|sul|sullo|sulla|sui|sugli|sulle|nel|nello|nella|nei|negli|nelle)$/.test(words[1] || "")
+        || (/^(molto|tanto|poco)$/.test(words[1] || "")
+          && /^(su|sul|sullo|sulla|sui|sugli|sulle)$/.test(words[2] || "")))
+      && !words.some((w, i) => (w === "in" || w === "a")
+        && modernUnitRe.test(words[i + 1] || ""));
+    if ((verb(words[0]) && !figurativePes)
+      || /^(moneta|monete)$/.test(words[0] || "")) return true;
     for (let i = 0; i < Math.min(words.length, 4); i++) {
       // «Quanto» lontano o dopo avversativa/due punti e' una
       // nuova clausola, non predicato del soggetto («il denaro
@@ -14558,16 +14688,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       }
     }
     if (before == null) return false;
-    // Verbo metrico che governa subito la forma (ultime tre parole:
-    // «quanto e' lungo un dito»): «quanto vale un talento per un
-    // dito» resta incidentale, il verbo governa il talento.
-    const allBeforeWords = before.trim().split(/\s+/).filter(Boolean);
-    const beforeWords = allBeforeWords.slice(-3);
-    // «Quanto e' lungo un dito» chiede; «un lungo dito» no:
-    // lungo/lunga conta solo governato da quanto/quanta/quanti.
-    return beforeWords.some(w => metricVerbBeforeRe.test(w))
-      || (allBeforeWords.slice(-5).some(w => /^(quanto|quanta|quanti)$/.test(w))
-        && beforeWords.some(w => longAdjRe.test(w)));
+    // Governo unico governingBeforeWords: finestra breve o
+    // complemento di conversione/tempo; «quanto vale un talento
+    // per un dito» resta incidentale (segmento dopo il talento),
+    // «un lungo dito» no (lungo solo sotto quanto).
+    return governingBeforeWords(
+      before.trim().split(/\s+/).filter(Boolean));
   };
   const sharedVerbExplicit = hit => {
     if (metricVerbBefore(hit)) return true;
@@ -14667,11 +14793,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     || (hit.start >= operatorClauseStart && hit.start < operatorClauseEnd);
   const opClauseNorm = bmAssistantNorm(rawLower.slice(operatorClauseStart,
     operatorClauseEnd === Infinity ? undefined : operatorClauseEnd));
-  const modernByCat = {
-    length: /\b(chilometro|chilometri|metro|metri|centimetro|centimetri|millimetro|millimetri)\b/,
-    weight: /\b(euro|chilogrammo|chilogrammi|grammo|grammi)\b|\bsalario\s+(?:giornaliero|moderno|odierno|mensile|annuale|di\s+oggi)\b/,
-    volume: /\b(litro|litri)\b/
-  };
   // Vero intervallo fra polo biblico e token moderno, in entrambi
   // i versi e con poli multi-parola («un chilometro rispetto a
   // uno stadio», «un braccio nautico rispetto a un metro»): mai
@@ -14777,10 +14898,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const prefix = bmAssistantNorm(rawLower.slice(
       prevHit ? prevHit.end : clauseStart, hit.start))
       .split(/\s+/).filter(Boolean);
-    const near = prefix.slice(-3), wider = prefix.slice(-4);
-    if (near.some(w => metricVerbRe.test(w))) return true;
-    if (wider.some(w => /^(quanto|quanta|quanti)$/.test(w))
-      && near.some(w => longAdjRe.test(w))) return true;
+    if (governingBeforeWords(prefix)) return true;
     const adjacent = prefix[prefix.length - 1] || "";
     if (qualifiedMetric(hit)) return true;
     // «Un lungo dito» e' anatomia, non cornice metrica: lungo/
@@ -14799,19 +14917,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     if (metricPredicateAfter(hit) || sharedVerbExplicit(hit)) return true;
     return false;
   };
-  // Cornice forte per singolo riscontro, unica fonte: parola
-  // forte globale non-lungo, oppure cornice che governa davvero
-  // quel riscontro (lungo adiacente a unita' di lunghezza non
-  // ambigua, verbo metrico vicino). La cornice locale di un
-  // riscontro («stadio lungo») non si propaga mai a unita'
-  // incidentali nella stessa frase («...e il denaro»): ogni
-  // ramo sotto interroga hitStrong(hit), mai un flag globale
-  // promosso da un altro riscontro. Mai il solo lungo/lunga
-  // narrativo globale.
   // Parola forte globale da sola («quanto amore ha Dio per il
   // denaro?») non governa nessun riscontro: conta solo il
-  // governo per-riscontro, in ogni ramo e nel flag intento.
-  const hitStrong = hit => strongGoverns(hit);
+  // governo per-riscontro strongGoverns, in ogni ramo e nel
+  // flag intento, mai un flag globale promosso da un altro
+  // riscontro o da una parola lontana nella stessa frase.
   // Coppia biblica valida, unica fonte per polo governato, terza
   // unita' dopo il confronto e rispetto parallelo: stessa unita'
   // solo non ambigua ai due poli, governata o in clausola breve;
@@ -15343,7 +15453,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const poleStrong = list.some(h => poleIds.includes(h.unitId)
     && inOperatorClause(h) && strongGoverns(h));
   const bareDenaroFigurato = hit => hit.unitId === "denaro" && !String(hit.qtyRaw || "").trim()
-    && !hitStrong(hit) && !nominalListWithExplicit(hit)
+    && !strongGoverns(hit) && !nominalListWithExplicit(hit)
     && !genericCore && !shortQuery && !explicitCompare
     // Denaro polo vero di una seconda clausola valida («differenza
     // tra la mina e la fede. E la mina vs il denaro?») non e'
@@ -15356,7 +15466,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // filtro. Terza unita' chiara dichiarata resta («differenza
   // denaro/canna e cinque talenti»: solo talenti, anche in frase
   // separata con quantita' esplicita).
-  if (directCompare && !explicitCompare && !strongFrameWords && !poleStrong && !genericCore
+  if (directCompare && !explicitCompare && !poleStrong && !genericCore
     && poleIds.length === 2
     && list.some(h => poleIds.includes(h.unitId)
       && bmMetrologyAmbiguousBareHit(h, false))
@@ -15399,7 +15509,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       return done(list.filter(hit => poleIds.includes(hit.unitId)
         || (!bareDenaroFigurato(hit) && clearSurvives(hit))));
     }
-    if (!strongFrameWords && !poleStrong && !genericCore) {
+    if (!poleStrong && !genericCore) {
       return done(list.filter(hit => !(poleIds.includes(hit.unitId) && inOperatorClause(hit))
         && !bareDenaroFigurato(hit) && clearSurvives(hit)));
     }
@@ -15408,7 +15518,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // («efa vs euro», «talento vs chilometro») senza cornice: nessun
   // confronto verificato, nessuna scheda residua del polo.
   if ((directCompare || /\brispetto\b/.test(normText)) && !explicitCompare
-    && !strongFrameWords && !poleStrong && !genericCore && poleIds.length === 1
+    && !poleStrong && !genericCore && poleIds.length === 1
     && Object.values(modernByCat).some(re => re.test(opClauseNorm))) {
     return done(list.filter(hit => !(poleIds.includes(hit.unitId) && inOperatorClause(hit))
       && !bareDenaroFigurato(hit) && clearSurvives(hit)));
@@ -15427,7 +15537,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // wantsMetrology spento; quantita' o domanda esplicita in altra
   // frase sopravvivono.
   if (/\brispetto\b/.test(normText) && !explicitCompare
-    && ((!strongFrameWords && !genericCore)
+    && ((!genericCore)
       // Cornice lontana in rispetto lungo («lettera lunga...
       // rispetto allo stadio e poi al chilometro»): nessuna
       // scheda residua. Governo per-riscontro, non lista di
@@ -15446,12 +15556,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // della mina», «la mina e la mina» in frase lunga): nessuna
   // scheda residua nel solo filtro; «la mina nella Bibbia» resta
   // per cornice bibbia/peso, come in wantsMetrology.
-  if (!strongFrameWords && !genericCore && !shortQuery
+  if (!genericCore && !shortQuery
     && !/\b(peso|bibbia)\b/.test(normText)
     && list.length && list.every(hit => !String(hit.qtyRaw || "").trim()
       && (hit.unit.requireQty || bmMetrologyAmbiguousBareHit(hit, false)))) {
     return done(list.filter(hit => !bareDenaroFigurato(hit) && clearSurvives(hit)
-      && (!inOperatorClause(hit) || hitStrong(hit)
+      && (!inOperatorClause(hit) || strongGoverns(hit)
         || nominalListWithExplicit(hit))));
   }
   if (list.some(isClearUnit)) return done(list.filter(hit => !bareDenaroFigurato(hit)
@@ -15465,9 +15575,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // cornice forte («quanto vale il denaro / la mina, quanto e' lungo
   // lo stadio»): resta lei, cade la forma ambigua nella stessa frase.
   const isAskedUnit = hit => !bmMetrologyAmbiguousBareHit(hit, false);
-  if (list.some(h => isAskedUnit(h) && hitStrong(h)))
+  if (list.some(h => isAskedUnit(h) && strongGoverns(h)))
     return done(list.filter(hit => !bareDenaroFigurato(hit)
-      && ((isAskedUnit(hit) && hitStrong(hit)) || isExplicitlyAsked(hit)
+      && ((isAskedUnit(hit) && strongGoverns(hit)) || isExplicitlyAsked(hit)
         || nominalListWithExplicit(hit))));
   // Query nominale corta («il dito», «la canna»): tre parole bastano;
   // «un dito nella Bibbia» (quattro) non accende la metrologia.
@@ -15488,7 +15598,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // Stessa forma ambigua ripetuta («con il dito... quanto e' lungo
   // il dito?»): resta solo l'occorrenza chiesta, mai il doppione.
   const explicitIds = new Set(list.filter(isExplicitlyAsked).map(h => h.unitId));
+  // RequireQty nuda incidentale con cornice generica lontana
+  // («il denaro non basta: quanto vale la fede?», «quanto vale
+  // la fede e la mina?», qualificatore altrui accanto): resta
+  // solo se governata, in lista nominale, confronto esplicito,
+  // query corta o cornice bibbia/peso, stessa verita' intento.
+  const bareRequireQtyIncidental = hit => hit.unit.requireQty
+    && !String(hit.qtyRaw || "").trim() && !strongGoverns(hit)
+    && !nominalListWithExplicit(hit) && !explicitCompare
+    && !shortQuery && !/\b(peso|bibbia)\b/.test(normText)
+    && !(!inOperatorClause(hit) && askedInOwnClause(hit));
   return done(list.filter(hit => !bareDenaroFigurato(hit)
+    && !bareRequireQtyIncidental(hit)
     && (!bmMetrologyAmbiguousBareHit(hit, false) || keepBareHit(hit))
     && !(explicitIds.has(hit.unitId) && !isExplicitlyAsked(hit))));
 }
