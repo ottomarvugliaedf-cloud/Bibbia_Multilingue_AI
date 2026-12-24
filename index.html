@@ -14309,7 +14309,15 @@ function bmFindBiblicalUnitsInText(txt, bookId, opts) {
 // qualifiedMetric, predicato), in prima come in seconda clausola.
 // Nucleo generico senza peso/pesi/bibbia figurati: unica fonte per
 // filtro schede e intento wantsMetrology, mai due copie da riallineare.
-const BM_METROLOGY_GENERIC_CORE_RE = /\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|valgono|quanto vale|vale|valore|converti|conversione|calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica|unita di misura)\b/;
+// Cornice calendario, unica fonte per nucleo generico e
+// seconda clausola: mesi, vigilie e ore bibliche governano
+// solo unita' calendar, mai cornice globale su altre categorie.
+const BM_METROLOGY_CALENDAR_FRAME_SRC =
+  "calendario|mese biblico|mesi biblici|vigilia|vigilie|ora biblica";
+const BM_METROLOGY_GENERIC_CORE_RE = new RegExp(
+  "\\b(misur(?:a|ano|ava|avano|e)|moneta|monete|valeva|valevano|"
+  + "valgono|quanto vale|vale|valore|converti|conversione|"
+  + BM_METROLOGY_CALENDAR_FRAME_SRC + "|unita di misura)\\b");
 // Confronto esplicito dichiarato fra unita': unica fonte filtro/intento.
 const BM_METROLOGY_COMPARE_RE = /\b(differenza|differenze|confronta|confronto|vs)\b/;
 // Zero puro in ogni forma («zero», «0 mila», «zero e zero», «zero
@@ -14399,6 +14407,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   };
   const modernUnitSrc = Object.values(modernWordsByCat).flat().join("|");
   const modernUnitRe = new RegExp("^(?:" + modernUnitSrc + ")$");
+  // Coda metrica pulita e testa lista nominale, precompilate
+  // una sola volta accanto alle altre fonti uniche: nessuna
+  // RegExp ricompilata a ogni riscontro nelle helper per-hit.
+  const cleanMetricTailRe = new RegExp(
+    "^\\s*(?:(?:(?:in|a|nella|nel|nello)\\s+(?:"
+    + modernUnitSrc
+    + ")(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?"
+    + "|(?:in|nella|nel|nello)\\s+(?:bibbia|totale|insieme)"
+    + "|oggi|attualmente|adesso|ora|circa)\\s*)*[.?!]*$", "i");
+  const nominalListHeadRe = new RegExp(
+    "^\\s*(?:(?:ed?|od?)\\s+)?(?:" + determinantSrc + ")?$", "i");
+  const calendarFrameRe = new RegExp(
+    "\\b(?:" + BM_METROLOGY_CALENDAR_FRAME_SRC + ")\\b");
   // Coordinazione fra due riscontri, unica fonte per predicato
   // dopo il soggetto, verbo condiviso e lista nominale: il
   // qualificatore adiacente del primo tema («dito biblico e la
@@ -14444,13 +14465,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && !bmMetrologyAmbiguousBareHit(hit, false)) {
       rest = rest.replace(/^\s*lung(?:o|a|hi|he)\b/i, "");
     }
-    return new RegExp(
-      "^\\s*(?:(?:(?:in|a|nella|nel|nello)\\s+(?:"
-      + modernUnitSrc
-      + ")(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?"
-      + "|(?:in|nella|nel|nello)\\s+(?:bibbia|totale|insieme)"
-      + "|oggi|attualmente|adesso|ora|circa)\\s*)*[.?!]*$", "i")
-      .test(rest);
+    return cleanMetricTailRe.test(rest);
   };
   // Coordinazione vera fra due riscontri, unica fonte per
   // predicato dopo il soggetto, verbo condiviso e lista
@@ -14601,7 +14616,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «quanto e' lungo il viaggio e lo stadio») rompe il governo.
   const governingBeforeWords = words => {
     if (words.slice(-3).some(w => metricVerbBeforeRe.test(w))) return true;
-    const functionWord = w => /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oi]|odiern[oi]|attual[ei]|antic[oa]|antich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
+    // Copula e aggettivo qualificante fra nome metrico e tema
+    // («misura biblica e' lo stadio», «moneta romana e' il
+    // denaro», «unita' di misura ebraica era la mina»): parole
+    // di governo come determinante e conversione, mai contenuto
+    // («misura della fede e lo stadio» resta fuori).
+    const functionWord = w => copulaRe.test(w)
+      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
     const tailOk = tail => {
       for (let i = 0; i < tail.length; i++) {
         if ((tail[i] === "in" || tail[i] === "a")
@@ -14660,9 +14681,57 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // condividono il predicato in qualunque ordine e numero
   // («il dito e la canna quanto misura?», «il cubito e il dito
   // quanto misurano?», «le dita quanto sono lunghe?»).
-  const metricPredicateAfter = hit => {
+  const metricPredicateAfter = (hit, ignoreCategoryVeto) => {
     if (raw == null || !Number.isInteger(hit.end)) return false;
     const rawText = String(raw);
+    // Veto di categoria sul predicato dopo il soggetto, stessa
+    // regola del verbo prima in coordinazione: forma fragile
+    // non qualificata non riceve predicato specifico di altra
+    // categoria («la mina e un dito: quanto pesano?» solo
+    // mina; «il cubito e un asse: quanto sono lunghi?» solo
+    // cubito; «lo stadio: quanto pesa?» fuori). Predicato
+    // neutro («quanto misura?», «e' una misura») e qualificato
+    // («dito biblico: quanto pesa?») restano dichiarati. Il
+    // primo costrutto metrico decide la categoria: un secondo
+    // predicato lontano non vetoa il primo neutro.
+    const verb = w => metricVerbWordRe.test(w || "");
+    const predicateKind = words => {
+      const kindOf = w => /^(?:pes(?:a|ano|ava|avano)|val(?:e|eva|evano|gono)|moneta|monete|valore)$/.test(w || "")
+        ? "weight" : longAdjRe.test(w || "")
+          || /^lunghezz[ae]$/.test(w || "") ? "length" : null;
+      if (verb(words[0]) || /^(moneta|monete)$/.test(words[0] || "")) {
+        return kindOf(words[0]);
+      }
+      for (let i = 0; i < Math.min(words.length, 4); i++) {
+        if (/^(quanto|quanta|quanti)$/.test(words[i])
+          && !words.slice(0, i).some(w => /^(ma|pero|tuttavia)$/.test(w))
+          && (verb(words[i + 1]) || longAdjRe.test(words[i + 1] || "")
+            || (copulaRe.test(words[i + 1] || "")
+              && longAdjRe.test(words[i + 2] || "")))) {
+          return kindOf(words[i + 1]) || kindOf(words[i + 2]);
+        }
+        if (copulaRe.test(words[i])) {
+          const rest = words.slice(i + 1, i + 5);
+          if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) return null;
+          const noun = rest.findIndex(w =>
+            /^(misura|misure|moneta|monete|unita)$/.test(w));
+          if (noun >= 0 && noun <= 1
+            && rest.slice(0, noun).every(w =>
+              /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(w))) {
+            return kindOf(rest[noun]);
+          }
+          if (longAdjRe.test(rest[0] || "")
+            && /^(quanto|quanta|quanti)$/.test(rest[1] || "")) return "length";
+        }
+      }
+      return null;
+    };
+    const predicateCategoryVeto = words => {
+      if (ignoreCategoryVeto || !hit.unit || !isFragileHit(hit)
+        || qualifiedMetric(hit)) return false;
+      const kind = predicateKind(words);
+      return Boolean(kind && kind !== hit.unit.cat);
+    };
     const sep = maskDots(rawText.slice(hit.end)).search(/[.?!;\n]/);
     let end = sep < 0 ? rawText.length : hit.end + sep;
     const next = list.filter(h => h !== hit && Number.isInteger(h.start)
@@ -14671,7 +14740,26 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     if (next) {
       const between = rawText.slice(hit.end, next.start);
       if (coordinatedPair(hit, next, "after")
-        && metricPredicateAfter(next)) return true;
+        && metricPredicateAfter(next, true)) {
+        // Predicato dopo l'intera catena coordinata: esiste
+        // anche se l'ultimo anello fragile e' vetoato per
+        // categoria, e governa ogni soggetto compatibile
+        // («la mina e un dito: quanto pesano?» mina resta,
+        // dito cade; ordine inverso allo stesso modo).
+        const chainHits = list.filter(h => Number.isInteger(h.start)
+          && h.start >= hit.start && h.start < end)
+          .sort((a, b) => a.start - b.start);
+        let last = next;
+        for (let i = chainHits.indexOf(next);
+          i >= 0 && i < chainHits.length - 1; i++) {
+          if (!coordBetween(rawText.slice(chainHits[i].end,
+            chainHits[i + 1].start))) break;
+          last = chainHits[i + 1];
+        }
+        const chainWords = bmAssistantNorm(rawText.slice(last.end, end))
+          .split(/\s+/).filter(Boolean).slice(0, 8);
+        return !predicateCategoryVeto(chainWords);
+      }
       end = next.start;
       // Punteggiatura prima dell'unita' seguente: il segmento
       // predicativo di hit finisce li'; costrutto metrico dopo
@@ -14767,7 +14855,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     }
     const words = bmAssistantNorm(rawText.slice(hit.end, end))
       .split(/\s+/).filter(Boolean).slice(0, 8);
-    const verb = w => metricVerbWordRe.test(w || "");
     // «Pesava sul cuore / sulla coscienza / nel cuore» e' figurato,
     // non predicato metrico del tema, anche con avverbio interposto
     // («pesava molto sul cuore»); conversione dichiarata resta
@@ -14796,7 +14883,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && !words.some((w, i) => (w === "in" || w === "a")
         && modernUnitRe.test(words[i + 1] || ""));
     if ((verb(words[0]) && !figurativePes)
-      || /^(moneta|monete)$/.test(words[0] || "")) return true;
+      || /^(moneta|monete)$/.test(words[0] || "")) {
+      return !predicateCategoryVeto(words);
+    }
     for (let i = 0; i < Math.min(words.length, 4); i++) {
       // «Quanto» lontano o dopo avversativa/due punti e' una
       // nuova clausola, non predicato del soggetto («il denaro
@@ -14806,15 +14895,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && !words.slice(0, i).some(w => /^(ma|pero|tuttavia)$/.test(w))
         && (verb(words[i + 1]) || longAdjRe.test(words[i + 1] || "")
           || (copulaRe.test(words[i + 1] || "")
-            && longAdjRe.test(words[i + 2] || "")))) return true;
+            && longAdjRe.test(words[i + 2] || "")))) {
+        return !predicateCategoryVeto(words);
+      }
       if (copulaRe.test(words[i])) {
         const rest = words.slice(i + 1, i + 5);
-        if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) return true;
+        if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) {
+          return !predicateCategoryVeto(words);
+        }
         const noun = rest.findIndex(w => /^(misura|misure|moneta|monete|unita)$/.test(w));
         if (noun >= 0 && noun <= 1
-          && rest.slice(0, noun).every(w => /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(w))) return true;
+          && rest.slice(0, noun).every(w => /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(w))) {
+          return !predicateCategoryVeto(words);
+        }
         if (longAdjRe.test(rest[0] || "")
-          && /^(quanto|quanta|quanti)$/.test(rest[1] || "")) return true;
+          && /^(quanto|quanta|quanti)$/.test(rest[1] || "")) {
+          return !predicateCategoryVeto(words);
+        }
       }
     }
     return false;
@@ -15291,9 +15388,16 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // e opere. Quanto amore ha Dio per il denaro?» resta spenta
     // come in clausola singola; domanda vera nella propria frase
     // resta chiesta da strongGoverns/predicato/lista nominale).
+    // Calendario in seconda clausola come in prima: cornice
+    // calendario governa solo unita' calendar («differenza tra
+    // fede e opere. Qual e' il calendario di Nisan?», «quali
+    // sono le vigilie, come la quarta vigilia?»), mai denaro o
+    // mina incidentali nella stessa frase.
     if (!directOp && !rispettoOp) return qualifiedMetric(hit)
       || metricPredicateAfter(hit) || nominalListWithExplicit(hit)
-      || (!ambiguous && strongGoverns(hit));
+      || (!ambiguous && strongGoverns(hit))
+      || Boolean(hit.unit && hit.unit.cat === "calendar"
+        && calendarFrameRe.test(clauseNorm));
     // Cornice forte che governa davvero questa unita' («quanto
     // vale la mina rispetto...», domanda metrica nella stessa
     // clausola) resta chiesta; parola forte narrativa incidentale
@@ -15450,8 +15554,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // «lo stadio», congiunzione di ripresa E/Ed/O/Od inclusa.
     // Contenuto prima del primo tema («amavano la mina») non e'
     // lista nominale.
-    if (!new RegExp("^\\s*(?:(?:ed?|od?)\\s+)?(?:"
-      + determinantSrc + ")?$", "i")
+    if (!nominalListHeadRe
       .test(rawLower.slice(clauseStart, sorted[0].start))) return false;
     // Qualificatore adiacente dopo la superficie («braccio
     // nautico e lo stadio») appartiene al primo tema, non rompe
