@@ -14409,7 +14409,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // ogni ramo; contenuto narrativo dopo la conversione
   // («mina in grammi nel racconto e la libbra») non coordina.
   const coordConvRe = new RegExp(
-    "^\\s*(?:in|a)\\s+(?:" + modernUnitSrc + ")"
+    "^\\s*(?:in|a)\\s+(" + modernUnitSrc + ")"
     + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\b", "i");
   const coordRest = between => {
     let rest = String(between || "");
@@ -14499,8 +14499,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // lo esenta, mai la conversione di un altro anello.
     const ownRest = b !== last && Number.isInteger(b.end)
       ? rawLower.slice(b.end, last ? last.start : undefined) : "";
-    const ownConv = ownRest.match(new RegExp(
-      "^\\s*(?:in|a)\\s+(" + modernUnitSrc + ")\\b", "i"));
+    const ownConv = ownRest.match(coordConvRe);
     const ownDeclares = Boolean(b.unit && ((ownConv
         && (modernWordsByCat[b.unit.cat] || [])
           .includes(ownConv[1].toLowerCase()))
