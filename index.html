@@ -13866,6 +13866,9 @@ const BM_METROLOGY_DIGIT_MILA_RE = new RegExp(
 const BM_METROLOGY_DIGIT_RE = new RegExp(
   "^(" + BM_METROLOGY_DIGIT_TOKEN_SRC
   + ")(?:\\s+e\\s+(mezz[oa]))?(?:\\s+(?:di|d))?$");
+// Composto «duemila / duemilacinquecento», precompilato a
+// livello di modulo come le altre regex del parser quantita'.
+const BM_METROLOGY_MILA_COMPOUND_RE = /^([a-z]+)mila([a-z]*)$/;
 
 function parseItalianBibleQuantity(rawQtyStr) {
   const s = normalizeForSearch(String(rawQtyStr || "")).replace(/['‘’ʼ]+$/g, "").replace(/\s+/g, " ").trim();
@@ -13928,7 +13931,6 @@ function parseItalianBibleQuantity(rawQtyStr) {
       return val > 0 ? val : 1;
     }
   }
-  const milaCompoundRe = /^([a-z]+)mila([a-z]*)$/;
   // Token in cifre formattato italiano, unica lettura: migliaia col
   // punto e decimali con la virgola («1.000,50» = 1000,5, mai 0,5),
   // frazione «1/2», decimale «1,5»/«1.5».
@@ -14000,7 +14002,7 @@ function parseItalianBibleQuantity(rawQtyStr) {
       const tailVal = parseCompoundItalianWord(w.slice(5));
       return tailVal > 0 ? 1000 + tailVal : 0;
     }
-    const milaM = w.match(milaCompoundRe);
+    const milaM = w.match(BM_METROLOGY_MILA_COMPOUND_RE);
     if (milaM) {
       const mult = parseCompoundItalianWord(milaM[1]);
       if (mult <= 0) return 0;
@@ -14098,7 +14100,7 @@ function parseItalianBibleQuantity(rawQtyStr) {
       lastScale = 1000000;
       continue;
     }
-    const milaComp = p.match(milaCompoundRe);
+    const milaComp = p.match(BM_METROLOGY_MILA_COMPOUND_RE);
     if (milaComp) {
       const mult = parseCompoundItalianWord(milaComp[1]);
       if (mult <= 0) return 1;
@@ -14427,7 +14429,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // chiude il tema alla punteggiatura.
   const cleanHeadRe = new RegExp(
     "^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|dunque)\\s+)?(?:"
-    + determinantSrc + ")?$", "i");
+    + determinantSrc
+    + "|(?:in|nel|nella|nello|nei|negli|nelle)\\s+)?$", "i");
   // Congiunzione fra poli / terza in congiunzione, unica fonte
   // per selectGovernedEntities e seconda clausola («a confronto
   // e la canna», «cubito ed il palmo rispetto al metro»):
@@ -14483,7 +14486,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const modernWordsByCat = {
     length: ["chilometro", "chilometri", "km", "metro", "metri",
       "centimetro", "centimetri", "cm", "millimetro", "millimetri",
-      "mm", "decimetro", "decimetri", "piede", "piedi"],
+      "mm", "decimetro", "decimetri"],
     weight: ["euro", "chilogrammo", "chilogrammi", "kg", "chilo",
       "chili", "grammo", "grammi", "etto", "etti", "tonnellata",
       "tonnellate", "oncia", "once", "quintale", "quintali"],
@@ -14494,11 +14497,29 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // Categoria di un'unita' moderna, unica fonte per ogni
   // dichiarazione di conversione (complemento proprio, legame
   // ellittico, predicato e veto di categoria).
-  const modernCatOf = w => Object.keys(modernWordsByCat)
-    .find(cat => modernWordsByCat[cat]
-      .includes(String(w || "").toLowerCase())) || null;
+  // «Piede/piedi» nudo e' anatomia e locuzione («a piedi»,
+  // «ai piedi», «dito rispetto ai piedi»), mai unita' moderna:
+  // vale solo qualificato («piedi inglesi / imperiali /
+  // americani»), in ogni ramo come «salario giornaliero».
+  const piedeQualificatoRe =
+    /^(?:pied[ei]|pollic[ei])\s+(?:ingles[ei]|imperial[ei]|american[oi])$/;
+  const modernCatOf = w => piedeQualificatoRe
+      .test(String(w || "").toLowerCase()) ? "length"
+    : Object.keys(modernWordsByCat)
+      .find(cat => modernWordsByCat[cat]
+        .includes(String(w || "").toLowerCase())) || null;
+  // Unita' moderna alla posizione i nelle parole: token singolo
+  // oppure coppia qualificata «piedi inglesi» (2 parole), unica
+  // fonte per governo prima del tema e predicato dopo.
+  const modernAt = (words, i) => modernUnitRe.test(words[i] || "") ? 1
+    : (/^(?:pied[ei]|pollic[ei])$/.test(words[i] || "")
+      && /^(ingles[ei]|imperial[ei]|american[oi])$/
+        .test(words[i + 1] || "") ? 2 : 0);
+  const modernCatAt = (words, i) => modernAt(words, i) === 2
+    ? "length" : modernCatOf(words[i]);
   const modernByCat = {
-    length: new RegExp("\\b(" + modernWordsByCat.length.join("|") + ")\\b"),
+    length: new RegExp("\\b(" + modernWordsByCat.length.join("|") + ")\\b"
+      + "|\\b(?:pied[ei]|pollic[ei])\\s+(?:ingles[ei]|imperial[ei]|american[oi])\\b"),
     weight: new RegExp("\\b(" + modernWordsByCat.weight.join("|") + ")\\b"
       + "|\\bsalario\\s+(?:giornaliero|moderno|odierno|mensile|annuale|di\\s+oggi)\\b"),
     volume: new RegExp("\\b(" + modernWordsByCat.volume.join("|") + ")\\b")
@@ -14509,7 +14530,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const modernGlobalByCat = Object.fromEntries(
     Object.entries(modernByCat)
       .map(([cat, re]) => [cat, new RegExp(re.source, "g")]));
-  const modernUnitSrc = Object.values(modernWordsByCat).flat().join("|");
+  const modernUnitSrc = Object.values(modernWordsByCat).flat().join("|")
+    + "|(?:pied[ei]|pollic[ei])\\s+(?:ingles[ei]|imperial[ei]|american[oi])";
   const modernUnitRe = new RegExp("^(?:" + modernUnitSrc + ")$");
   // Coda metrica pulita e testa lista nominale, precompilate
   // una sola volta accanto alle altre fonti uniche: nessuna
@@ -14742,7 +14764,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // libbre nella parabola fa la mina?», «la mina quante libbre
   // fa male?») non governa il soggetto.
   const equivalenceVerbRe =
-    /^(?:contiene|contengono|conteneva|contenevano|forma|formano|formava|formavano)$/;
+    /^(?:contiene|contengono|conteneva|contenevano|forma|formano|formava|formavano|ha|hanno|aveva|avevano)$/;
   const equivalencePredicateRe = new RegExp(
     "^(?:" + metricVerbCoreSrc + ")$");
   const equivalenceSegWord = w => copulaRe.test(w)
@@ -14756,6 +14778,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // Categoria del predicato e oggetto interiore figurato,
   // uniche fonti per grammatica predicativa, ellissi e
   // «pesava sul cuore»: mai copie da riallineare.
+  const pesaVerbRe = /^pes(?:a|ano|ava|avano)$/;
   const weightKindRe =
     /^(?:pes(?:a|ano|ava|avano)|moneta|monete|valore)$/;
   const abstractPesNounRe =
@@ -14834,8 +14857,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         if (metricVerbWordRe.test(tail[i])
           || equivalenceVerbRe.test(tail[i])
           || /^(fa|fanno)$/.test(tail[i])) continue;
+        // Esistenziale «ci/vi sono» fra unita' moderna e tema
+        // («quanti metri ci sono nello stadio?», «quanti
+        // grammi vi sono nella mina?»): parola di governo
+        // come copula, mai contenuto («ci sono nella
+        // parabola e lo stadio» resta fuori da tailOk).
+        if ((tail[i] === "ci" || tail[i] === "vi")
+          && (copulaRe.test(tail[i + 1] || "")
+            || /^(sta|stanno)$/.test(tail[i + 1] || ""))) {
+          i++; continue;
+        }
         if ((tail[i] === "in" || tail[i] === "a")
-          && modernUnitRe.test(tail[i + 1] || "")) { i++; continue; }
+          && modernAt(tail, i + 1)) { i += modernAt(tail, i + 1); continue; }
+        if (modernAt(tail, i) === 2) { i++; continue; }
         if ((tail[i] === "in" || tail[i] === "nella" || tail[i] === "nel"
           || tail[i] === "nello")
           && /^(bibbia|totale|insieme)$/.test(tail[i + 1] || "")) { i++; continue; }
@@ -14849,17 +14883,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // corrisponde la mina?», «quanti chili pesa la mina?»:
       // quanto + unita' moderna governa il tema seguente
       // come quanto + verbo, in ogni categoria.
-      if (quantoWordRe.test(words[i])
-        && modernUnitRe.test(words[i + 1] || "")
-        && tailOk(words.slice(i + 2))) return true;
+      if (quantoWordRe.test(words[i]) && modernAt(words, i + 1)
+        && tailOk(words.slice(i + 1 + modernAt(words, i + 1))))
+        return true;
       // Conversione in testa senza verbo («in grammi la
       // mina?», «in chili la mina?», «a quanti...» sopra):
       // complemento moderno governa il tema seguente.
       if ((words[i] === "in" || words[i] === "a")
         && words.slice(0, i).every(w =>
           /^(ora|allora|invece|poi|dunque|anche)$/.test(w))
-        && modernUnitRe.test(words[i + 1] || "")
-        && tailOk(words.slice(i + 2))) return true;
+        && modernAt(words, i + 1)
+        && tailOk(words.slice(i + 1 + modernAt(words, i + 1))))
+        return true;
       if (metricVerbBeforeRe.test(words[i])
         && !(quantoWordRe.test(words[i])
           && /^(fa|fanno)$/.test(words[i + 1] || "")
@@ -14949,16 +14984,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           || /^(moneta|monete)$/.test(w)) {
           return { kind: kindOf(w) };
         }
-        if (faRe.test(w) && (modernUnitRe.test(words[i + 1] || "")
+        if (faRe.test(w) && (modernAt(words, i + 1)
           || (quantoWordRe.test(words[i + 1] || "")
-            && modernUnitRe.test(words[i + 2] || "")))) {
-          const cat = modernCatOf(modernUnitRe.test(words[i + 1] || "")
-            ? words[i + 1] : words[i + 2]);
+            && modernAt(words, i + 2)))) {
+          const cat = modernAt(words, i + 1)
+            ? modernCatAt(words, i + 1) : modernCatAt(words, i + 2);
           return { kind: cat };
         }
-        if ((w === "in" || w === "a")
-          && modernUnitRe.test(words[i + 1] || "")) {
-          return { kind: modernCatOf(words[i + 1]) };
+        if ((w === "in" || w === "a") && modernAt(words, i + 1)) {
+          return { kind: modernCatAt(words, i + 1) };
         }
       }
       if (w === "a" && ((words[i + 1] === "cosa"
@@ -14970,10 +15004,26 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       if (quantoWordRe.test(w)
         && !words.slice(0, i).some(x => /^(ma|pero|tuttavia)$/.test(x))) {
         const n1 = words[i + 1] || "", n2 = words[i + 2] || "";
-        if (modernUnitRe.test(n1)
-          && (!n2 || copulaRe.test(n2) || verb(n2) || faRe.test(n2)
-            || equivalenceVerbRe.test(n2))) {
-          return { kind: modernCatOf(n1) };
+        const modernLen = modernAt(words, i + 1);
+        if (modernLen) {
+          const after = words[i + 1 + modernLen] || "";
+          const after2 = words[i + 2 + modernLen] || "";
+          // «Quanti metri ci/vi sono?» e «quanti grammi ha?»
+          // dopo il soggetto come nell'ordine inverso; «ha»
+          // con complemento narrativo («quanti metri ha
+          // percorso?») non e' equivalenza.
+          if (!after || copulaRe.test(after) || verb(after)
+            || faRe.test(after)
+            || ((after === "ci" || after === "vi")
+              && (copulaRe.test(after2)
+                || /^(sta|stanno)$/.test(after2)))
+            || (equivalenceVerbRe.test(after)
+              && (!/^(ha|hanno|aveva|avevano)$/.test(after)
+                || !after2
+                || /^(in|a|di|nella|nel|nello|nelle|nei|negli|e|ed|ma|mentre|invece|inoltre)$/
+                  .test(after2)))) {
+            return { kind: modernCatAt(words, i + 1) };
+          }
         }
         if (equivalenceVerbRe.test(n1)) return { kind: null };
         if (verb(n1) || metricAdjRe(n1)
@@ -14991,8 +15041,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           return { kind: null };
         }
         if ((rest[0] === "in" || rest[0] === "a")
-          && modernUnitRe.test(rest[1] || "")) {
-          return { kind: modernCatOf(rest[1]) };
+          && modernAt(rest, 1)) {
+          return { kind: modernCatAt(rest, 1) };
         }
         const noun = rest.findIndex(x =>
           /^(misura|misure|moneta|monete|unita)$/.test(x));
@@ -15102,9 +15152,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const beforeWords = bmAssistantNorm(seg.slice(0, cut))
       .split(/\s+/).filter(Boolean);
     const convIdx = beforeWords.findIndex((w, i) =>
-      (w === "in" || w === "a") && modernUnitRe.test(beforeWords[i + 1] || ""));
+      (w === "in" || w === "a") && modernAt(beforeWords, i + 1));
     const predConvCat = convIdx >= 0
-      ? modernCatOf(beforeWords[convIdx + 1]) : null;
+      ? modernCatAt(beforeWords, convIdx + 1) : null;
     if (predConvCat && hit.unit && predConvCat !== hit.unit.cat
       && isFragileHit(hit)) return rest;
     if (bmMetrologyAmbiguousBareHit(hit, false) && prev.unit && hit.unit
@@ -15173,9 +15223,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         return chain.slice(lo, hi + 1);
       };
       const convIdx = words.findIndex((w, i) =>
-        (w === "in" || w === "a") && modernUnitRe.test(words[i + 1] || ""));
+        (w === "in" || w === "a") && modernAt(words, i + 1));
       if (convIdx >= 0) {
-        const convCat = modernCatOf(words[convIdx + 1]);
+        const convCat = modernCatAt(words, convIdx + 1);
         if (!convCat || convCat === hit.unit.cat) return false;
         // Forma ambigua nuda («un dito», «una canna», «un
         // asse») sotto conversione di altra categoria cade
@@ -15302,7 +15352,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         const afterWords = bmAssistantNorm(afterSeg)
           .split(/\s+/).filter(Boolean);
         const a0 = afterWords[0] || "", a1 = afterWords[1] || "";
-        const figurative = /^pes(?:a|ano|ava|avano)$/.test(a0)
+        const figurative = pesaVerbRe.test(a0)
           && afterWords.slice(1, 4)
             .some(w => abstractPesNounRe.test(w));
         if (!figurative
@@ -15425,7 +15475,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // Preposizione elisa rimossa dalla normalizzazione
     // («nell'anima», «sull'anima»): oggetto interiore diretto
     // dopo il verbo/avverbio e' figurato allo stesso modo.
-    const figurativePes = /^pes(?:a|ano|ava|avano)$/.test(words[0] || "")
+    const figurativePes = pesaVerbRe.test(words[0] || "")
       && ((figurativePrepRe.test(pesPrep)
         && (pesIdx === 1 || /^(su|sul|sullo|sulla|sui|sugli|sulle|sull)$/.test(pesPrep)
           || pesAbstract))
