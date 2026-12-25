@@ -13845,6 +13845,27 @@ const BM_BIBLICAL_UNITS = [
 
 const BM_BIBLICAL_UNITS_BY_ID = new Map(BM_BIBLICAL_UNITS.map(u => [u.id, u]));
 let bmUnitsMatcherCache = null;
+// Token numerico in cifre, unica fonte per parser quantita' e
+// matcher unita': migliaia col punto, frazione, decimale con
+// virgola o punto, mai copie da riallineare fra i due motori.
+// Regex dei quattro rami in cifre precompilate una sola volta
+// a livello di modulo, mai ricompilate a ogni quantita' letta.
+const BM_METROLOGY_DIGIT_TOKEN_SRC =
+  "(?:\\d{1,3}(?:[.\\s\\u00A0\\u202F]\\d{3})+(?:,\\d+)?|\\d+\\s*/\\s*\\d+|\\d+(?:[.,]\\d+)?)";
+// Parola di scala, unica fonte per frazione mista e intervalli
+// con estremo nullo («due mila o zero mila» mai rimoltiplicato).
+const BM_METROLOGY_SCALE_WORD_RE = /mila|mille|milion/i;
+const BM_METROLOGY_DIGIT_TAIL_RE = new RegExp(
+  "^(" + BM_METROLOGY_DIGIT_TOKEN_SRC
+  + ")\\s*(mila|milion[ei])(?:\\s+e\\s+|\\s+)(?!(?:di|d)$)(.+)$");
+const BM_METROLOGY_DIGIT_MILIONI_RE = new RegExp(
+  "^(" + BM_METROLOGY_DIGIT_TOKEN_SRC
+  + ")\\s*milion[ei](?:\\s+(?:di|d))?$");
+const BM_METROLOGY_DIGIT_MILA_RE = new RegExp(
+  "^(" + BM_METROLOGY_DIGIT_TOKEN_SRC + ")\\s*mila(?:\\s+(?:di|d))?$");
+const BM_METROLOGY_DIGIT_RE = new RegExp(
+  "^(" + BM_METROLOGY_DIGIT_TOKEN_SRC
+  + ")(?:\\s+e\\s+(mezz[oa]))?(?:\\s+(?:di|d))?$");
 
 function parseItalianBibleQuantity(rawQtyStr) {
   const s = normalizeForSearch(String(rawQtyStr || "")).replace(/['‘’ʼ]+$/g, "").replace(/\s+/g, " ").trim();
@@ -13876,7 +13897,7 @@ function parseItalianBibleQuantity(rawQtyStr) {
     // «2 e 1/2 mila e mezzo» = 2.500,5: il mezzo finale e' mezza
     // unita', mai mezza scala ne' un secondo migliaio sommato.
     const val = (scale === 1 ? whole + frac
-      : /mila|mille|milion/i.test(mixedFracM[1]) ? whole + frac * scale
+      : BM_METROLOGY_SCALE_WORD_RE.test(mixedFracM[1]) ? whole + frac * scale
       : (whole + frac) * scale) + (mixedFracM[5] ? 0.5 : 0);
     return val > 0 ? val : 1;
   }
@@ -13907,12 +13928,6 @@ function parseItalianBibleQuantity(rawQtyStr) {
       return val > 0 ? val : 1;
     }
   }
-  // Token numerico in cifre, unica sorgente per scala con coda,
-  // milioni/mila senza coda e token nudo: migliaia col punto,
-  // decimale con virgola o punto, frazione, mai copie da
-  // riallineare fra i quattro rami.
-  const digitTokenSrc =
-    "\\d{1,3}(?:[.\\s\\u00A0\\u202F]\\d{3})+(?:,\\d+)?|\\d+(?:[.,]\\d+)?|\\d+\\s*/\\s*\\d+";
   const milaCompoundRe = /^([a-z]+)mila([a-z]*)$/;
   // Token in cifre formattato italiano, unica lettura: migliaia col
   // punto e decimali con la virgola («1.000,50» = 1000,5, mai 0,5),
@@ -13946,7 +13961,7 @@ function parseItalianBibleQuantity(rawQtyStr) {
   // Cifra + scala + coda («2 mila e duecento», «0,5 mila e
   // duecento»): base scalata piu' coda reale, mai mille di default
   // dal ciclo parole che non legge i token in cifre.
-  const digitTailM = s.match(new RegExp("^(" + digitTokenSrc + ")\\s*(mila|milion[ei])(?:\\s+e\\s+|\\s+)(?!(?:di|d)$)(.+)$"));
+  const digitTailM = s.match(BM_METROLOGY_DIGIT_TAIL_RE);
   if (digitTailM) {
     return parseDigitToken(digitTailM[1]) * (digitTailM[2] === "mila" ? 1000 : 1000000)
       + parseScaleTail(digitTailM[2], digitTailM[3], 0);
@@ -13954,17 +13969,17 @@ function parseItalianBibleQuantity(rawQtyStr) {
   // Scala in cifre senza coda («2 milioni», «0,5 mila»): la coda
   // «e mezzo/cinquecento/duecento» e' gia' chiusa da zeroTailM e
   // digitTailM qui sopra, nessun gruppo ombreggiato da ripetere.
-  const digitMilM = s.match(new RegExp("^(" + digitTokenSrc + ")\\s*milion[ei](?:\\s+(?:di|d))?$"));
+  const digitMilM = s.match(BM_METROLOGY_DIGIT_MILIONI_RE);
   if (digitMilM) {
     const baseVal = parseDigitToken(digitMilM[1]);
     return Number.isFinite(baseVal) && baseVal > 0 ? baseVal * 1000000 : 1;
   }
-  const digitMilaM = s.match(new RegExp("^(" + digitTokenSrc + ")\\s*mila(?:\\s+(?:di|d))?$"));
+  const digitMilaM = s.match(BM_METROLOGY_DIGIT_MILA_RE);
   if (digitMilaM) {
     const v = parseDigitToken(digitMilaM[1]);
     return Number.isFinite(v) && v > 0 ? v * 1000 : 1;
   }
-  const digitM = s.match(new RegExp("^(" + digitTokenSrc + ")(?:\\s+e\\s+(mezz[oa]))?(?:\\s+(?:di|d))?$"));
+  const digitM = s.match(BM_METROLOGY_DIGIT_RE);
   if (digitM) {
     const val = parseDigitToken(digitM[1]) + (digitM[2] ? 0.5 : 0);
     return Number.isFinite(val) && val > 0 ? val : 1;
@@ -14143,11 +14158,10 @@ function getBiblicalUnitsMatcher() {
   // Token in cifre unico ovunque: migliaia col punto e decimali con
   // la virgola («1.000,50 denari»), frazione («1/2 cubito»),
   // decimale semplice; mai la sola coda decimale agganciata.
-  const digitPat = "(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+(?:,\\d+)?|\\d+\\s*\\/\\s*\\d+|\\d+(?:[.,]\\d+)?)";
   const virgolaPat = `(?:zero|uno|un|una|due|tre|quattro|cinque|sei|sette|otto|nove|\\d+)\\s+virgola\\s+(?:(?:zero|uno|un|una|due|tre|quattro|cinque|sei|sette|otto|nove)(?:\\s+(?:zero|uno|un|una|due|tre|quattro|cinque|sei|sette|otto|nove))*|\\d{1,3})(?:\\s*(?:mila|milion[ei]))?(?:\\s+e\\s+mezz[oa])?(?:\\s+(?:di|d(?=${aposPat})))?`;
-  const numWord = `(?:${virgolaPat}|(?:(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+(?:,\\d+)?|\\d+(?:[.,]\\d+)?|zero|mille|${baseSmallPat})(?:\\s*(?:mila|milion[ei]))?\\s+e\\s+\\d+\\s*\\/\\s*\\d+(?:\\s*(?:mila|milion[ei]))?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)(?:\\s+e\\s+mezz[oa])?\\s+(?:di|d(?=${aposPat}))|(?:(?:${digitPat}|mezz[oa]|zero|${baseSmallPat})\\s*milion[ei](?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:(?:${baseSmallPat}|zero|${digitPat})\\s*)mila(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?|mille(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?|mezz(?:[oa]|(?=${aposPat}))|zero(?:\\s+(?:di|d(?=${aposPat})))?|0+(?:[.,]0+)?(?:\\s+(?:di|d(?=${aposPat})))?|${baseSmallPat})`;
+  const numWord = `(?:${virgolaPat}|(?:(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3})+(?:,\\d+)?|\\d+(?:[.,]\\d+)?|zero|mille|${baseSmallPat})(?:\\s*(?:mila|milion[ei]))?\\s+e\\s+\\d+\\s*\\/\\s*\\d+(?:\\s*(?:mila|milion[ei]))?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:un\\s+(?:decimo|quarto|terzo)|(?:due|tre)\\s+decimi|tre\\s+quarti|due\\s+terzi)(?:\\s+e\\s+mezz[oa])?\\s+(?:di|d(?=${aposPat}))|(?:(?:${BM_METROLOGY_DIGIT_TOKEN_SRC}|mezz[oa]|zero|${baseSmallPat})\\s*milion[ei](?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?)|(?:(?:${baseSmallPat}|zero|${BM_METROLOGY_DIGIT_TOKEN_SRC})\\s*)mila(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?(?:\\s+(?:di|d(?=${aposPat})))?|mille(?:${baseSmallPat}|\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${baseSmallPat}))?|mezz(?:[oa]|(?=${aposPat}))|zero(?:\\s+(?:di|d(?=${aposPat})))?|0+(?:[.,]0+)?(?:\\s+(?:di|d(?=${aposPat})))?|${baseSmallPat})`;
   const millionDigitsPat = `(?:\\d{1,3}(?:[.\\u00A0\\u202F ]\\d{3}){2,}|\\d{7,})(?:\\s+(?:di|d(?=${aposPat})))?`;
-  const qtyPart = `(?:((?:${digitPat}\\s+o\\s+${digitPat}\\s*(?:mila(?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?|milion[ei](?:\\s+(?:e\\s+)?(?:mezz[oa]|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${digitPat}\\s*(?:mila|milion[ei])(?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${numWord}))?(?:\\s+(?:di|d(?=${aposPat})))?|(?:${digitPat}|${numWord})\\s+o\\s+(?:${digitPat}|${numWord})(?:\\s+e\\s+(?:mezz[oa]|${numWord}|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${millionDigitsPat}|${digitPat}(?:\\s+e\\s+mezz[oa])?(?:\\s+(?:di|d(?=${aposPat})))?|(?:${numWord}(?:\\s+(?:e\\s+)?${numWord}){1,2}(?:\\s+(?:di|d(?=${aposPat})))?|${numWord}))(?:\\s+|${aposPat}\\s*))`;
+  const qtyPart = `(?:((?:${BM_METROLOGY_DIGIT_TOKEN_SRC}\\s+o\\s+${BM_METROLOGY_DIGIT_TOKEN_SRC}\\s*(?:mila(?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?|milion[ei](?:\\s+(?:e\\s+)?(?:mezz[oa]|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${BM_METROLOGY_DIGIT_TOKEN_SRC}\\s*(?:mila|milion[ei])(?:\\s+(?:e\\s+)?(?:mezz[oa]|cinquecento|\\d{1,3}|${numWord}))?(?:\\s+(?:di|d(?=${aposPat})))?|(?:${BM_METROLOGY_DIGIT_TOKEN_SRC}|${numWord})\\s+o\\s+(?:${BM_METROLOGY_DIGIT_TOKEN_SRC}|${numWord})(?:\\s+e\\s+(?:mezz[oa]|${numWord}|\\d{1,3}))?(?:\\s+(?:di|d(?=${aposPat})))?)|${millionDigitsPat}|${BM_METROLOGY_DIGIT_TOKEN_SRC}(?:\\s+e\\s+mezz[oa])?(?:\\s+(?:di|d(?=${aposPat})))?|(?:${numWord}(?:\\s+(?:e\\s+)?${numWord}){1,2}(?:\\s+(?:di|d(?=${aposPat})))?|${numWord}))(?:\\s+|${aposPat}\\s*))`;
   const rgx = new RegExp(`(^|[^\\p{L}\\p{N}])(?:${qtyPart})?(${unitAlt})(?:(\\s+e\\s+mezz[oa]))?(?![\\p{L}\\p{N}])`, "giu");
   bmUnitsMatcherCache = { rgx, formLookup };
   return bmUnitsMatcherCache;
@@ -14221,13 +14235,13 @@ function bmBiblicalUnitResolvedTarget(unitObj, qtyRaw, halfSuffix, bookId) {
     else {
       // Scala condivisa solo se il sinistro non la porta gia':
       // «due mila o zero mila» / «2000 o 0 mila» mai rimoltiplicati.
-      if (qty < 1000 && !/mila|mille|milion/i.test(rangeParts[0])) {
+      if (qty < 1000 && !BM_METROLOGY_SCALE_WORD_RE.test(rangeParts[0])) {
         if (/milion[ei]/i.test(rangeParts[1])) qty *= 1000000;
         else if (/mila/i.test(rangeParts[1])) qty *= 1000;
       }
       qtyMax = null;
     }
-  } else if (rangeParts.length > 1 && qty < 1000 && !/mila|mille|milion/i.test(rangeParts[0])) {
+  } else if (rangeParts.length > 1 && qty < 1000 && !BM_METROLOGY_SCALE_WORD_RE.test(rangeParts[0])) {
     if (/milion[ei]\b/i.test(rangeParts[1])) qty *= 1000000;
     else if (/mila/i.test(rangeParts[1])) qty *= 1000;
   }
@@ -14386,6 +14400,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     + "ciascun[oa]?|qualche";
   const determinantWordRe = new RegExp(
     "^(?:" + determinantWordSrc + "|l|quest|quell)$");
+  // Parole-funzione fra verbo metrico e tema, precompilata una
+  // sola volta accanto alle altre fonti uniche: mai ricompilata
+  // a ogni riscontro in governingBeforeWords.
+  const functionWordRe = new RegExp("^(?:"
+    + determinantWordSrc
+    + "|l|d|dell|all|dall|coll|quest|quell|incirca|"
+    + "approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|"
+    + "antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|"
+    + "grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|"
+    + "babilones[ei]|giudaic[oa]|giudaich[ei]|di|a|da|con|tra|in|"
+    + "nella|nel|nello|nelle|nei|negli|"
+    + "fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|"
+    + "agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|"
+    + "colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|"
+    + "esattamente|davvero|antica?mente|allora|ed|ma|mentre|"
+    + "invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|"
+    + "nautic(?:o|a|i|he))$");
   const determinantSrc = "(?:(?:" + determinantWordSrc + ")\\s+"
     + "|(?:l|un|quest|quell)['‘’ʼ]\\s*)";
   // Testa pulita di clausola, unica fonte per coordinazione e
@@ -14452,10 +14483,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const modernWordsByCat = {
     length: ["chilometro", "chilometri", "km", "metro", "metri",
       "centimetro", "centimetri", "cm", "millimetro", "millimetri",
-      "mm", "decimetro", "decimetri"],
+      "mm", "decimetro", "decimetri", "piede", "piedi"],
     weight: ["euro", "chilogrammo", "chilogrammi", "kg", "chilo",
       "chili", "grammo", "grammi", "etto", "etti", "tonnellata",
-      "tonnellate"],
+      "tonnellate", "oncia", "once", "quintale", "quintali"],
     volume: ["litro", "litri", "millilitro", "millilitri", "ml",
       "decilitro", "decilitri", "dl", "centilitro", "centilitri",
       "cl"]
@@ -14472,6 +14503,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       + "|\\bsalario\\s+(?:giornaliero|moderno|odierno|mensile|annuale|di\\s+oggi)\\b"),
     volume: new RegExp("\\b(" + modernWordsByCat.volume.join("|") + ")\\b")
   };
+  // Forme globali per cercare ogni token moderno nella clausola
+  // dell'operatore, precompilate una sola volta accanto a
+  // modernByCat: matchAll clona la regex, lastIndex mai mutato.
+  const modernGlobalByCat = Object.fromEntries(
+    Object.entries(modernByCat)
+      .map(([cat, re]) => [cat, new RegExp(re.source, "g")]));
   const modernUnitSrc = Object.values(modernWordsByCat).flat().join("|");
   const modernUnitRe = new RegExp("^(?:" + modernUnitSrc + ")$");
   // Coda metrica pulita e testa lista nominale, precompilate
@@ -14695,7 +14732,27 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // singolare e plurale, presente, imperfetto e condizionale
   // («il dito e' / era lungo», «le dita sono / erano lunghe»,
   // «quanto sono lunghi?» come «quanto e' lungo?»).
-  const copulaRe = /^(e|sono|era|erano|sarebbe|sarebbero)$/;
+  const copulaSrc = "e|sono|era|erano|sarebbe|sarebbero";
+  const copulaRe = new RegExp("^(?:" + copulaSrc + ")$");
+  // Equivalenza fra due unita' bibliche, unica fonte per i due
+  // ordini («quante libbre fa la mina?» e «la mina quante
+  // libbre fa?»): verbo di equivalenza/contenimento, copula o
+  // «fa» fra le due unita' della stessa categoria, con sole
+  // parole-funzione nel legame; contenuto narrativo («quante
+  // libbre nella parabola fa la mina?», «la mina quante libbre
+  // fa male?») non governa il soggetto.
+  const equivalenceVerbRe =
+    /^(?:contiene|contengono|conteneva|contenevano|forma|formano|formava|formavano)$/;
+  const equivalencePredicateRe = new RegExp(
+    "^(?:" + metricVerbCoreSrc + ")$");
+  const equivalenceSegWord = w => copulaRe.test(w)
+    || equivalencePredicateRe.test(w) || equivalenceVerbRe.test(w)
+    || determinantWordRe.test(w)
+    || /^(fa|fanno|ci|vi|in|a|di|e|ed|l|d|dell|all|dall|coll|quest|quell|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|nella|nel|nello|nelle|nei|negli|uno|una|due|tre|quattro|cinque|sei|sette|otto|nove|dieci)$/.test(w)
+    || /^\d+$/.test(w);
+  const equivalenceBetweenRe = new RegExp(
+    "^(?:(?:" + copulaSrc + "|fa|fanno)\\s+)?(?:a\\s+)?(?:"
+    + quantoSrc + ")$");
   // Categoria del predicato e oggetto interiore figurato,
   // uniche fonti per grammatica predicativa, ellissi e
   // «pesava sul cuore»: mai copie da riallineare.
@@ -14766,19 +14823,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // denaro», «unita' di misura ebraica era la mina»): parole
     // di governo come determinante e conversione, mai contenuto
     // («misura della fede e lo stadio» resta fuori).
-    const functionWordRe = new RegExp("^(?:"
-      + determinantWordSrc
-      + "|l|d|dell|all|dall|coll|quest|quell|incirca|"
-      + "approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|"
-      + "antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|"
-      + "grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|"
-      + "babilones[ei]|giudaic[oa]|giudaich[ei]|di|a|da|con|tra|"
-      + "fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|"
-      + "agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|"
-      + "colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|"
-      + "esattamente|davvero|antica?mente|allora|ed|ma|mentre|"
-      + "invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|"
-      + "nautic(?:o|a|i|he))$");
     const functionWord = w => copulaRe.test(w)
       || functionWordRe.test(w);
     const tailOk = tail => {
@@ -14788,6 +14832,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         // «quanti chili pesa la mina?»): parola di governo
         // come copula e determinante, mai contenuto.
         if (metricVerbWordRe.test(tail[i])
+          || equivalenceVerbRe.test(tail[i])
           || /^(fa|fanno)$/.test(tail[i])) continue;
         if ((tail[i] === "in" || tail[i] === "a")
           && modernUnitRe.test(tail[i + 1] || "")) { i++; continue; }
@@ -14926,9 +14971,11 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && !words.slice(0, i).some(x => /^(ma|pero|tuttavia)$/.test(x))) {
         const n1 = words[i + 1] || "", n2 = words[i + 2] || "";
         if (modernUnitRe.test(n1)
-          && (!n2 || copulaRe.test(n2) || verb(n2) || faRe.test(n2))) {
+          && (!n2 || copulaRe.test(n2) || verb(n2) || faRe.test(n2)
+            || equivalenceVerbRe.test(n2))) {
           return { kind: modernCatOf(n1) };
         }
+        if (equivalenceVerbRe.test(n1)) return { kind: null };
         if (verb(n1) || metricAdjRe(n1)
           || (faRe.test(n1)
             && quantoFaOk(n2, words[i + 3] || "", false))) {
@@ -15237,6 +15284,39 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         const chainWords = bmAssistantNorm(rawText.slice(last.end, chainEnd))
           .split(/\s+/).filter(Boolean).slice(0, 8);
         return !predicateCategoryVeto(chainWords);
+      }
+      // Equivalenza soggetto-prima fra due unita' bibliche
+      // della stessa categoria («la mina quante libbre fa /
+      // e' / pesa / contiene?», «la mina e' quante libbre?»,
+      // anche ellittica «la mina quante libbre?»): il soggetto
+      // resta chiesto come nell'ordine inverso, mai scartato
+      // perche' il predicato sta oltre l'unita' di misura.
+      // Complemento narrativo («quante libbre fa male / e'
+      // bella / nella parabola») e verbo di altra categoria
+      // («lo stadio quanti palmi pesa?») restano fuori.
+      const betweenWords = bmAssistantNorm(between)
+        .split(/\s+/).filter(Boolean);
+      if (next.unit && hit.unit && next.unit.cat === hit.unit.cat
+        && equivalenceBetweenRe.test(betweenWords.join(" "))) {
+        const afterSeg = rawText.slice(next.end, end);
+        const afterWords = bmAssistantNorm(afterSeg)
+          .split(/\s+/).filter(Boolean);
+        const a0 = afterWords[0] || "", a1 = afterWords[1] || "";
+        const figurative = /^pes(?:a|ano|ava|avano)$/.test(a0)
+          && afterWords.slice(1, 4)
+            .some(w => abstractPesNounRe.test(w));
+        if (!figurative
+          && !(weightKindRe.test(a0) && hit.unit.cat !== "weight")
+          && (!a0 || equivalencePredicateRe.test(a0)
+            || equivalenceVerbRe.test(a0) || a0 === "ci" || a0 === "vi"
+            || cleanMetricTail(afterSeg, next)
+            || ((copulaRe.test(a0) || /^(fa|fanno)$/.test(a0))
+              && (!a1 || /^(e|ed|ma|mentre|invece|inoltre)$/.test(a1)
+                || cleanMetricTail(afterWords.slice(1).join(" "), next)
+                || (metricAdjRe(a1)
+                  && metricAdjKind(a1) === hit.unit.cat))))) {
+          return true;
+        }
       }
       end = next.start;
       // Punteggiatura prima dell'unita' seguente: il segmento
@@ -15594,9 +15674,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // perche' il moderno non e' nel catalogo biblico.
   const modernEntitiesIn = (start, end) => {
     const out = [];
-    Object.entries(modernByCat).forEach(([cat, re]) => {
+    Object.entries(modernGlobalByCat).forEach(([cat, re]) => {
       const text = rawLower.slice(start, end === Infinity ? undefined : end);
-      for (const m of text.matchAll(new RegExp(re.source, "g"))) {
+      for (const m of text.matchAll(re)) {
         out.push({ modern: true, cat, unitId: "__modern_" + cat,
           start: start + m.index, end: start + m.index + m[0].length });
       }
@@ -15622,6 +15702,30 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       : rawLower.slice(clauseStart, hit.start))
       .split(/\s+/).filter(Boolean);
     if (governingBeforeWords(prefix)) return true;
+    // Equivalenza quanto-prima fra due unita' bibliche della
+    // stessa categoria («quante libbre fa / e' / contiene la
+    // mina?», «quante spanne lo stadio?», seconda ellittica
+    // «...e quante spanne lo stadio?»): il soggetto dopo
+    // l'unita' di misura e' governato dalla domanda, con sole
+    // parole-funzione nel legame. Conversione dichiarata in
+    // unita' biblica della stessa categoria («converti la mina
+    // in libbre», «quanto pesa la mina in libbre?», «lo stadio
+    // quanto e' lungo in canne?») chiede anche il bersaglio.
+    if (prevHit && prevHit.unit && hit.unit
+      && prevHit.unit.cat === hit.unit.cat) {
+      const segWords = bmAssistantNorm(
+        String(raw).slice(prevHit.end, hit.start))
+        .split(/\s+/).filter(Boolean);
+      const beforePrev = bmAssistantNorm(
+        rawLower.slice(clauseStart, prevHit.start))
+        .split(/\s+/).filter(Boolean);
+      if (quantoWordRe.test(beforePrev[beforePrev.length - 1] || "")
+        && segWords.every(equivalenceSegWord)) return true;
+      if (/^(in|a)$/.test(segWords[0] || "") && segWords.length <= 2
+        && segWords.slice(1).every(w => determinantWordRe.test(w))
+        && (/\b(?:converti|conversione)\b/.test(beforePrev.join(" "))
+          || strongGoverns(prevHit))) return true;
+    }
     const adjacent = prefix[prefix.length - 1] || "";
     if (qualifiedMetric(hit)) return true;
     // «Un lungo dito» e' anatomia, non cornice metrica: lungo/
@@ -15997,7 +16101,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   };
   const clearSurvives = hit => isExplicitlyAsked(hit)
     || nominalListWithExplicit(hit)
-    || (!bmMetrologyAmbiguousBareHit(hit, false) && strongGoverns(hit))
+    || strongGoverns(hit)
     || (isClearUnit(hit) && (inOperatorClause(hit) || hasExplicitQty(hit)))
     || (!inOperatorClause(hit) && askedInOwnClause(hit));
   // Terza unita' nella clausola esplicita: dichiarata da quantita',
@@ -16298,14 +16402,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // Unita' non ambigua governata dalla cornice («stadio
       // lungo», «quanto vale la mina») e' chiesta davvero: la
       // quantita' chiara accanto non la cancella come incidentale.
-      || (!bmMetrologyAmbiguousBareHit(hit, false) && strongGoverns(hit)))));
+      || strongGoverns(hit))));
   // Unita' chiara requireQty con articolo determinativo chiesta con
   // cornice forte («quanto vale il denaro / la mina, quanto e' lungo
   // lo stadio»): resta lei, cade la forma ambigua nella stessa frase.
   const isAskedUnit = hit => !bmMetrologyAmbiguousBareHit(hit, false);
   if (list.some(h => isAskedUnit(h) && strongGoverns(h)))
     return done(list.filter(hit => !bareDenaroFigurato(hit)
-      && ((isAskedUnit(hit) && strongGoverns(hit)) || isExplicitlyAsked(hit)
+      && (strongGoverns(hit) || isExplicitlyAsked(hit)
         || nominalListWithExplicit(hit))));
   // Query nominale corta («il dito», «la canna»): tre parole bastano;
   // «un dito nella Bibbia» (quattro) non accende la metrologia.
@@ -16315,7 +16419,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // monte, canna nuda requireQty); «cubito vs braccio forte» tiene
   // il cubito chiaro nel ramo sopra.
   const keepBareHit = hit => (shortQuery
-      && !normText.split(/\s+/).some(w => longAdjRe.test(w)))
+      && !normText.split(/\s+/).some(w => metricAdjRe(w)))
     || isExplicitlyAsked(hit)
     || strongGoverns(hit);
   // Mai cornice globale su forma ambigua: «dito biblico» resta
