@@ -14402,6 +14402,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     + "ciascun[oa]?|qualche";
   const determinantWordRe = new RegExp(
     "^(?:" + determinantWordSrc + "|l|quest|quell)$");
+  // Qualificatore biblico/nautico, unica fonte lessicale per
+  // parole-funzione, coordinazione, coda pulita, qualificatore
+  // adiacente, parole pulite di segmento e predicato: stessa
+  // morfologia ovunque, mai copie da riallineare.
+  const biblicAdjSrc = "biblic(?:o|a|i|he)|nautic(?:o|a|i|he)";
+  const biblicAdjRe = new RegExp("^(?:" + biblicAdjSrc + ")$");
   // Parole-funzione fra verbo metrico e tema, precompilata una
   // sola volta accanto alle altre fonti uniche: mai ricompilata
   // a ogni riscontro in governingBeforeWords.
@@ -14417,8 +14423,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     + "agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|"
     + "colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|"
     + "esattamente|davvero|antica?mente|allora|ed|ma|mentre|"
-    + "invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|"
-    + "nautic(?:o|a|i|he))$");
+    + "invece|inoltre|anche|poi|dunque|" + biblicAdjSrc + ")$");
   const determinantSrc = "(?:(?:" + determinantWordSrc + ")\\s+"
     + "|(?:l|un|quest|quell)['‘’ʼ]\\s*)";
   // Testa pulita di clausola, unica fonte per coordinazione e
@@ -14458,8 +14463,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // per predicato, cornice governante e query corta anatomica:
   // «dita lunghe» come «un lungo dito», «stadi lunghi» come
   // «stadio lungo», mai asimmetria di numero.
-  const longAdjRe = /^(?:lungo|lunga|lunghi|lunghe)$/;
-  const longAdjStartRe = /^\s*lung(?:o|a|hi|he)\b/i;
+  const longAdjSrc = "lungo|lunga|lunghi|lunghe";
+  const longAdjRe = new RegExp("^(?:" + longAdjSrc + ")$");
+  const longAdjStartRe = new RegExp(
+    "^\\s*(?:" + longAdjSrc + ")\\b", "i");
   // Quanto in ogni genere e numero, unica sorgente per governo
   // prima del tema, predicato dopo il soggetto e veto di
   // categoria: «quante libbre fa la mina?» come «quanti sicli»,
@@ -14472,8 +14479,21 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // («quanto e' pesante la mina?», «il palmo quanto e' largo?»,
   // «quanto e' alta la canna?»), mai narrativi da soli
   // («mina pesante», «palmo largo» non accendono).
-  const weightAdjRe = /^(?:pesante|pesanti)$/;
-  const wideAdjRe = /^(?:largo|larga|larghi|larghe|alto|alta|alti|alte)$/;
+  const weightAdjSrc = "pesante|pesanti";
+  const weightAdjRe = new RegExp("^(?:" + weightAdjSrc + ")$");
+  const wideAdjSrc = "largo|larga|larghi|larghe|alto|alta|alti|alte";
+  const wideAdjRe = new RegExp("^(?:" + wideAdjSrc + ")$");
+  // Cornice di lunghezza e nome lunghezza, uniche fonti per
+  // veto di categoria, verbo prima del tema, categoria del
+  // predicato e segmento governante: aggettivi lungo/largo/
+  // alto e lunghezza/lunghezze derivati dalle stesse liste,
+  // mai forme inline da riallineare.
+  const lengthAdjBoundRe = new RegExp(
+    "\\b(?:" + longAdjSrc + "|" + wideAdjSrc + ")\\b");
+  const lengthNounSrc = "lunghezz[ae]";
+  const lengthNounRe = new RegExp("^(?:" + lengthNounSrc + ")$");
+  const lengthNounBoundRe = new RegExp(
+    "\\b" + lengthNounSrc + "\\b");
   const metricAdjRe = w => longAdjRe.test(w || "")
     || weightAdjRe.test(w || "") || wideAdjRe.test(w || "");
   const metricAdjKind = w => weightAdjRe.test(w || "") ? "weight"
@@ -14597,13 +14617,16 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const coordConvRe = new RegExp(
     "^\\s*(?:in|a)\\s+(" + modernUnitSrc + ")"
     + "(?:\\s+(?:modern[oi]|odiern[oi]|attual[ei]|di\\s+oggi))?\\b", "i");
+  const coordQualifierRe = new RegExp(
+    "^\\s*(?:" + biblicAdjSrc + "|" + longAdjSrc + ")\\b", "i");
+  const cleanQualifierRe = new RegExp(
+    "^\\s*(?:" + biblicAdjSrc + ")\\b", "i");
   const coordRest = between => {
     let rest = String(between || "");
     let prev;
     do {
       prev = rest;
-      rest = rest.replace(
-        /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|lung(?:o|a|hi|he))\b/i, "");
+      rest = rest.replace(coordQualifierRe, "");
       rest = rest.replace(coordConvRe, "");
     } while (rest !== prev);
     return rest;
@@ -14619,8 +14642,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     let prev;
     do {
       prev = rest;
-      rest = rest.replace(
-        /^\s*(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he))\b/i, "");
+      rest = rest.replace(cleanQualifierRe, "");
     } while (rest !== prev);
     // «Lungo» in coda e' qualificatore metrico solo per unita'
     // di lunghezza non ambigua («lo stadio lungo»); anatomia
@@ -14662,7 +14684,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && !String(h.qtyRaw || "").trim());
   const pesaVerbSrc = "pes(?:a|ano|ava|avano)";
   const weightFrameRe = new RegExp("\\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|"
-    + pesaVerbSrc + "|pesant[ei])\\b");
+    + pesaVerbSrc + "|" + weightAdjSrc + ")\\b");
   const categoryFrameVeto = (a, b, tail, last) => {
     const fragile = isFragileHit(b);
     // Coda generica («oggi», «nella Bibbia», conversione
@@ -14696,9 +14718,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const weightFrame = b.unit.cat !== "weight"
       && weightFrameRe.test(prefix);
     const lengthFrame = b.unit.cat !== "length"
-      && (/\blunghezz[ae]\b/.test(prefix)
+      && (lengthNounBoundRe.test(prefix)
         || (quantoBoundRe.test(prefix)
-          && /\b(?:lung(?:o|a|hi|he)|larg(?:o|a|hi|he)|alt(?:o|a|i|e))\b/.test(prefix)));
+          && lengthAdjBoundRe.test(prefix)));
     // Conversione dichiarata ovunque nella catena, in ogni
     // posizione naturale: prima del primo tema, sul primo
     // tema, su un anello successivo o in coda all'elenco
@@ -14766,7 +14788,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     "^(?:" + metricVerbCoreSrc + "|misure|converti|conversione)$");
   const metricVerbBeforeRe = new RegExp(
     "^(?:" + quantoSrc + "|" + metricVerbCoreSrc
-    + "|misure|valore|moneta|monete|converti|conversione|lunghezz[ae])$");
+    + "|misure|valore|moneta|monete|converti|conversione|"
+    + lengthNounSrc + ")$");
   // Copula italiana, unica fonte per predicato dopo il soggetto:
   // singolare e plurale, presente, imperfetto e condizionale
   // («il dito e' / era lungo», «le dita sono / erano lunghe»,
@@ -14993,13 +15016,17 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «biblico dito»): dichiara l'unita' in ogni ramo, accanto a
   // un'altra misura come da sola. Mai oltre un confine di frase
   // ne' con punteggiatura fra qualificatore e superficie.
+  const qualifiedBeforeRe = new RegExp(
+    "(?:^|[\\s-])(?:" + biblicAdjSrc + ")[\\s-]+$");
+  const qualifiedAfterRe = new RegExp(
+    "^[\\s-]+(?:" + biblicAdjSrc + ")\\b");
   const qualifiedMetric = hit => {
     if (raw == null || !Number.isInteger(hit.start)
       || !Number.isInteger(hit.end)) return false;
     const rawText = String(raw).toLowerCase();
     const beforeSeg = rawText.slice(0, hit.start).split(/[.?!;\n]/).pop() || "";
-    return /(?:^|[\s-])(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he))[\s-]+$/.test(beforeSeg)
-      || /^[\s-]+(?:biblic(?:o|a|i|he)|nautic(?:o|a|i|he))\b/.test(rawText.slice(hit.end));
+    return qualifiedBeforeRe.test(beforeSeg)
+      || qualifiedAfterRe.test(rawText.slice(hit.end));
   };
   // Parole pulite di segmento e predicato metrico proprio a
   // testa di segmento, unica fonte per inciso narrativo,
@@ -15009,8 +15036,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // una misura», «e' lungo quanto?»), mai dopo soggetto
   // proprio («la fede vale», «e' una parabola» restano
   // inciso).
-  const segWordClean = w =>
-    /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|in|a|di|nella|nel|nello|nelle|nei|negli|oggi|attualmente|adesso|ora|circa|incirca|davvero|per|esempio|ad|pratica|effetti|insomma|dunque|allora|invece|poi|anche|modern[oi]|odiern[oi]|attual[ei]|biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|bibbia|totale|insieme)$/.test(w)
+  const segWordCleanRe = new RegExp(
+    "^(?:il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|"
+    + "quest|quell|in|a|di|nella|nel|nello|nelle|nei|negli|oggi|"
+    + "attualmente|adesso|ora|circa|incirca|davvero|per|esempio|ad|"
+    + "pratica|effetti|insomma|dunque|allora|invece|poi|anche|"
+    + "modern[oi]|odiern[oi]|attual[ei]|" + biblicAdjSrc
+    + "|bibbia|totale|insieme)$");
+  const segWordClean = w => segWordCleanRe.test(w)
     || modernUnitRe.test(w);
   const segWordsClean = ws => {
     for (let i = 0; i < ws.length; i++) {
@@ -15049,7 +15082,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const kindOf = w => weightKindRe.test(w || "") ? "weight"
       : neutralVerbRe.test(w || "") || faRe.test(w || "") ? "vale"
       : metricAdjKind(w)
-        || (/^lunghezz[ae]$/.test(w || "") ? "length" : null);
+        || (lengthNounRe.test(w || "") ? "length" : null);
     const limit = o.headOnly ? words.length
       : Math.min(words.length, 4);
     for (let i = 0; i < limit; i++) {
@@ -15144,7 +15177,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       }
       if (copulaRe.test(w)) {
         const rest = words.slice(i + 1, i + 5);
-        if (/^(biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(rest[0] || "")) {
+        if (biblicAdjRe.test(rest[0] || "")) {
           return { kind: null };
         }
         if ((rest[0] === "in" || rest[0] === "a")
@@ -15280,7 +15313,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         || weightAdjRe.test(w))
       ? "weight"
       : beforeWords.some(w => longAdjRe.test(w) || wideAdjRe.test(w)
-          || /^lunghezz[ae]$/.test(w)) ? "length" : null;
+          || lengthNounRe.test(w)) ? "length" : null;
     if (kind && hit.unit && kind !== hit.unit.cat
       && isFragileHit(hit)) return rest;
     return seg;
