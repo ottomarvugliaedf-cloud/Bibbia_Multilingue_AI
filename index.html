@@ -14890,9 +14890,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && copulaRe.test(words[i + 1] || "") && words[i + 2]
         && !metricAdjRe(words[i + 2])
         && !dimensionAdjOk(words[i + 2], hit)
-        && !(intensifierRe.test(words[i + 2])
-          && (metricAdjRe(words[i + 3] || "")
-            || dimensionAdjOk(words[i + 3], hit)))
         && !modernAt(words, i + 2)
         && !determinantWordRe.test(words[i + 2])
         && !/^(in|a)$/.test(words[i + 2])) continue;
@@ -15585,8 +15582,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const figurativePrepRe =
       /^(su|sul|sullo|sulla|sui|sugli|sulle|nel|nello|nella|nei|negli|nelle|nell|sull)$/;
     let pesIdx = 1;
-    while (/^(molto|tanto|poco|davvero|assai|fortemente|anche|persino|pure)$/
-      .test(words[pesIdx] || "")) pesIdx++;
+    while (intensifierRe.test(words[pesIdx] || "")
+      || /^(?:anche|persino|pure)$/.test(words[pesIdx] || "")) pesIdx++;
     const pesPrep = words[pesIdx] || "";
     // «Nel» dopo avverbio di quantita' e' figurato solo con
     // oggetto interiore («pesava molto nel loro cuore»,
