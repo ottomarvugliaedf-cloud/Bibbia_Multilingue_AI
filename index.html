@@ -14661,6 +14661,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     || Boolean(h.unit && h.unit.requireQty
       && !String(h.qtyRaw || "").trim());
   const pesaVerbSrc = "pes(?:a|ano|ava|avano)";
+  const weightFrameRe = new RegExp("\\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|"
+    + pesaVerbSrc + "|pesant[ei])\\b");
   const categoryFrameVeto = (a, b, tail, last) => {
     const fragile = isFragileHit(b);
     // Coda generica («oggi», «nella Bibbia», conversione
@@ -14692,8 +14694,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const prefix = bmAssistantNorm(rawLower.slice(
       clauseStartBefore(a.start), a.start));
     const weightFrame = b.unit.cat !== "weight"
-      && new RegExp("\\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|"
-        + pesaVerbSrc + "|pesant[ei])\\b").test(prefix);
+      && weightFrameRe.test(prefix);
     const lengthFrame = b.unit.cat !== "length"
       && (/\blunghezz[ae]\b/.test(prefix)
         || (quantoBoundRe.test(prefix)
@@ -15158,9 +15159,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     }
     return null;
   };
-  const hasOwnPredicate = seg => Boolean(matchMetricPredicate(
+  const hasOwnPredicate = (seg, hit) => Boolean(matchMetricPredicate(
     bmAssistantNorm(seg).split(/\s+/).filter(Boolean),
-    { headOnly: true }));
+    { headOnly: true, hit }));
   // Segmento governante dopo il riscontro precedente, unica
   // fonte per verbo prima e cornice governante: il predicato
   // del soggetto precedente non travalica virgola o
@@ -15179,7 +15180,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     let cut = -1;
     for (const m of maskDots(seg)
       .matchAll(clauseBoundRe)) {
-      if (hasOwnPredicate(seg.slice(0, m.index))
+      if (hasOwnPredicate(seg.slice(0, m.index), prev)
         && linkOnlyRe.test(seg.slice(m.index))) cut = m.index;
     }
     if (cut < 0) return seg;
@@ -15375,16 +15376,16 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // isolato da legame pulito o da prefisso verbale che
     // governa l'unita' seguente, in ogni ordine e con ogni
     // connettivo; mai duplicato nei due rami.
-    const doubleClauseCut = (seg, predicateStart, minIdx) => {
+    const doubleClauseCut = (seg, predicateStart, minIdx, predHit, targetHit) => {
       const bounds = [...maskDots(seg)
         .matchAll(clauseBoundRe)]
         .map(m => m.index).filter(idx => idx > minIdx);
       for (const idx of bounds) {
         const rest = seg.slice(idx);
-        if (hasOwnPredicate(seg.slice(predicateStart, idx))
+        if (hasOwnPredicate(seg.slice(predicateStart, idx), predHit)
           && (linkOnlyRe.test(rest)
             || governingBeforeWords(bmAssistantNorm(rest)
-              .split(/\s+/).filter(Boolean), next))) return idx;
+              .split(/\s+/).filter(Boolean), targetHit))) return idx;
       }
       return -1;
     };
@@ -15428,7 +15429,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         if (afterLast) {
           chainEnd = afterLast.start;
           const seg = rawText.slice(last.end, afterLast.start);
-          const cut = doubleClauseCut(seg, 0, -1);
+          const cut = doubleClauseCut(seg, 0, -1, last, afterLast);
           if (cut >= 0) chainEnd = last.end + cut;
         }
         const chainWords = bmAssistantNorm(rawText.slice(last.end, chainEnd))
@@ -15499,7 +15500,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           // prima («e quanto misura il cubito?», «mentre quanto
           // e' lungo il cubito?»): legame pulito oppure
           // prefisso che governa next come verbo prima.
-          const cut = doubleClauseCut(between, punct + 1, punct);
+          const cut = doubleClauseCut(between, punct + 1, punct, hit, next);
           if (cut >= 0) end = hit.end + cut;
         }
       }
@@ -15547,7 +15548,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         for (let s = 0; s < bounds.length; s++) {
           const seg = segText.slice(bounds[s] + 1,
             s + 1 < bounds.length ? bounds[s + 1] : undefined);
-          const predicateSeg = hasOwnPredicate(seg);
+          const predicateSeg = hasOwnPredicate(seg, hit);
           if (predicateSeg) break;
           if (!segClean(seg)) { narrativeInciso = true; break; }
         }
@@ -16446,6 +16447,24 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         || modernAt(suffix, i + 1)
         || (copulaRe.test(suffix[i + 1] || "")
           && metricAdjRe(suffix[i + 2] || ""))))) return false;
+    // Soggetto prima con aggettivo descrittivo dopo («il
+    // talento: quanto e' importante?», «la mina quanto e'
+    // bella?») come nell'ordine inverso: veto simmetrico,
+    // salvo cornice metrica vera nel suffisso (sopra) o
+    // dimensionale su unita' non ambigua («lo stadio:
+    // quanto e' grande?» resta).
+    for (let i = 0; i + 2 < suffix.length; i++) {
+      if (!quantoWordRe.test(suffix[i])
+        || !copulaRe.test(suffix[i + 1])) continue;
+      let j = i + 2;
+      while (intensifierRe.test(suffix[j] || "")) j++;
+      const adj = suffix[j] || "";
+      if (adj && !metricAdjRe(adj) && !dimensionAdjOk(adj, hit)
+        && !modernAt(suffix, j)
+        && !determinantWordRe.test(adj) && !/^(in|a)$/.test(adj)) {
+        return true;
+      }
+    }
     const clauseStart = clauseStartBefore(hit.start);
     const prefix = bmAssistantNorm(rawLower.slice(clauseStart, hit.start))
       .split(/\s+/).filter(Boolean);
