@@ -14430,7 +14430,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const cleanHeadRe = new RegExp(
     "^\\s*(?:(?:ed?|od?|ora|invece|poi|anche|dunque)\\s+)?(?:"
     + determinantSrc
-    + "|(?:in|nel|nella|nello|nei|negli|nelle)\\s+)?$", "i");
+    + "|(?:in|nel|nella|nello|nei|negli|nelle)\\s+|nell['‘’ʼ]\\s*)?$", "i");
   // Congiunzione fra poli / terza in congiunzione, unica fonte
   // per selectGovernedEntities e seconda clausola («a confronto
   // e la canna», «cubito ed il palmo rispetto al metro»):
@@ -14501,8 +14501,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «ai piedi», «dito rispetto ai piedi»), mai unita' moderna:
   // vale solo qualificato («piedi inglesi / imperiali /
   // americani»), in ogni ramo come «salario giornaliero».
-  const piedeQualificatoRe =
-    /^(?:pied[ei]|pollic[ei])\s+(?:ingles[ei]|imperial[ei]|american[oi])$/;
+  const imperialUnitSrc = "pied[ei]|pollic[ei]";
+  const imperialQualSrc = "ingles[ei]|imperial[ei]|american[oi]";
+  const imperialUnitWordRe = new RegExp("^(?:" + imperialUnitSrc + ")$");
+  const imperialQualWordRe = new RegExp("^(?:" + imperialQualSrc + ")$");
+  const piedeQualificatoRe = new RegExp(
+    "^(?:" + imperialUnitSrc + ")\\s+(?:" + imperialQualSrc + ")$");
   const modernCatOf = w => piedeQualificatoRe
       .test(String(w || "").toLowerCase()) ? "length"
     : Object.keys(modernWordsByCat)
@@ -14512,14 +14516,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // oppure coppia qualificata «piedi inglesi» (2 parole), unica
   // fonte per governo prima del tema e predicato dopo.
   const modernAt = (words, i) => modernUnitRe.test(words[i] || "") ? 1
-    : (/^(?:pied[ei]|pollic[ei])$/.test(words[i] || "")
-      && /^(ingles[ei]|imperial[ei]|american[oi])$/
-        .test(words[i + 1] || "") ? 2 : 0);
+    : (imperialUnitWordRe.test(words[i] || "")
+      && imperialQualWordRe.test(words[i + 1] || "") ? 2 : 0);
   const modernCatAt = (words, i) => modernAt(words, i) === 2
     ? "length" : modernCatOf(words[i]);
   const modernByCat = {
     length: new RegExp("\\b(" + modernWordsByCat.length.join("|") + ")\\b"
-      + "|\\b(?:pied[ei]|pollic[ei])\\s+(?:ingles[ei]|imperial[ei]|american[oi])\\b"),
+      + "|\\b(?:" + imperialUnitSrc + ")\\s+(?:"
+      + imperialQualSrc + ")\\b"),
     weight: new RegExp("\\b(" + modernWordsByCat.weight.join("|") + ")\\b"
       + "|\\bsalario\\s+(?:giornaliero|moderno|odierno|mensile|annuale|di\\s+oggi)\\b"),
     volume: new RegExp("\\b(" + modernWordsByCat.volume.join("|") + ")\\b")
@@ -14531,7 +14535,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     Object.entries(modernByCat)
       .map(([cat, re]) => [cat, new RegExp(re.source, "g")]));
   const modernUnitSrc = Object.values(modernWordsByCat).flat().join("|")
-    + "|(?:pied[ei]|pollic[ei])\\s+(?:ingles[ei]|imperial[ei]|american[oi])";
+    + "|(?:" + imperialUnitSrc + ")\\s+(?:" + imperialQualSrc + ")";
   const modernUnitRe = new RegExp("^(?:" + modernUnitSrc + ")$");
   // Coda metrica pulita e testa lista nominale, precompilate
   // una sola volta accanto alle altre fonti uniche: nessuna
@@ -14764,11 +14768,19 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // libbre nella parabola fa la mina?», «la mina quante libbre
   // fa male?») non governa il soggetto.
   const equivalenceVerbRe =
-    /^(?:contiene|contengono|conteneva|contenevano|forma|formano|formava|formavano|ha|hanno|aveva|avevano)$/;
+    /^(?:contiene|contengono|conteneva|contenevano|forma|formano|formava|formavano)$/;
+  // «Ha/hanno» e' equivalenza solo dopo unita' moderna o fra
+  // due unita' bibliche («quanti grammi ha la mina?», «il
+  // palmo quante dita ha?»), mai dopo quanto nudo: «quanto ha
+  // corrotto / fruttato / scritto» e' narrativa esegetica.
+  const haveVerbRe = /^(?:ha|hanno|aveva|avevano)$/;
+  const haveComplementRe =
+    /^(in|a|di|nella|nel|nello|nelle|nei|negli|e|ed|ma|mentre|invece|inoltre)$/;
   const equivalencePredicateRe = new RegExp(
     "^(?:" + metricVerbCoreSrc + ")$");
   const equivalenceSegWord = w => copulaRe.test(w)
     || equivalencePredicateRe.test(w) || equivalenceVerbRe.test(w)
+    || haveVerbRe.test(w)
     || determinantWordRe.test(w)
     || /^(fa|fanno|ci|vi|in|a|di|e|ed|l|d|dell|all|dall|coll|quest|quell|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|nella|nel|nello|nelle|nei|negli|uno|una|due|tre|quattro|cinque|sei|sette|otto|nove|dieci)$/.test(w)
     || /^\d+$/.test(w);
@@ -14794,14 +14806,16 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // valutato: un «quanto fa male» precedente non spegne un
   // secondo verbo metrico vero nella stessa frase («quanto
   // fa male l'avidita', e quanto vale la mina?»).
-  const quantoFaOk = (n2, n3, allowDet) => !n2
-    || modernUnitRe.test(n2)
-    || /^(circa|incirca|esattamente|approssimativamente|complessivamente|oggi|ora|adesso|piu)$/.test(n2)
-    || (n2 === "all" && n3 === "incirca")
-    || ((n2 === "in" || n2 === "a")
-      && (modernUnitRe.test(n3 || "")
-        || /^(totale|tutto)$/.test(n3 || "")))
-    || (allowDet && determinantWordRe.test(n2));
+  const quantoFaOk = (words, i, allowDet) => {
+    const n2 = words[i] || "", n3 = words[i + 1] || "";
+    return !n2 || modernAt(words, i)
+      || /^(circa|incirca|esattamente|approssimativamente|complessivamente|oggi|ora|adesso|piu)$/.test(n2)
+      || (n2 === "all" && n3 === "incirca")
+      || ((n2 === "in" || n2 === "a")
+        && (modernAt(words, i + 1)
+          || /^(totale|tutto)$/.test(n3)))
+      || (allowDet && determinantWordRe.test(n2));
+  };
   // Governo del verbo metrico prima del tema, unica fonte per
   // verbo condiviso e cornice governante: finestra breve storica
   // oppure complemento di conversione/tempo fra verbo e tema
@@ -14827,13 +14841,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && !copulaRe.test(words[i + 1])
         && !metricVerbWordRe.test(words[i + 1])
         && !/^(fa|fanno|in|a)$/.test(words[i + 1])
-        && !modernUnitRe.test(words[i + 1])
+        && !modernAt(words, i + 1)
         && !metricAdjRe(words[i + 1])
         && !determinantWordRe.test(words[i + 1])) continue;
       if (quantoWordRe.test(words[i])
         && /^(fa|fanno)$/.test(words[i + 1] || "")
-        && !quantoFaOk(words[i + 2] || "", words[i + 3] || "",
-          true)) continue;
+        && !quantoFaOk(words, i + 2, true)) continue;
       return true;
     }
     // Congiunzione eufonica e avversativa fra verbo e tema
@@ -14848,7 +14861,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // («misura della fede e lo stadio» resta fuori).
     const functionWord = w => copulaRe.test(w)
       || functionWordRe.test(w);
-    const tailOk = tail => {
+    const tailOk = (tail, afterModern) => {
+      // «Ha» governa solo con unita' moderna gia' dichiarata
+      // o conversione moderna nella coda («quanti grammi ha
+      // la mina?», «quanto ha in grammi la mina?»), mai dopo
+      // quanto nudo («quanto ha corrotto ... il denaro?»).
+      let seenModern = !!afterModern || tail.some((w, j) =>
+        (w === "in" || w === "a") && modernAt(tail, j + 1));
       for (let i = 0; i < tail.length; i++) {
         // Verbo metrico o «fa/fanno» fra unita' moderna e tema
         // («quanti metri corrisponde / e' / fa lo stadio?»,
@@ -14856,6 +14875,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         // come copula e determinante, mai contenuto.
         if (metricVerbWordRe.test(tail[i])
           || equivalenceVerbRe.test(tail[i])
+          || (haveVerbRe.test(tail[i]) && seenModern)
           || /^(fa|fanno)$/.test(tail[i])) continue;
         // Esistenziale «ci/vi sono» fra unita' moderna e tema
         // («quanti metri ci sono nello stadio?», «quanti
@@ -14868,8 +14888,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           i++; continue;
         }
         if ((tail[i] === "in" || tail[i] === "a")
-          && modernAt(tail, i + 1)) { i += modernAt(tail, i + 1); continue; }
-        if (modernAt(tail, i) === 2) { i++; continue; }
+          && modernAt(tail, i + 1)) {
+          seenModern = true; i += modernAt(tail, i + 1); continue;
+        }
+        if (modernAt(tail, i)) {
+          seenModern = true; i += modernAt(tail, i) - 1; continue;
+        }
         if ((tail[i] === "in" || tail[i] === "nella" || tail[i] === "nel"
           || tail[i] === "nello")
           && /^(bibbia|totale|insieme)$/.test(tail[i + 1] || "")) { i++; continue; }
@@ -14884,7 +14908,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // quanto + unita' moderna governa il tema seguente
       // come quanto + verbo, in ogni categoria.
       if (quantoWordRe.test(words[i]) && modernAt(words, i + 1)
-        && tailOk(words.slice(i + 1 + modernAt(words, i + 1))))
+        && tailOk(words.slice(i + 1 + modernAt(words, i + 1)), true))
         return true;
       // Conversione in testa senza verbo («in grammi la
       // mina?», «in chili la mina?», «a quanti...» sopra):
@@ -14893,13 +14917,12 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && words.slice(0, i).every(w =>
           /^(ora|allora|invece|poi|dunque|anche)$/.test(w))
         && modernAt(words, i + 1)
-        && tailOk(words.slice(i + 1 + modernAt(words, i + 1))))
+        && tailOk(words.slice(i + 1 + modernAt(words, i + 1)), true))
         return true;
       if (metricVerbBeforeRe.test(words[i])
         && !(quantoWordRe.test(words[i])
           && /^(fa|fanno)$/.test(words[i + 1] || "")
-          && !quantoFaOk(words[i + 2] || "", words[i + 3] || "",
-            true))
+          && !quantoFaOk(words, i + 2, true))
         && tailOk(words.slice(i + 1))) return true;
       if (metricAdjRe(words[i])
         && words.slice(0, i).some(w => quantoWordRe.test(w))
@@ -14942,8 +14965,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const segWordClean = w =>
     /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|in|a|di|nella|nel|nello|nelle|nei|negli|oggi|attualmente|adesso|ora|circa|incirca|davvero|per|esempio|ad|pratica|effetti|insomma|dunque|allora|invece|poi|anche|modern[oi]|odiern[oi]|attual[ei]|biblic(?:o|a|i|he)|nautic(?:o|a|i|he)|bibbia|totale|insieme)$/.test(w)
     || modernUnitRe.test(w);
-  const segClean = seg => bmAssistantNorm(seg)
-    .split(/\s+/).filter(Boolean).every(segWordClean);
+  const segWordsClean = ws => {
+    for (let i = 0; i < ws.length; i++) {
+      if (modernAt(ws, i) === 2) { i++; continue; }
+      if (!segWordClean(ws[i])) return false;
+    }
+    return true;
+  };
+  const segClean = seg => segWordsClean(bmAssistantNorm(seg)
+    .split(/\s+/).filter(Boolean));
   // Grammatica del predicato metrico, unica fonte per
   // predicato a testa di segmento (inciso/doppia
   // proposizione), categoria del predicato e predicato dopo
@@ -14977,7 +15007,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const limit = o.headOnly ? words.length
       : Math.min(words.length, 4);
     for (let i = 0; i < limit; i++) {
-      if (o.headOnly && !words.slice(0, i).every(segWordClean)) break;
+      if (o.headOnly && !segWordsClean(words.slice(0, i))) break;
       const w = words[i] || "";
       if (i === 0 || o.headOnly) {
         if ((verb(w) && !(o.figurativePes && i === 0))
@@ -15017,18 +15047,29 @@ function bmMetrologyFilterHits(hits, norm, raw) {
             || ((after === "ci" || after === "vi")
               && (copulaRe.test(after2)
                 || /^(sta|stanno)$/.test(after2)))
-            || (equivalenceVerbRe.test(after)
-              && (!/^(ha|hanno|aveva|avevano)$/.test(after)
+            || ((equivalenceVerbRe.test(after)
+                || haveVerbRe.test(after))
+              && (!haveVerbRe.test(after)
                 || !after2
-                || /^(in|a|di|nella|nel|nello|nelle|nei|negli|e|ed|ma|mentre|invece|inoltre)$/
-                  .test(after2)))) {
+                || haveComplementRe.test(after2)))) {
             return { kind: modernCatAt(words, i + 1) };
           }
+        }
+        // «Quanto ha di peso / lunghezza / valore?» dopo il
+        // soggetto come nell'ordine inverso; «ha» con altro
+        // complemento («ha corrotto / fruttato») resta fuori.
+        if (haveVerbRe.test(n1)
+          && ((n2 === "di"
+              && /^(peso|lunghezza|valore|misura)$/
+                .test(words[i + 3] || ""))
+            || n2 === "valore")) {
+          return { kind: words[i + 3] === "lunghezza" ? "length"
+            : words[i + 3] === "peso" ? "weight" : "vale" };
         }
         if (equivalenceVerbRe.test(n1)) return { kind: null };
         if (verb(n1) || metricAdjRe(n1)
           || (faRe.test(n1)
-            && quantoFaOk(n2, words[i + 3] || "", false))) {
+            && quantoFaOk(words, i + 2, false))) {
           return { kind: kindOf(n1) };
         }
         if (copulaRe.test(n1) && metricAdjRe(n2)) {
@@ -15359,6 +15400,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           && !(weightKindRe.test(a0) && hit.unit.cat !== "weight")
           && (!a0 || equivalencePredicateRe.test(a0)
             || equivalenceVerbRe.test(a0) || a0 === "ci" || a0 === "vi"
+            || (haveVerbRe.test(a0)
+              && (!a1 || haveComplementRe.test(a1)))
             || cleanMetricTail(afterSeg, next)
             || ((copulaRe.test(a0) || /^(fa|fanno)$/.test(a0))
               && (!a1 || /^(e|ed|ma|mentre|invece|inoltre)$/.test(a1)
@@ -15481,7 +15524,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           || pesAbstract))
         || abstractPesNounRe.test(pesPrep))
       && !words.some((w, i) => (w === "in" || w === "a")
-        && modernUnitRe.test(words[i + 1] || ""));
+        && modernAt(words, i + 1));
     if (matchMetricPredicate(words, { figurativePes })) {
       return !predicateCategoryVeto(words);
     }
