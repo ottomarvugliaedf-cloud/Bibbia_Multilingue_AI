@@ -16453,41 +16453,35 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // salvo cornice metrica vera nel suffisso (sopra) o
     // dimensionale su unita' non ambigua («lo stadio:
     // quanto e' grande?» resta).
-    for (let i = 0; i + 2 < suffix.length; i++) {
-      if (!quantoWordRe.test(suffix[i])
-        || !copulaRe.test(suffix[i + 1])) continue;
-      let j = i + 2;
-      while (intensifierRe.test(suffix[j] || "")) j++;
-      const adj = suffix[j] || "";
-      if (adj && !metricAdjRe(adj) && !dimensionAdjOk(adj, hit)
-        && !modernAt(suffix, j)
-        && !determinantWordRe.test(adj) && !/^(in|a)$/.test(adj)) {
-        return true;
+    // Unico ciclo descrittivo quanto + copula + intensificatore
+    // + aggettivo, su suffisso (soggetto prima) e prefisso
+    // (ordine inverso): tailOnly aggiunge il controllo che dopo
+    // l'aggettivo restino solo intensificatori/determinanti, in
+    // entrambi gli articoli («quanto e' importante il talento?»
+    // come «un talento»). «Grande / piccolo» su unita' non
+    // ambigua e' domanda dimensionale vera, mai veto.
+    const hasDescriptiveQuanto = (words, tailOnly) => {
+      for (let i = 0; i + 2 < words.length; i++) {
+        if (!quantoWordRe.test(words[i])
+          || !copulaRe.test(words[i + 1])) continue;
+        let j = i + 2;
+        while (intensifierRe.test(words[j] || "")) j++;
+        const adj = words[j] || "";
+        if (adj && (!tailOnly || words.slice(j + 1).every(w =>
+            intensifierRe.test(w) || determinantWordRe.test(w)))
+          && !metricAdjRe(adj) && !dimensionAdjOk(adj, hit)
+          && !modernAt(words, j)
+          && !determinantWordRe.test(adj) && !/^(in|a)$/.test(adj)) {
+          return true;
+        }
       }
-    }
+      return false;
+    };
+    if (hasDescriptiveQuanto(suffix, false)) return true;
     const clauseStart = clauseStartBefore(hit.start);
     const prefix = bmAssistantNorm(rawLower.slice(clauseStart, hit.start))
       .split(/\s+/).filter(Boolean);
-    for (let i = 0; i + 2 < prefix.length; i++) {
-      if (!quantoWordRe.test(prefix[i])
-        || !copulaRe.test(prefix[i + 1])) continue;
-      let j = i + 2;
-      while (intensifierRe.test(prefix[j] || "")) j++;
-      const adj = prefix[j] || "";
-      // Determinante dopo l'aggettivo in entrambi gli articoli
-      // («quanto e' importante il talento?» come «un talento»,
-      // «quanto e' fragile la canna?» come «una canna»): il
-      // veto descrittivo non dipende dall'articolo. «Grande /
-      // piccolo» su unita' non ambigua e' domanda dimensionale
-      // vera, mai veto («quanto e' grande un cubito?»).
-      if (adj && prefix.slice(j + 1).every(w =>
-          intensifierRe.test(w) || determinantWordRe.test(w))
-        && !metricAdjRe(adj) && !dimensionAdjOk(adj, hit)
-        && !modernAt(prefix, j)
-        && !determinantWordRe.test(adj) && !/^(in|a)$/.test(adj)) {
-        return true;
-      }
-    }
+    if (hasDescriptiveQuanto(prefix, true)) return true;
     const next = list.filter(h => h !== hit
       && Number.isInteger(h.start) && h.start >= hit.end
       && h.start < clauseEnd).sort((a, b) => a.start - b.start)[0];
