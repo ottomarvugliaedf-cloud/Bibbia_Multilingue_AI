@@ -14479,6 +14479,14 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const metricAdjKind = w => weightAdjRe.test(w || "") ? "weight"
     : longAdjRe.test(w || "") || wideAdjRe.test(w || "")
       ? "length" : null;
+  // «Grande/piccolo» e' la domanda dimensionale piu' spontanea
+  // («quanto e' grande un cubito / uno stadio / una mina?»,
+  // «quanto e' piccolo uno spicciolo?»): governa solo unita'
+  // non ambigua, mai dito/canna/asse anatomici o narrativi
+  // («quanto e' grande un dito / la fede?» resta fuori).
+  const dimensionAdjRe = /^(?:grand[ei]|piccol[oaie])$/;
+  const dimensionAdjOk = (w, hit) => dimensionAdjRe.test(w || "")
+    && Boolean(hit) && !bmMetrologyAmbiguousBareHit(hit, false);
   // Unita' moderne, unica fonte per confronto, complemento di
   // conversione («quanto pesa in grammi la mina?») e coda pulita
   // di enumerazione («la mina, il denaro in euro?»): stessa lista
@@ -14652,6 +14660,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const isFragileHit = h => bmMetrologyAmbiguousBareHit(h, false)
     || Boolean(h.unit && h.unit.requireQty
       && !String(h.qtyRaw || "").trim());
+  const pesaVerbSrc = "pes(?:a|ano|ava|avano)";
   const categoryFrameVeto = (a, b, tail, last) => {
     const fragile = isFragileHit(b);
     // Coda generica («oggi», «nella Bibbia», conversione
@@ -14683,7 +14692,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const prefix = bmAssistantNorm(rawLower.slice(
       clauseStartBefore(a.start), a.start));
     const weightFrame = b.unit.cat !== "weight"
-      && /\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|pes(?:a|ano|ava|avano)|pesant[ei])\b/.test(prefix);
+      && new RegExp("\\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|"
+        + pesaVerbSrc + "|pesant[ei])\\b").test(prefix);
     const lengthFrame = b.unit.cat !== "length"
       && (/\blunghezz[ae]\b/.test(prefix)
         || (quantoBoundRe.test(prefix)
@@ -14767,6 +14777,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // equivalenza biblica: «ci» pronome («ci insegna / ci
   // mostra») mai esistenziale, «c'erano» e «ci stavano»
   // come «ci sono».
+  const intensifierRe =
+    /^(?:davvero|molto|tanto|poco|assai|fortemente)$/;
   const faSrc = "fa|fanno";
   const faRe = new RegExp("^(?:" + faSrc + ")$");
   const existentialAt = (ws, i) =>
@@ -14811,7 +14823,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // Categoria del predicato e oggetto interiore figurato,
   // uniche fonti per grammatica predicativa, ellissi e
   // «pesava sul cuore»: mai copie da riallineare.
-  const pesaVerbSrc = "pes(?:a|ano|ava|avano)";
   const pesaVerbRe = new RegExp("^" + pesaVerbSrc + "$");
   const weightKindRe = new RegExp(
     "^(?:" + pesaVerbSrc + "|moneta|monete|valore)$");
@@ -14848,7 +14859,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // conversione in unita' moderna e determinante: contenuto
   // interposto («quanto vale la fede in euro e il denaro»,
   // «quanto e' lungo il viaggio e lo stadio») rompe il governo.
-  const governingBeforeWords = words => {
+  const governingBeforeWords = (words, hit) => {
     // Finestra breve storica, con guardia «quanto fa»
     // per-indice (quantoFaOk): quel quanto non governa con
     // complemento di contenuto, gli altri verbi restano.
@@ -14869,12 +14880,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && !determinantWordRe.test(words[i + 1])) continue;
       // «Quanto e'» governa solo con aggettivo metrico,
       // unita' moderna, determinante o conversione dopo:
-      // «quanto e' fragile / grande / prezioso / utile una
-      // canna / un dito / un denaro / un asse?» e' descrittivo
-      // come con articolo determinativo, mai metrologia.
+      // «quanto e' fragile / prezioso / utile una canna / un
+      // dito / un denaro / un asse?» e' descrittivo come con
+      // articolo determinativo, mai metrologia; «grande /
+      // piccolo» governa solo unita' non ambigua, con o senza
+      // intensificatore («quanto e' davvero grande un cubito?»).
       if (quantoWordRe.test(words[i])
         && copulaRe.test(words[i + 1] || "") && words[i + 2]
         && !metricAdjRe(words[i + 2])
+        && !dimensionAdjOk(words[i + 2], hit)
+        && !(intensifierRe.test(words[i + 2])
+          && (metricAdjRe(words[i + 3] || "")
+            || dimensionAdjOk(words[i + 3], hit)))
         && !modernAt(words, i + 2)
         && !determinantWordRe.test(words[i + 2])
         && !/^(in|a)$/.test(words[i + 2])) continue;
@@ -14956,7 +14973,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           && faRe.test(words[i + 1] || "")
           && !quantoFaOk(words, i + 2, true))
         && tailOk(words.slice(i + 1))) return true;
-      if (metricAdjRe(words[i])
+      if ((metricAdjRe(words[i]) || dimensionAdjOk(words[i], hit))
         && words.slice(0, i).some(w => quantoWordRe.test(w))
         && tailOk(words.slice(i + 1))) return true;
     }
@@ -15104,6 +15121,15 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         if (copulaRe.test(n1) && metricAdjRe(n2)) {
           return { kind: metricAdjKind(n2) };
         }
+        // «Le mine quanto sono grandi?», «il cubito quanto e'
+        // grande?» dopo il soggetto come nell'ordine inverso:
+        // dimensionale solo su unita' non ambigua.
+        if (copulaRe.test(n1)
+          && (dimensionAdjOk(n2, o.hit)
+            || (intensifierRe.test(n2)
+              && dimensionAdjOk(words[i + 3] || "", o.hit)))) {
+          return { kind: null };
+        }
       }
       if (copulaRe.test(w)) {
         const rest = words.slice(i + 1, i + 5);
@@ -15123,6 +15149,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         }
         if (metricAdjRe(rest[0] || "") && quantoWordRe.test(rest[1] || "")) {
           return { kind: metricAdjKind(rest[0]) };
+        }
+        if (dimensionAdjOk(rest[0] || "", o.hit)
+          && quantoWordRe.test(rest[1] || "")) {
+          return { kind: null };
         }
       }
     }
@@ -15199,7 +15229,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         if (cleanMetricTail(segAfter.slice(0, m.index), last)
           && (linkOnlyRe.test(restAfter)
             || governingBeforeWords(bmAssistantNorm(restAfter)
-              .split(/\s+/).filter(Boolean)))) {
+              .split(/\s+/).filter(Boolean), afterLast))) {
           tailEnd = last.end + m.index;
           break;
         }
@@ -15266,7 +15296,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // primo costrutto metrico decide la categoria: un secondo
     // predicato lontano non vetoa il primo neutro.
     const predicateKind = words => {
-      const m = matchMetricPredicate(words);
+      const m = matchMetricPredicate(words, { hit });
       return m ? m.kind : null;
     };
     const predicateCategoryVeto = words => {
@@ -15354,7 +15384,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         if (hasOwnPredicate(seg.slice(predicateStart, idx))
           && (linkOnlyRe.test(rest)
             || governingBeforeWords(bmAssistantNorm(rest)
-              .split(/\s+/).filter(Boolean)))) return idx;
+              .split(/\s+/).filter(Boolean), next))) return idx;
       }
       return -1;
     };
@@ -15555,7 +15585,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         || abstractPesNounRe.test(pesPrep))
       && !words.some((w, i) => (w === "in" || w === "a")
         && modernAt(words, i + 1));
-    if (matchMetricPredicate(words, { figurativePes })) {
+    if (matchMetricPredicate(words, { figurativePes, hit })) {
       return !predicateCategoryVeto(words);
     }
     return false;
@@ -15596,7 +15626,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // per un dito» resta incidentale (segmento dopo il talento),
     // «un lungo dito» no (lungo solo sotto quanto).
     return governingBeforeWords(
-      before.trim().split(/\s+/).filter(Boolean));
+      before.trim().split(/\s+/).filter(Boolean), hit);
   };
   const sharedVerbExplicit = hit => {
     if (metricVerbBefore(hit)) return true;
@@ -15824,7 +15854,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       ? governingSegmentAfterPrev(prevHit, hit)
       : rawLower.slice(clauseStart, hit.start))
       .split(/\s+/).filter(Boolean);
-    if (governingBeforeWords(prefix)) return true;
+    if (governingBeforeWords(prefix, hit)) return true;
     // Equivalenza quanto-prima fra due unita' bibliche della
     // stessa categoria («quante libbre fa / e' / contiene la
     // mina?», «quante spanne lo stadio?», seconda ellittica
@@ -16405,9 +16435,9 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // riscontro («quanto e' bella una mina, e quanto pesa?»).
   const narrativeQuantoVeto = hit => {
     if (!Number.isInteger(hit.start) || strongGoverns(hit)) return false;
+    const clauseEnd = clauseEndAfter(hit.start);
     const suffix = bmAssistantNorm(rawLower.slice(hit.end,
-      clauseEndAfter(hit.start) === Infinity
-        ? undefined : clauseEndAfter(hit.start)))
+      clauseEnd === Infinity ? undefined : clauseEnd))
       .split(/\s+/).filter(Boolean);
     if (suffix.some((w, i) => quantoWordRe.test(w)
       && (metricVerbWordRe.test(suffix[i + 1] || "")
@@ -16423,17 +16453,22 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       if (!quantoWordRe.test(prefix[i])
         || !copulaRe.test(prefix[i + 1])) continue;
       let j = i + 2;
-      while (/^(davvero|molto|tanto|poco|assai|fortemente)$/
-        .test(prefix[j] || "")) j++;
+      while (intensifierRe.test(prefix[j] || "")) j++;
       const adj = prefix[j] || "";
+      // Determinante dopo l'aggettivo in entrambi gli articoli
+      // («quanto e' importante il talento?» come «un talento»,
+      // «quanto e' fragile la canna?» come «una canna»): il
+      // veto descrittivo non dipende dall'articolo. «Grande /
+      // piccolo» su unita' non ambigua e' domanda dimensionale
+      // vera, mai veto («quanto e' grande un cubito?»).
       if (adj && prefix.slice(j + 1).every(w =>
-          /^(davvero|molto|tanto|poco|assai|fortemente)$/.test(w))
-        && !metricAdjRe(adj) && !modernAt(prefix, j)
+          intensifierRe.test(w) || determinantWordRe.test(w))
+        && !metricAdjRe(adj) && !dimensionAdjOk(adj, hit)
+        && !modernAt(prefix, j)
         && !determinantWordRe.test(adj) && !/^(in|a)$/.test(adj)) {
         return true;
       }
     }
-    const clauseEnd = clauseEndAfter(hit.start);
     const next = list.filter(h => h !== hit
       && Number.isInteger(h.start) && h.start >= hit.end
       && h.start < clauseEnd).sort((a, b) => a.start - b.start)[0];
