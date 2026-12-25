@@ -13907,6 +13907,13 @@ function parseItalianBibleQuantity(rawQtyStr) {
       return val > 0 ? val : 1;
     }
   }
+  // Token numerico in cifre, unica sorgente per scala con coda,
+  // milioni/mila senza coda e token nudo: migliaia col punto,
+  // decimale con virgola o punto, frazione, mai copie da
+  // riallineare fra i quattro rami.
+  const digitTokenSrc =
+    "\\d{1,3}(?:[.\\s\\u00A0\\u202F]\\d{3})+(?:,\\d+)?|\\d+(?:[.,]\\d+)?|\\d+\\s*/\\s*\\d+";
+  const milaCompoundRe = /^([a-z]+)mila([a-z]*)$/;
   // Token in cifre formattato italiano, unica lettura: migliaia col
   // punto e decimali con la virgola («1.000,50» = 1000,5, mai 0,5),
   // frazione «1/2», decimale «1,5»/«1.5».
@@ -13939,7 +13946,7 @@ function parseItalianBibleQuantity(rawQtyStr) {
   // Cifra + scala + coda («2 mila e duecento», «0,5 mila e
   // duecento»): base scalata piu' coda reale, mai mille di default
   // dal ciclo parole che non legge i token in cifre.
-  const digitTailM = s.match(/^(\d{1,3}(?:[.\s\u00A0\u202F]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?|\d+\s*\/\s*\d+)\s*(mila|milion[ei])(?:\s+e\s+|\s+)(?!(?:di|d)$)(.+)$/);
+  const digitTailM = s.match(new RegExp("^(" + digitTokenSrc + ")\\s*(mila|milion[ei])(?:\\s+e\\s+|\\s+)(?!(?:di|d)$)(.+)$"));
   if (digitTailM) {
     return parseDigitToken(digitTailM[1]) * (digitTailM[2] === "mila" ? 1000 : 1000000)
       + parseScaleTail(digitTailM[2], digitTailM[3], 0);
@@ -13947,17 +13954,17 @@ function parseItalianBibleQuantity(rawQtyStr) {
   // Scala in cifre senza coda («2 milioni», «0,5 mila»): la coda
   // «e mezzo/cinquecento/duecento» e' gia' chiusa da zeroTailM e
   // digitTailM qui sopra, nessun gruppo ombreggiato da ripetere.
-  const digitMilM = s.match(/^(\d{1,3}(?:[.\s\u00A0\u202F]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?|\d+\s*\/\s*\d+)\s*milion[ei](?:\s+(?:di|d))?$/);
+  const digitMilM = s.match(new RegExp("^(" + digitTokenSrc + ")\\s*milion[ei](?:\\s+(?:di|d))?$"));
   if (digitMilM) {
     const baseVal = parseDigitToken(digitMilM[1]);
     return Number.isFinite(baseVal) && baseVal > 0 ? baseVal * 1000000 : 1;
   }
-  const digitMilaM = s.match(/^(\d{1,3}(?:[.\s\u00A0\u202F]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?|\d+\s*\/\s*\d+)\s*mila(?:\s+(?:di|d))?$/);
+  const digitMilaM = s.match(new RegExp("^(" + digitTokenSrc + ")\\s*mila(?:\\s+(?:di|d))?$"));
   if (digitMilaM) {
     const v = parseDigitToken(digitMilaM[1]);
     return Number.isFinite(v) && v > 0 ? v * 1000 : 1;
   }
-  const digitM = s.match(/^(\d{1,3}(?:[.\s\u00A0\u202F]\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?|\d+\s*\/\s*\d+)(?:\s+e\s+(mezz[oa]))?(?:\s+(?:di|d))?$/);
+  const digitM = s.match(new RegExp("^(" + digitTokenSrc + ")(?:\\s+e\\s+(mezz[oa]))?(?:\\s+(?:di|d))?$"));
   if (digitM) {
     const val = parseDigitToken(digitM[1]) + (digitM[2] ? 0.5 : 0);
     return Number.isFinite(val) && val > 0 ? val : 1;
@@ -13978,7 +13985,7 @@ function parseItalianBibleQuantity(rawQtyStr) {
       const tailVal = parseCompoundItalianWord(w.slice(5));
       return tailVal > 0 ? 1000 + tailVal : 0;
     }
-    const milaM = w.match(/^([a-z]+)mila([a-z]*)$/);
+    const milaM = w.match(milaCompoundRe);
     if (milaM) {
       const mult = parseCompoundItalianWord(milaM[1]);
       if (mult <= 0) return 0;
@@ -14076,7 +14083,7 @@ function parseItalianBibleQuantity(rawQtyStr) {
       lastScale = 1000000;
       continue;
     }
-    const milaComp = p.match(/^([a-z]+)mila([a-z]*)$/);
+    const milaComp = p.match(milaCompoundRe);
     if (milaComp) {
       const mult = parseCompoundItalianWord(milaComp[1]);
       if (mult <= 0) return 1;
@@ -14330,6 +14337,9 @@ const BM_METROLOGY_PREFIX_COMPARE_SRC =
 const BM_METROLOGY_COMPARE_RE = new RegExp(
   "\\b(?:" + BM_METROLOGY_PREFIX_COMPARE_SRC + "|vs)\\b");
 const BM_METROLOGY_RISPETTO_RE = /\brispetto\b/i;
+// Cornice bibbia/peso, unica fonte filtro schede e intento
+// («la mina nella Bibbia», «il peso della mina»): mai due copie.
+const BM_METROLOGY_PESO_BIBBIA_RE = /\b(peso|bibbia)\b/;
 // Zero puro in ogni forma («zero», «0 mila», «zero e zero», «zero
 // mila e zero», «0 di»): unica fonte esclusione e mezzo dichiarato.
 const BM_METROLOGY_ZERO_PART_RE = /^(?:(?:zero|0+)(?:\s*(?:mila|milion[ei]))?\s+e\s+0+\s*\/\s*\d+|0+\s*\/\s*\d+|\d+\s*\/\s*0+|(?:zero|0+)\s+virgola\s+(?:zero|0+)(?:\s+(?:zero|0+))*|0{1,3}(?:[.\s\u00A0\u202F]0{3})+(?:,0+)?|0+(?:[.,]0+)?|zero)(?:\s*(?:mila|milion[ei]))?(?:\s+(?:e\s+)?(?:0+(?:[.,]0+)?|zero))?(?:\s+(?:di|d))?$/i;
@@ -14371,9 +14381,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // pieno o eliso (un/uno/una, l', un'), dimostrativo pieno o
   // eliso (quest', quell'), ogni/ciascuno/qualche. Mai locativo
   // (nell', sull').
-  const determinantSrc = "(?:(?:il|lo|la|i|gli|le|un|uno|una|questo|questa|"
+  const determinantWordSrc = "il|lo|la|i|gli|le|un|uno|una|questo|questa|"
     + "questi|queste|quel|quello|quella|quelli|quelle|quei|ogni|"
-    + "ciascun[oa]?|qualche)\\s+|(?:l|un|quest|quell)['‘’ʼ]\\s*)";
+    + "ciascun[oa]?|qualche";
+  const determinantWordRe = new RegExp(
+    "^(?:" + determinantWordSrc + "|l|quest|quell)$");
+  const determinantSrc = "(?:(?:" + determinantWordSrc + ")\\s+"
+    + "|(?:l|un|quest|quell)['‘’ʼ]\\s*)";
   // Testa pulita di clausola, unica fonte per coordinazione e
   // predicato dopo il soggetto: ripresa discorsiva opzionale e
   // determinante opzionale, nessun contenuto narrativo prima
@@ -14411,16 +14425,40 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «dita lunghe» come «un lungo dito», «stadi lunghi» come
   // «stadio lungo», mai asimmetria di numero.
   const longAdjRe = /^(?:lungo|lunga|lunghi|lunghe)$/;
+  const longAdjStartRe = /^\s*lung(?:o|a|hi|he)\b/i;
+  // Quanto in ogni genere e numero, unica sorgente per governo
+  // prima del tema, predicato dopo il soggetto e veto di
+  // categoria: «quante libbre fa la mina?» come «quanti sicli»,
+  // mai femminile plurale dimenticato in un ramo.
+  const quantoSrc = "quanto|quanta|quanti|quante";
+  const quantoWordRe = new RegExp("^(?:" + quantoSrc + ")$");
+  const quantoBoundRe = new RegExp("\\b(?:" + quantoSrc + ")\\b");
+  // Aggettivi metrici di peso e larghezza/altezza, unica fonte
+  // con lungo: sotto «quanto» + copula o copula + quanto
+  // («quanto e' pesante la mina?», «il palmo quanto e' largo?»,
+  // «quanto e' alta la canna?»), mai narrativi da soli
+  // («mina pesante», «palmo largo» non accendono).
+  const weightAdjRe = /^(?:pesante|pesanti)$/;
+  const wideAdjRe = /^(?:largo|larga|larghi|larghe|alto|alta|alti|alte)$/;
+  const metricAdjRe = w => longAdjRe.test(w || "")
+    || weightAdjRe.test(w || "") || wideAdjRe.test(w || "");
+  const metricAdjKind = w => weightAdjRe.test(w || "") ? "weight"
+    : longAdjRe.test(w || "") || wideAdjRe.test(w || "")
+      ? "length" : null;
   // Unita' moderne, unica fonte per confronto, complemento di
   // conversione («quanto pesa in grammi la mina?») e coda pulita
   // di enumerazione («la mina, il denaro in euro?»): stessa lista
   // per categoria ovunque, mai copie parziali da riallineare.
   const modernWordsByCat = {
-    length: ["chilometro", "chilometri", "metro", "metri",
-      "centimetro", "centimetri", "millimetro", "millimetri"],
-    weight: ["euro", "chilogrammo", "chilogrammi", "chilo", "chili",
-      "grammo", "grammi"],
-    volume: ["litro", "litri"]
+    length: ["chilometro", "chilometri", "km", "metro", "metri",
+      "centimetro", "centimetri", "cm", "millimetro", "millimetri",
+      "mm", "decimetro", "decimetri"],
+    weight: ["euro", "chilogrammo", "chilogrammi", "kg", "chilo",
+      "chili", "grammo", "grammi", "etto", "etti", "tonnellata",
+      "tonnellate"],
+    volume: ["litro", "litri", "millilitro", "millilitri", "ml",
+      "decilitro", "decilitri", "dl", "centilitro", "centilitri",
+      "cl"]
   };
   // Categoria di un'unita' moderna, unica fonte per ogni
   // dichiarazione di conversione (complemento proprio, legame
@@ -14516,7 +14554,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // («un dito lungo») non riceve il verbo condiviso.
     if (hit && hit.unit && hit.unit.cat === "length"
       && !bmMetrologyAmbiguousBareHit(hit, false)) {
-      rest = rest.replace(/^\s*lung(?:o|a|hi|he)\b/i, "");
+      rest = rest.replace(longAdjStartRe, "");
     }
     return cleanMetricTailRe.test(rest);
   };
@@ -14558,7 +14596,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const tailDeclares = b === last && cleanMetricTail(tail, b)
       && ((b.unit.cat === "length"
           && !bmMetrologyAmbiguousBareHit(b, false)
-          && /^\s*lung(?:o|a|hi|he)\b/i.test(tail))
+          && longAdjStartRe.test(tail))
         || Boolean(modernByCat[b.unit.cat]
           && modernByCat[b.unit.cat].test(tail)));
     // Complemento proprio di un anello intermedio, stessa
@@ -14573,18 +14611,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && modernCatOf(ownConv[1]) === b.unit.cat)
       || (b.unit.cat === "length"
         && !bmMetrologyAmbiguousBareHit(b, false)
-        && /^\s*lung(?:o|a|hi|he)\b/i.test(ownRest))));
+        && longAdjStartRe.test(ownRest))));
     if (!fragile || !a.unit || !b.unit || a.unit.cat === b.unit.cat
       || qualifiedMetric(b) || metricPredicateAfter(b)
       || tailDeclares || ownDeclares) return false;
     const prefix = bmAssistantNorm(rawLower.slice(
       clauseStartBefore(a.start), a.start));
     const weightFrame = b.unit.cat !== "weight"
-      && /\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|pes(?:a|ano|ava|avano))\b/.test(prefix);
+      && /\b(valore|monet[ae]|peso|pesi|vale|valeva|valevano|valgono|pes(?:a|ano|ava|avano)|pesant[ei])\b/.test(prefix);
     const lengthFrame = b.unit.cat !== "length"
       && (/\blunghezz[ae]\b/.test(prefix)
-        || (/\b(quanto|quanta|quanti)\b/.test(prefix)
-          && /\blung(?:o|a|hi|he)\b/.test(prefix)));
+        || (quantoBoundRe.test(prefix)
+          && /\b(?:lung(?:o|a|hi|he)|larg(?:o|a|hi|he)|alt(?:o|a|i|e))\b/.test(prefix)));
     // Conversione dichiarata ovunque nella catena, in ogni
     // posizione naturale: prima del primo tema, sul primo
     // tema, su un anello successivo o in coda all'elenco
@@ -14651,7 +14689,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const metricVerbWordRe = new RegExp(
     "^(?:" + metricVerbCoreSrc + "|misure|converti|conversione)$");
   const metricVerbBeforeRe = new RegExp(
-    "^(?:quanto|quanta|quanti|" + metricVerbCoreSrc
+    "^(?:" + quantoSrc + "|" + metricVerbCoreSrc
     + "|misure|valore|moneta|monete|converti|conversione|lunghezz[ae])$");
   // Copula italiana, unica fonte per predicato dopo il soggetto:
   // singolare e plurale, presente, imperfetto e condizionale
@@ -14683,8 +14721,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     || ((n2 === "in" || n2 === "a")
       && (modernUnitRe.test(n3 || "")
         || /^(totale|tutto)$/.test(n3 || "")))
-    || (allowDet
-      && /^(il|lo|la|i|gli|le|un|uno|una|l|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|quei|quest|quell|ogni|ciascuno|ciascuna|ciascun|qualche)$/.test(n2));
+    || (allowDet && determinantWordRe.test(n2));
   // Governo del verbo metrico prima del tema, unica fonte per
   // verbo condiviso e cornice governante: finestra breve storica
   // oppure complemento di conversione/tempo fra verbo e tema
@@ -14702,7 +14739,18 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     for (let i = Math.max(0, words.length - 3);
       i < words.length; i++) {
       if (!metricVerbBeforeRe.test(words[i])) continue;
-      if (/^(quanto|quanta|quanti)$/.test(words[i])
+      // «Quanto/quante» nudo governa solo con verbo, copula,
+      // unita' moderna, aggettivo metrico o determinante dopo:
+      // contenuto («quante volte la mina», «quanto tempo il
+      // denaro») e' domanda narrativa, mai cornice metrica.
+      if (quantoWordRe.test(words[i]) && words[i + 1]
+        && !copulaRe.test(words[i + 1])
+        && !metricVerbWordRe.test(words[i + 1])
+        && !/^(fa|fanno|in|a)$/.test(words[i + 1])
+        && !modernUnitRe.test(words[i + 1])
+        && !metricAdjRe(words[i + 1])
+        && !determinantWordRe.test(words[i + 1])) continue;
+      if (quantoWordRe.test(words[i])
         && /^(fa|fanno)$/.test(words[i + 1] || "")
         && !quantoFaOk(words[i + 2] || "", words[i + 3] || "",
           true)) continue;
@@ -14718,8 +14766,21 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     // denaro», «unita' di misura ebraica era la mina»): parole
     // di governo come determinante e conversione, mai contenuto
     // («misura della fede e lo stadio» resta fuori).
+    const functionWordRe = new RegExp("^(?:"
+      + determinantWordSrc
+      + "|l|d|dell|all|dall|coll|quest|quell|incirca|"
+      + "approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|"
+      + "antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|"
+      + "grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|"
+      + "babilones[ei]|giudaic[oa]|giudaich[ei]|di|a|da|con|tra|"
+      + "fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|"
+      + "agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|"
+      + "colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|"
+      + "esattamente|davvero|antica?mente|allora|ed|ma|mentre|"
+      + "invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|"
+      + "nautic(?:o|a|i|he))$");
     const functionWord = w => copulaRe.test(w)
-      || /^(il|lo|la|i|gli|le|un|uno|una|l|d|dell|all|dall|coll|quest|quell|incirca|approssimativamente|modern[oaie]|odiern[oaie]|attual[ei]|antic[oa]|antich[ei]|roman[oaie]|ebraic[oa]|ebraich[ei]|grec[oa]|grech[ei]|persian[oaie]|egizian[oaie]|babilones[ei]|giudaic[oa]|giudaich[ei]|questo|questa|questi|queste|quel|quello|quella|quelli|quelle|quei|ogni|ciascuno|ciascuna|qualche|di|a|da|con|tra|fra|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|col|collo|colla|coi|cogli|colle|oggi|attualmente|adesso|ora|circa|esattamente|davvero|antica?mente|allora|ed|ma|mentre|invece|inoltre|anche|poi|dunque|biblic(?:o|a|i|he)|nautic(?:o|a|i|he))$/.test(w);
+      || functionWordRe.test(w);
     const tailOk = tail => {
       for (let i = 0; i < tail.length; i++) {
         // Verbo metrico o «fa/fanno» fra unita' moderna e tema
@@ -14743,7 +14804,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       // corrisponde la mina?», «quanti chili pesa la mina?»:
       // quanto + unita' moderna governa il tema seguente
       // come quanto + verbo, in ogni categoria.
-      if (/^(quanto|quanta|quanti)$/.test(words[i])
+      if (quantoWordRe.test(words[i])
         && modernUnitRe.test(words[i + 1] || "")
         && tailOk(words.slice(i + 2))) return true;
       // Conversione in testa senza verbo («in grammi la
@@ -14755,13 +14816,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         && modernUnitRe.test(words[i + 1] || "")
         && tailOk(words.slice(i + 2))) return true;
       if (metricVerbBeforeRe.test(words[i])
-        && !(/^(quanto|quanta|quanti)$/.test(words[i])
+        && !(quantoWordRe.test(words[i])
           && /^(fa|fanno)$/.test(words[i + 1] || "")
           && !quantoFaOk(words[i + 2] || "", words[i + 3] || "",
             true))
         && tailOk(words.slice(i + 1))) return true;
-      if (longAdjRe.test(words[i])
-        && words.slice(0, i).some(w => /^(quanto|quanta|quanti)$/.test(w))
+      if (metricAdjRe(words[i])
+        && words.slice(0, i).some(w => quantoWordRe.test(w))
         && tailOk(words.slice(i + 1))) return true;
     }
     return false;
@@ -14826,14 +14887,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const matchMetricPredicate = (words, opts) => {
     const o = opts || {};
     const verb = w => metricVerbWordRe.test(w || "");
-    const quantoRe = /^(quanto|quanta|quanti)$/;
     const faRe = /^(fa|fanno)$/;
     const neutralVerbRe =
       /^(?:val(?:e|eva|evano|gono)|corrispond(?:e|ono|eva|evano)|equival(?:e|gono|eva|evano))$/;
     const kindOf = w => weightKindRe.test(w || "") ? "weight"
       : neutralVerbRe.test(w || "") || faRe.test(w || "") ? "vale"
-      : longAdjRe.test(w || "")
-        || /^lunghezz[ae]$/.test(w || "") ? "length" : null;
+      : metricAdjKind(w)
+        || (/^lunghezz[ae]$/.test(w || "") ? "length" : null);
     const limit = o.headOnly ? words.length
       : Math.min(words.length, 4);
     for (let i = 0; i < limit; i++) {
@@ -14845,7 +14905,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           return { kind: kindOf(w) };
         }
         if (faRe.test(w) && (modernUnitRe.test(words[i + 1] || "")
-          || (quantoRe.test(words[i + 1] || "")
+          || (quantoWordRe.test(words[i + 1] || "")
             && modernUnitRe.test(words[i + 2] || "")))) {
           const cat = modernCatOf(modernUnitRe.test(words[i + 1] || "")
             ? words[i + 1] : words[i + 2]);
@@ -14862,20 +14922,20 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           && neutralVerbRe.test(words[i + 3] || "")))) {
         return { kind: "vale" };
       }
-      if (quantoRe.test(w)
+      if (quantoWordRe.test(w)
         && !words.slice(0, i).some(x => /^(ma|pero|tuttavia)$/.test(x))) {
         const n1 = words[i + 1] || "", n2 = words[i + 2] || "";
         if (modernUnitRe.test(n1)
           && (!n2 || copulaRe.test(n2) || verb(n2) || faRe.test(n2))) {
           return { kind: modernCatOf(n1) };
         }
-        if (verb(n1) || longAdjRe.test(n1)
+        if (verb(n1) || metricAdjRe(n1)
           || (faRe.test(n1)
             && quantoFaOk(n2, words[i + 3] || "", false))) {
           return { kind: kindOf(n1) };
         }
-        if (copulaRe.test(n1) && longAdjRe.test(n2)) {
-          return { kind: "length" };
+        if (copulaRe.test(n1) && metricAdjRe(n2)) {
+          return { kind: metricAdjKind(n2) };
         }
       }
       if (copulaRe.test(w)) {
@@ -14894,8 +14954,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
             /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(x))) {
           return { kind: kindOf(rest[noun]) };
         }
-        if (longAdjRe.test(rest[0] || "") && quantoRe.test(rest[1] || "")) {
-          return { kind: "length" };
+        if (metricAdjRe(rest[0] || "") && quantoWordRe.test(rest[1] || "")) {
+          return { kind: metricAdjKind(rest[0]) };
         }
       }
     }
@@ -15002,9 +15062,10 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       && isFragileHit(hit)) return rest;
     if (bmMetrologyAmbiguousBareHit(hit, false) && prev.unit && hit.unit
       && prev.unit.cat !== hit.unit.cat) return rest;
-    const kind = beforeWords.some(w => weightKindRe.test(w))
+    const kind = beforeWords.some(w => weightKindRe.test(w)
+        || weightAdjRe.test(w))
       ? "weight"
-      : beforeWords.some(w => longAdjRe.test(w)
+      : beforeWords.some(w => longAdjRe.test(w) || wideAdjRe.test(w)
           || /^lunghezz[ae]$/.test(w)) ? "length" : null;
     if (kind && hit.unit && kind !== hit.unit.cat
       && isFragileHit(hit)) return rest;
@@ -15406,11 +15467,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // verbo. Operatore infisso («A vs B», «A in confronto a B»):
   // ultimo polo prima e primo dopo, mai scartare il sinistro.
   const rawLower = String(raw || "").toLowerCase();
-  let infixMatch = rawLower.match(infixCompareRe);
-  let prefixVerb = rawLower.search(prefixCompareRe);
-  let infixCompare = Boolean(infixMatch)
-    && (prefixVerb < 0 || infixMatch.index < prefixVerb
-      || inConfrontoRe.test(infixMatch[0]));
   let directCompare = BM_METROLOGY_COMPARE_RE.test(normText)
     || inConfrontoRe.test(normText);
   const poleIds = [];
@@ -15447,16 +15503,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const chosenOperator = operatorCandidates.find(c => list.some(h => Number.isInteger(h.start)
       && h.start >= clauseStartBefore(c.index) && h.start < clauseEndAfter(c.index)))
     || operatorCandidates[0] || null;
-  if (chosenOperator) {
-    if (chosenOperator.kind === "infix") {
-      infixMatch = [chosenOperator.text]; infixMatch.index = chosenOperator.index;
-      infixCompare = true; prefixVerb = -1;
-    } else if (chosenOperator.kind === "prefix") {
-      infixCompare = false; prefixVerb = chosenOperator.index;
-    } else {
-      infixCompare = false; prefixVerb = -1;
-    }
-  }
   // directCompare segue l'operatore scelto, non un «differenza»
   // senza poli in un'altra frase («differenza tra fede e opere.
   // Lo stadio rispetto al chilometro»: confronto rispetto).
@@ -16239,7 +16285,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // scheda residua nel solo filtro; «la mina nella Bibbia» resta
   // per cornice bibbia/peso, come in wantsMetrology.
   if (!genericCore && !shortQuery
-    && !/\b(peso|bibbia)\b/.test(normText)
+    && !BM_METROLOGY_PESO_BIBBIA_RE.test(normText)
     && list.length && list.every(hit => !String(hit.qtyRaw || "").trim()
       && (hit.unit.requireQty || bmMetrologyAmbiguousBareHit(hit, false)))) {
     return done(list.filter(hit => !bareDenaroFigurato(hit) && clearSurvives(hit)
@@ -16268,8 +16314,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // metrica resta spento coerente filtro/intento (idioma escluso a
   // monte, canna nuda requireQty); «cubito vs braccio forte» tiene
   // il cubito chiaro nel ramo sopra.
-  const shortNorm = String(norm || "").split(/\s+/).filter(Boolean).length <= 3;
-  const keepBareHit = hit => (shortNorm
+  const keepBareHit = hit => (shortQuery
       && !normText.split(/\s+/).some(w => longAdjRe.test(w)))
     || isExplicitlyAsked(hit)
     || strongGoverns(hit);
@@ -16288,7 +16333,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const bareRequireQtyIncidental = hit => hit.unit.requireQty
     && !String(hit.qtyRaw || "").trim() && !strongGoverns(hit)
     && !nominalListWithExplicit(hit) && !explicitCompare
-    && !shortQuery && !/\b(peso|bibbia)\b/.test(normText)
+    && !shortQuery && !BM_METROLOGY_PESO_BIBBIA_RE.test(normText)
     && !(!inOperatorClause(hit) && askedInOwnClause(hit));
   return done(list.filter(hit => !bareDenaroFigurato(hit)
     && !bareRequireQtyIncidental(hit)
@@ -51341,7 +51386,7 @@ function bmAnalyzeQuery(query, ref = null) {
         if (!hits.length) return generic;
         // «Peso»/«bibbia» cornice solo per unita' non ambigue gia'
         // filtrate («la mina nella Bibbia»): mai keepBare ambiguo.
-        const frameWords = /\b(peso|bibbia)\b/.test(norm);
+        const frameWords = BM_METROLOGY_PESO_BIBBIA_RE.test(norm);
         // Veto per singolo riscontro condiviso con le schede native:
         // articolo nudo/determinativo su forma ambigua non oscura ne'
         // accompagna un'unita' vera; «un assarione» e «un dito e
