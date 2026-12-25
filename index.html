@@ -15119,17 +15119,30 @@ function bmMetrologyFilterHits(hits, norm, raw) {
             && quantoFaOk(words, i + 2, false))) {
           return { kind: kindOf(n1) };
         }
-        if (copulaRe.test(n1) && metricAdjRe(n2)) {
-          return { kind: metricAdjKind(n2) };
+        // «La mina quanto davvero pesa?» dopo il soggetto
+        // come nell'ordine inverso («quanto davvero pesa la
+        // mina?»): intensificatore fra quanto e verbo.
+        if (intensifierRe.test(n1)
+          && (verb(n2) || metricAdjRe(n2)
+            || (faRe.test(n2)
+              && quantoFaOk(words, i + 3, false)))) {
+          return { kind: kindOf(n2) };
         }
-        // «Le mine quanto sono grandi?», «il cubito quanto e'
-        // grande?» dopo il soggetto come nell'ordine inverso:
-        // dimensionale solo su unita' non ambigua.
-        if (copulaRe.test(n1)
-          && (dimensionAdjOk(n2, o.hit)
-            || (intensifierRe.test(n2)
-              && dimensionAdjOk(words[i + 3] || "", o.hit)))) {
-          return { kind: null };
+        // «La mina quanto e' davvero pesante?», «lo stadio
+        // quanto e' davvero lungo / grande?» dopo il soggetto
+        // come nell'ordine inverso: intensificatore ammesso
+        // prima di aggettivo metrico e dimensionale, questo
+        // solo su unita' non ambigua.
+        if (copulaRe.test(n1)) {
+          let j = i + 2;
+          while (intensifierRe.test(words[j] || "")) j++;
+          const adj = words[j] || "";
+          if (metricAdjRe(adj)) {
+            return { kind: metricAdjKind(adj) };
+          }
+          if (dimensionAdjOk(adj, o.hit)) {
+            return { kind: null };
+          }
         }
       }
       if (copulaRe.test(w)) {
@@ -15148,11 +15161,17 @@ function bmMetrologyFilterHits(hits, norm, raw) {
             /^(una|un|uno|la|il|lo|le|i|gli|delle|dei|degli)$/.test(x))) {
           return { kind: kindOf(rest[noun]) };
         }
-        if (metricAdjRe(rest[0] || "") && quantoWordRe.test(rest[1] || "")) {
-          return { kind: metricAdjKind(rest[0]) };
+        // «Lo stadio e' davvero lungo quanto?», «la mina e'
+        // davvero pesante / grande quanto?» come senza
+        // intensificatore.
+        let adjAt = 0;
+        while (intensifierRe.test(rest[adjAt] || "")) adjAt++;
+        if (metricAdjRe(rest[adjAt] || "")
+          && quantoWordRe.test(rest[adjAt + 1] || "")) {
+          return { kind: metricAdjKind(rest[adjAt]) };
         }
-        if (dimensionAdjOk(rest[0] || "", o.hit)
-          && quantoWordRe.test(rest[1] || "")) {
+        if (dimensionAdjOk(rest[adjAt] || "", o.hit)
+          && quantoWordRe.test(rest[adjAt + 1] || "")) {
           return { kind: null };
         }
       }
@@ -16440,13 +16459,23 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     const suffix = bmAssistantNorm(rawLower.slice(hit.end,
       clauseEnd === Infinity ? undefined : clauseEnd))
       .split(/\s+/).filter(Boolean);
-    if (suffix.some((w, i) => quantoWordRe.test(w)
-      && (metricVerbWordRe.test(suffix[i + 1] || "")
-        || faRe.test(suffix[i + 1] || "")
-        || metricAdjRe(suffix[i + 1] || "")
-        || modernAt(suffix, i + 1)
-        || (copulaRe.test(suffix[i + 1] || "")
-          && metricAdjRe(suffix[i + 2] || ""))))) return false;
+    if (suffix.some((w, i) => {
+      if (!quantoWordRe.test(w)) return false;
+      // Cornice metrica vera nel suffisso, intensificatore
+      // ammesso come ovunque («quanto e' davvero pesante /
+      // grande?», «quanto davvero pesa?»): niente veto.
+      let j = i + 1;
+      while (intensifierRe.test(suffix[j] || "")) j++;
+      if (metricVerbWordRe.test(suffix[j] || "")
+        || faRe.test(suffix[j] || "")
+        || metricAdjRe(suffix[j] || "")
+        || modernAt(suffix, j)) return true;
+      if (!copulaRe.test(suffix[j] || "")) return false;
+      let k = j + 1;
+      while (intensifierRe.test(suffix[k] || "")) k++;
+      const sAdj = suffix[k] || "";
+      return metricAdjRe(sAdj) || dimensionAdjOk(sAdj, hit);
+    })) return false;
     // Soggetto prima con aggettivo descrittivo dopo («il
     // talento: quanto e' importante?», «la mina quanto e'
     // bella?») come nell'ordine inverso: veto simmetrico,
