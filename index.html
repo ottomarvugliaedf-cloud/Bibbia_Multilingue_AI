@@ -14561,6 +14561,8 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const clauseConnSrc = "ed?|ma|mentre|invece|inoltre";
   const clauseBoundRe = new RegExp(
     "[,;:]|\\b(?:" + clauseConnSrc + ")\\b", "gi");
+  const clauseConnWordRe = new RegExp(
+    "^(?:" + clauseConnSrc + ")$");
   const linkOnlyRe = new RegExp(
     "^\\s*(?:[,;:]\\s*)?(?:(?:" + clauseConnSrc + ")\\s+)*"
     + "(?:(?:in|a)\\s+(?:" + modernUnitSrc + ")"
@@ -14760,6 +14762,17 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // «quanto sono lunghi?» come «quanto e' lungo?»).
   const copulaSrc = "e|sono|era|erano|sarebbe|sarebbero";
   const copulaRe = new RegExp("^(?:" + copulaSrc + ")$");
+  // «Fa/fanno» ed esistenziale «ci/vi sono», uniche fonti per
+  // governo prima del tema, predicato dopo il soggetto ed
+  // equivalenza biblica: «ci» pronome («ci insegna / ci
+  // mostra») mai esistenziale, «c'erano» e «ci stavano»
+  // come «ci sono».
+  const faSrc = "fa|fanno";
+  const faRe = new RegExp("^(?:" + faSrc + ")$");
+  const existentialAt = (ws, i) =>
+    ((ws[i] === "ci" || ws[i] === "vi" || ws[i] === "c")
+      && (copulaRe.test(ws[i + 1] || "")
+        || /^(sta|stanno|stava|stavano)$/.test(ws[i + 1] || "")));
   // Equivalenza fra due unita' bibliche, unica fonte per i due
   // ordini («quante libbre fa la mina?» e «la mina quante
   // libbre fa?»): verbo di equivalenza/contenimento, copula o
@@ -14774,25 +14787,34 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   // palmo quante dita ha?»), mai dopo quanto nudo: «quanto ha
   // corrotto / fruttato / scritto» e' narrativa esegetica.
   const haveVerbRe = /^(?:ha|hanno|aveva|avevano)$/;
-  const haveComplementRe =
-    /^(in|a|di|nella|nel|nello|nelle|nei|negli|e|ed|ma|mentre|invece|inoltre)$/;
+  const haveComplementRe = new RegExp(
+    "^(?:in|a|di|nella|nel|nello|nelle|nei|negli|"
+    + clauseConnSrc + ")$");
   const equivalencePredicateRe = new RegExp(
     "^(?:" + metricVerbCoreSrc + ")$");
   const equivalenceSegWord = w => copulaRe.test(w)
     || equivalencePredicateRe.test(w) || equivalenceVerbRe.test(w)
-    || haveVerbRe.test(w)
+    || haveVerbRe.test(w) || faRe.test(w)
     || determinantWordRe.test(w)
-    || /^(fa|fanno|ci|vi|in|a|di|e|ed|l|d|dell|all|dall|coll|quest|quell|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|nella|nel|nello|nelle|nei|negli|uno|una|due|tre|quattro|cinque|sei|sette|otto|nove|dieci)$/.test(w)
+    || /^(in|a|di|e|ed|d|dell|all|dall|coll|del|dello|della|dei|degli|delle|al|allo|alla|ai|agli|alle|dal|dallo|dalla|dai|dagli|dalle|nella|nel|nello|nelle|nei|negli|due|tre|quattro|cinque|sei|sette|otto|nove|dieci)$/.test(w)
     || /^\d+$/.test(w);
+  const equivalenceSegWords = ws => {
+    for (let i = 0; i < ws.length; i++) {
+      if (existentialAt(ws, i)) { i++; continue; }
+      if (!equivalenceSegWord(ws[i])) return false;
+    }
+    return true;
+  };
   const equivalenceBetweenRe = new RegExp(
-    "^(?:(?:" + copulaSrc + "|fa|fanno)\\s+)?(?:a\\s+)?(?:"
+    "^(?:(?:" + copulaSrc + "|" + faSrc + ")\\s+)?(?:a\\s+)?(?:"
     + quantoSrc + ")$");
   // Categoria del predicato e oggetto interiore figurato,
   // uniche fonti per grammatica predicativa, ellissi e
   // «pesava sul cuore»: mai copie da riallineare.
-  const pesaVerbRe = /^pes(?:a|ano|ava|avano)$/;
-  const weightKindRe =
-    /^(?:pes(?:a|ano|ava|avano)|moneta|monete|valore)$/;
+  const pesaVerbSrc = "pes(?:a|ano|ava|avano)";
+  const pesaVerbRe = new RegExp("^" + pesaVerbSrc + "$");
+  const weightKindRe = new RegExp(
+    "^(?:" + pesaVerbSrc + "|moneta|monete|valore)$");
   const abstractPesNounRe =
     /^(cuore|cuori|coscienza|coscienze|anima|anime|spirito|mente)$/;
   // Guardia «quanto fa», unica fonte per governo prima del
@@ -14840,12 +14862,24 @@ function bmMetrologyFilterHits(hits, norm, raw) {
       if (quantoWordRe.test(words[i]) && words[i + 1]
         && !copulaRe.test(words[i + 1])
         && !metricVerbWordRe.test(words[i + 1])
-        && !/^(fa|fanno|in|a)$/.test(words[i + 1])
+        && !faRe.test(words[i + 1])
+        && !/^(in|a)$/.test(words[i + 1])
         && !modernAt(words, i + 1)
         && !metricAdjRe(words[i + 1])
         && !determinantWordRe.test(words[i + 1])) continue;
+      // «Quanto e'» governa solo con aggettivo metrico,
+      // unita' moderna, determinante o conversione dopo:
+      // «quanto e' fragile / grande / prezioso / utile una
+      // canna / un dito / un denaro / un asse?» e' descrittivo
+      // come con articolo determinativo, mai metrologia.
       if (quantoWordRe.test(words[i])
-        && /^(fa|fanno)$/.test(words[i + 1] || "")
+        && copulaRe.test(words[i + 1] || "") && words[i + 2]
+        && !metricAdjRe(words[i + 2])
+        && !modernAt(words, i + 2)
+        && !determinantWordRe.test(words[i + 2])
+        && !/^(in|a)$/.test(words[i + 2])) continue;
+      if (quantoWordRe.test(words[i])
+        && faRe.test(words[i + 1] || "")
         && !quantoFaOk(words, i + 2, true)) continue;
       return true;
     }
@@ -14876,15 +14910,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         if (metricVerbWordRe.test(tail[i])
           || equivalenceVerbRe.test(tail[i])
           || (haveVerbRe.test(tail[i]) && seenModern)
-          || /^(fa|fanno)$/.test(tail[i])) continue;
+          || faRe.test(tail[i])) continue;
         // Esistenziale «ci/vi sono» fra unita' moderna e tema
         // («quanti metri ci sono nello stadio?», «quanti
         // grammi vi sono nella mina?»): parola di governo
         // come copula, mai contenuto («ci sono nella
         // parabola e lo stadio» resta fuori da tailOk).
-        if ((tail[i] === "ci" || tail[i] === "vi")
-          && (copulaRe.test(tail[i + 1] || "")
-            || /^(sta|stanno)$/.test(tail[i + 1] || ""))) {
+        if (existentialAt(tail, i)) {
           i++; continue;
         }
         if ((tail[i] === "in" || tail[i] === "a")
@@ -14921,7 +14953,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         return true;
       if (metricVerbBeforeRe.test(words[i])
         && !(quantoWordRe.test(words[i])
-          && /^(fa|fanno)$/.test(words[i + 1] || "")
+          && faRe.test(words[i + 1] || "")
           && !quantoFaOk(words, i + 2, true))
         && tailOk(words.slice(i + 1))) return true;
       if (metricAdjRe(words[i])
@@ -14997,7 +15029,6 @@ function bmMetrologyFilterHits(hits, norm, raw) {
   const matchMetricPredicate = (words, opts) => {
     const o = opts || {};
     const verb = w => metricVerbWordRe.test(w || "");
-    const faRe = /^(fa|fanno)$/;
     const neutralVerbRe =
       /^(?:val(?:e|eva|evano|gono)|corrispond(?:e|ono|eva|evano)|equival(?:e|gono|eva|evano))$/;
     const kindOf = w => weightKindRe.test(w || "") ? "weight"
@@ -15044,9 +15075,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
           // percorso?») non e' equivalenza.
           if (!after || copulaRe.test(after) || verb(after)
             || faRe.test(after)
-            || ((after === "ci" || after === "vi")
-              && (copulaRe.test(after2)
-                || /^(sta|stanno)$/.test(after2)))
+            || existentialAt(words, i + 1 + modernLen)
             || ((equivalenceVerbRe.test(after)
                 || haveVerbRe.test(after))
               && (!haveVerbRe.test(after)
@@ -15399,12 +15428,13 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         if (!figurative
           && !(weightKindRe.test(a0) && hit.unit.cat !== "weight")
           && (!a0 || equivalencePredicateRe.test(a0)
-            || equivalenceVerbRe.test(a0) || a0 === "ci" || a0 === "vi"
+            || equivalenceVerbRe.test(a0)
+            || existentialAt(afterWords, 0)
             || (haveVerbRe.test(a0)
               && (!a1 || haveComplementRe.test(a1)))
             || cleanMetricTail(afterSeg, next)
-            || ((copulaRe.test(a0) || /^(fa|fanno)$/.test(a0))
-              && (!a1 || /^(e|ed|ma|mentre|invece|inoltre)$/.test(a1)
+            || ((copulaRe.test(a0) || faRe.test(a0))
+              && (!a1 || clauseConnWordRe.test(a1)
                 || cleanMetricTail(afterWords.slice(1).join(" "), next)
                 || (metricAdjRe(a1)
                   && metricAdjKind(a1) === hit.unit.cat))))) {
@@ -15813,7 +15843,7 @@ function bmMetrologyFilterHits(hits, norm, raw) {
         rawLower.slice(clauseStart, prevHit.start))
         .split(/\s+/).filter(Boolean);
       if (quantoWordRe.test(beforePrev[beforePrev.length - 1] || "")
-        && segWords.every(equivalenceSegWord)) return true;
+        && equivalenceSegWords(segWords)) return true;
       if (/^(in|a)$/.test(segWords[0] || "") && segWords.length <= 2
         && segWords.slice(1).every(w => determinantWordRe.test(w))
         && (/\b(?:converti|conversione)\b/.test(beforePrev.join(" "))
@@ -16367,7 +16397,62 @@ function bmMetrologyFilterHits(hits, norm, raw) {
     || rispettoCompare || modernCompare || sameUnitCompare;
   // Unica verita' filtro/intento: wantsMetrology legge questo
   // flag gia' verificato, mai un secondo test grezzo su rispetto.
-  const done = arr => {
+  // Veto narrativo per-riscontro, anche su unita' chiara da
+  // catalogo o con «un/una»: «quanto e' bella / prezioso /
+  // importante una mina / un denaro / un talento?» e «il
+  // cubito quanti palmi ci mostra?» sono descrittivi/esegetici,
+  // mai schede, salvo cornice metrica vera sullo stesso
+  // riscontro («quanto e' bella una mina, e quanto pesa?»).
+  const narrativeQuantoVeto = hit => {
+    if (!Number.isInteger(hit.start) || strongGoverns(hit)) return false;
+    const suffix = bmAssistantNorm(rawLower.slice(hit.end,
+      clauseEndAfter(hit.start) === Infinity
+        ? undefined : clauseEndAfter(hit.start)))
+      .split(/\s+/).filter(Boolean);
+    if (suffix.some((w, i) => quantoWordRe.test(w)
+      && (metricVerbWordRe.test(suffix[i + 1] || "")
+        || faRe.test(suffix[i + 1] || "")
+        || metricAdjRe(suffix[i + 1] || "")
+        || modernAt(suffix, i + 1)
+        || (copulaRe.test(suffix[i + 1] || "")
+          && metricAdjRe(suffix[i + 2] || ""))))) return false;
+    const clauseStart = clauseStartBefore(hit.start);
+    const prefix = bmAssistantNorm(rawLower.slice(clauseStart, hit.start))
+      .split(/\s+/).filter(Boolean);
+    for (let i = 0; i + 2 < prefix.length; i++) {
+      if (!quantoWordRe.test(prefix[i])
+        || !copulaRe.test(prefix[i + 1])) continue;
+      let j = i + 2;
+      while (/^(davvero|molto|tanto|poco|assai|fortemente)$/
+        .test(prefix[j] || "")) j++;
+      const adj = prefix[j] || "";
+      if (adj && prefix.slice(j + 1).every(w =>
+          /^(davvero|molto|tanto|poco|assai|fortemente)$/.test(w))
+        && !metricAdjRe(adj) && !modernAt(prefix, j)
+        && !determinantWordRe.test(adj) && !/^(in|a)$/.test(adj)) {
+        return true;
+      }
+    }
+    const clauseEnd = clauseEndAfter(hit.start);
+    const next = list.filter(h => h !== hit
+      && Number.isInteger(h.start) && h.start >= hit.end
+      && h.start < clauseEnd).sort((a, b) => a.start - b.start)[0];
+    if (next && next.unit && hit.unit
+      && next.unit.cat === hit.unit.cat) {
+      const betweenWords = bmAssistantNorm(
+        String(raw).slice(hit.end, next.start))
+        .split(/\s+/).filter(Boolean);
+      const afterWords = bmAssistantNorm(
+        rawLower.slice(next.end, clauseEnd === Infinity
+          ? undefined : clauseEnd)).split(/\s+/).filter(Boolean);
+      if (equivalenceBetweenRe.test(betweenWords.join(" "))
+        && (afterWords[0] === "ci" || afterWords[0] === "vi")
+        && !existentialAt(afterWords, 0)) return true;
+    }
+    return false;
+  };
+  const done = arr0 => {
+    const arr = arr0.filter(hit => !narrativeQuantoVeto(hit));
     // Unica verita' filtro/intento anche con seconda clausola
     // valida salvata fuori dalla clausola dell'operatore scelto
     // («differenza tra la mina e la fede. E lo stadio rispetto
